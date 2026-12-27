@@ -1,26 +1,19 @@
 """How the configuration models dump what they read."""
 
-import importlib
-import pkgutil
 from typing import get_args
 
-import pyvelo.client.models.configuration as configuration_models
+import pytest
+from pyvelo.client.models.configuration.device_settings.lan import LanSettings
+from pyvelo.client.models.configuration.device_settings.root import (
+    DeviceSettingsData,
+    ModelInterfaces,
+    ModelLanInterfaces,
+)
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.core import Owned, VcoModel
 from pyvelo.core.base import field_models
 from pyvelo.core.field_kind import Edge, Profile
-from pyvelo.core.fields import get_key_spec
-
-
-def _library_models() -> set[type[VcoModel]]:
-    found: set[type[VcoModel]] = set()
-    prefix = configuration_models.__name__ + "."
-    for info in pkgutil.walk_packages(configuration_models.__path__, prefix):
-        for value in vars(importlib.import_module(info.name)).values():
-            if isinstance(value, type) and issubclass(value, VcoModel):
-                found.add(value)
-    return found
 
 
 def _serializes_as_any(annotation: object) -> bool:
@@ -48,13 +41,18 @@ def test_the_logging_flag_dumps_in_snake_case() -> None:
     assert dumped["firewall_logging_enabled"] is True
 
 
-def test_a_keyed_list_of_several_kinds_of_item_is_dumped_by_each_items_kind() -> None:
-    unions = {
-        f"{model.__name__}.{name}": field_info.annotation
-        for model in _library_models()
-        for name, field_info in model.model_fields.items()
-        if get_key_spec(field_info) is not None and len(field_models(field_info)) > 1
-    }
-    assert "DeviceSettingsData.routed_interfaces" in unions
-    assert "LanSettings.interfaces" in unions
-    assert [name for name, ann in unions.items() if not _serializes_as_any(ann)] == []
+@pytest.mark.parametrize(
+    ("model", "name"),
+    [
+        (LanSettings, "interfaces"),
+        (ModelLanInterfaces, "interfaces"),
+        (DeviceSettingsData, "routed_interfaces"),
+        (ModelInterfaces, "routed_interfaces"),
+    ],
+)
+def test_an_interface_is_dumped_by_its_own_kind(
+    model: type[VcoModel], name: str
+) -> None:
+    field_info = model.model_fields[name]
+    assert len(field_models(field_info)) > 1
+    assert _serializes_as_any(field_info.annotation)

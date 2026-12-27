@@ -17,7 +17,6 @@ from pyvelo.core import (
     ByFlag,
     ByPresence,
     Default,
-    EdgeOnly,
     Inheritable,
     KeyField,
     Layered,
@@ -62,9 +61,7 @@ class Rule(VcoModel):
 
 class Seg(Layered[L]):
     segment: SegmentMetadata
-    rules: Annotated[Additive[list[Rule]], KeyField("name", alt="rule_logical_id")] = (
-        kind_default(factory=list)
-    )
+    rules: Additive[list[Rule]] = kind_default(factory=list)
     mapping: Annotated[
         Inheritable[Flagged],
         ByFlag("override", presence_wins=True),
@@ -101,7 +98,6 @@ class Mod(Layered[L]):
         ByFlag("override"),
         Default(factory=Reset),
     ] = Field(default=...)
-    edge_note: EdgeOnly[str] = kind_default("")
     profile_note: ProfileOnly[str] = kind_default("")
     legacy: Unconverted[list[int]] = kind_default(factory=list)
 

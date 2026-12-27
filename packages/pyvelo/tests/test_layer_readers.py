@@ -1,13 +1,11 @@
 """Every reader of a field sees its inner type, markers and value through its kind."""
 
-import uuid
 from collections.abc import Callable
 from typing import Annotated, Any, cast
 
 import pytest
 from layered_models import Flagged, Mod, Rule, Seg, Settings, mod_json
 from pydantic import (
-    MISSING,
     AfterValidator,
     BeforeValidator,
     Field,
@@ -17,82 +15,35 @@ from pydantic import (
     field_validator,
 )
 from pydantic.fields import FieldInfo
-from pyvelo.client.groups.edge import (
-    GetEdgeConfigurationStackResultModel,
-    stack_with_levels,
-)
 from pyvelo.core import (
     Additive,
     ByPresence,
-    ConfigContext,
-    ContextDefault,
     Default,
     Edge,
     Inheritable,
     KeyField,
     Layered,
-    Normalizer,
-    Owned,
     Path,
-    Positional,
     Profile,
-    RefOnly,
     Resolvable,
     Secret,
     Unconverted,
     VcoModel,
     field_models,
     kind_default,
-    list_kind,
 )
-from pyvelo.core.base import walk_fields
 from pyvelo.core.field_kind import L
 from pyvelo.core.fields import (
-    get_context_defaults,
-    get_key_spec,
-    get_normalizer,
-    get_ref_only,
+    get_key_field,
     get_resolvable,
-    is_positional,
     is_secret,
-    ref_only_defaults,
 )
 from pyvelo.core.identity import SegmentIdentity
-from pyvelo.core.layers import unwrap
 from pyvelo.core.secrets import hide_secrets
-from pyvelo.testing import make_module_json
-
-PROFILE_LEVEL = ConfigContext.PROFILE
-EDGE_LEVEL = ConfigContext.EDGE
 
 
 def _edge(**keys: object) -> Mod[Edge]:
     return Mod[Edge].model_validate(mod_json(**keys))
-
-
-def test_unwrap_gives_what_an_owned_stores_and_anything_else_as_it_is() -> None:
-    settings = Settings(a=3)
-    assert unwrap(Owned(settings)) is settings
-    assert unwrap(Owned(0)) == 0
-    assert unwrap(Owned(None)) is None
-    assert unwrap(Owned(MISSING)) is MISSING
-    assert unwrap(settings) is settings
-    assert unwrap(None) is None
-    assert unwrap([1]) == [1]
-
-
-def test_list_kind_and_key_spec_see_through_additive() -> None:
-    rules = Seg[Edge].model_fields["rules"]
-    assert list_kind(rules) == "keyed"
-    spec = get_key_spec(rules)
-    assert spec is not None
-    assert spec.paths == ("name",)
-    assert spec.alt == "rule_logical_id"
-    assert list_kind(Seg[Profile].model_fields["rules"]) == "keyed"
-    assert list_kind(Mod[Edge].model_fields["segments"]) == "keyed"
-    # Inheritable and Unconverted fields of other shapes are no lists.
-    assert list_kind(Mod[Edge].model_fields["settings"]) is None
-    assert list_kind(Mod[Edge].model_fields["legacy"]) == "value"
 
 
 def test_field_models_sees_through_kinds() -> None:
@@ -147,36 +98,18 @@ def test_a_resolvable_inside_a_kind_is_found() -> None:
 class _Marked(Layered[L]):
     """A marker inside the type argument of a kind, one field for each getter."""
 
-    normalized: Unconverted[Annotated[str, Normalizer(str.lower)]] = kind_default("")
-    contextual: Unconverted[Annotated[int, ContextDefault(edge=1, profile=2)]] = (
-        kind_default(0)
-    )
     keyed: Unconverted[Annotated[list[Rule], KeyField("name")]] = kind_default(
         factory=list
     )
-    positional: Unconverted[Annotated[list[Rule], Positional()]] = kind_default(
-        factory=list
-    )
     secret: Unconverted[Annotated[str, Secret()]] = kind_default("")
-    ref_only: Unconverted[
-        Annotated[
-            uuid.UUID | None | MISSING,
-            RefOnly(default="marked:ref"),
-            Resolvable(SegmentIdentity, lambda i: i.logical_id),
-        ]
-    ] = kind_default(factory=lambda: MISSING)
     bare: Unconverted[list[Rule]] = kind_default(factory=list)
 
 
 @pytest.mark.parametrize(
     ("name", "found"),
     [
-        ("normalized", get_normalizer),
-        ("contextual", get_context_defaults),
-        ("keyed", get_key_spec),
-        ("positional", is_positional),
+        ("keyed", get_key_field),
         ("secret", is_secret),
-        ("ref_only", get_ref_only),
     ],
 )
 def test_every_getter_of_a_marker_finds_one_inside_a_kind(
@@ -189,13 +122,7 @@ def test_every_getter_of_a_marker_finds_one_inside_a_kind(
         assert not any(found(model_type.model_fields[other]) for other in others)
 
 
-def test_markers_inside_a_kind_act_as_they_do_outside() -> None:
-    fields = _Marked[Edge].model_fields
-    assert ref_only_defaults(_Marked[Edge]) == {"ref_only": "marked:ref"}
-    assert fields["ref_only"].exclude  # a dump leaves it out
-    assert list_kind(fields["keyed"]) == "keyed"
-    assert list_kind(fields["positional"]) == "positional"
-    assert list_kind(fields["bare"]) == "undeclared"
+def test_a_secret_inside_a_kind_is_hidden() -> None:
     data = _Marked[Edge].model_validate({"secret": "hunter2"})
     shown = hide_secrets(
         _Marked[Edge], Path(()), data.model_dump(mode="json", by_alias=True)
@@ -205,10 +132,9 @@ def test_markers_inside_a_kind_act_as_they_do_outside() -> None:
 
 def test_a_key_field_inside_a_kind_is_found() -> None:
     named = _Inside[Edge].model_fields["named"]
-    spec = get_key_spec(named)
-    assert spec is not None
-    assert spec.paths == ("name",)
-    assert list_kind(named) == "keyed"
+    key_field = get_key_field(named)
+    assert key_field is not None
+    assert key_field.key_paths == ("name",)
 
 
 def _not_negative(value: int) -> int:
@@ -226,19 +152,6 @@ class _Guarded(Layered[L]):
         if isinstance(value, int) and value < 0:
             raise ValueError("level must not be negative")
         return value
-
-
-def test_the_context_view_sees_the_kind_of_a_field() -> None:
-    # A field of one layer is absent at the other level, whatever the layer.
-    for model_type in (Mod[Edge], Mod[Profile]):
-        at_edge = model_type.context(EDGE_LEVEL)
-        at_profile = model_type.context(PROFILE_LEVEL)
-        assert at_edge.edge_note.is_present
-        assert not at_profile.edge_note.is_present
-        assert at_profile.profile_note.is_present
-        assert not at_edge.profile_note.is_present
-        assert at_edge.settings.is_present
-        assert at_profile.settings.field_info is model_type.model_fields["settings"]
 
 
 @pytest.mark.parametrize("mode", ["after", "wrap", "plain"])
@@ -319,28 +232,6 @@ def test_an_after_validator_inside_the_kind_refuses_the_same_value_on_every_path
     assert profile.level == 1
 
 
-class _Hub(VcoModel):
-    hub_id: int = -1
-
-
-class _Walked(Layered[L]):
-    direct: Annotated[Inheritable[_Hub], ByPresence(), Default(factory=_Hub)] = Field(
-        default=...
-    )
-    scalar: Annotated[Inheritable[int], ByPresence(), Default(-1)] = Field(default=...)
-    owner: Annotated[
-        Inheritable[uuid.UUID | None],
-        ByPresence(),
-        Default(None),
-    ] = Field(default=...)
-
-
-def test_walk_fields_goes_into_the_model_an_owned_stores() -> None:
-    data = _Walked[Edge].model_validate({"direct": {"hubId": 4}})
-    paths = [str(site.path) for site in walk_fields(data, holds=lambda _cls: True)]
-    assert paths == ["direct", "direct.hub_id", "scalar", "owner"]
-
-
 def test_a_shallow_copy_that_is_validated_leaves_the_original_its_owned_values() -> (
     None
 ):
@@ -350,41 +241,3 @@ def test_a_shallow_copy_that_is_validated_leaves_the_original_its_owned_values()
     assert clone.enabled is not edge.enabled
     edge.enabled.stored = False
     assert (edge.enabled.stored, clone.enabled.stored) == (False, True)
-
-
-def test_every_module_of_an_edge_stack_has_its_config_level() -> None:
-    def config(config_id: int, first: int) -> dict[str, object]:
-        return {
-            "id": config_id,
-            "name": f"c{config_id}",
-            "modules": [
-                make_module_json(
-                    "firewall",
-                    {"segments": []},
-                    module_id=first,
-                    configuration_id=config_id,
-                ),
-                make_module_json(
-                    "WAN",
-                    {"links": []},
-                    module_id=first + 1,
-                    configuration_id=config_id,
-                ),
-            ],
-        }
-
-    read = GetEdgeConfigurationStackResultModel.model_validate(
-        [config(10, 1), config(20, 3)]
-    )
-    edge, profile = stack_with_levels(read.root)
-    assert edge.modules is not MISSING
-    assert profile.modules is not MISSING
-
-    assert [(str(m.name), m.config_context) for m in edge.modules] == [
-        ("firewall", ConfigContext.EDGE),
-        ("WAN", ConfigContext.EDGE),
-    ]
-    assert [(str(m.name), m.config_context) for m in profile.modules] == [
-        ("firewall", ConfigContext.PROFILE),
-        ("WAN", ConfigContext.PROFILE),
-    ]

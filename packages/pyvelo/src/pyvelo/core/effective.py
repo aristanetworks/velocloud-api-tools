@@ -3,38 +3,28 @@
 ``effective_view`` computes ``Data[Effective]`` from an edge layer and the
 profile layer it inherits from: every field is a ``Resolved`` (the value, its
 ``Origin`` and its ``source``), a list of them, a nested view, a value carried
-through, or ``MISSING`` where there is nothing to give. ``effective_dump``
-writes the view as wire JSON and says which ``Resolved`` each wire path holds.
+through, or ``MISSING`` where there is nothing to give.
 
-Two renderings of a path are used and must not be mixed up:
-
-- ``Resolved.source`` is where the value sits *in the layer it came from*:
-  dotted wire keys, a list position as that layer stores it
-  (``segments[1].outbound[0]``). The same segment can be at another position
-  in the profile and in the edge.
-- The paths ``effective_dump`` gives name the value in *the view*: dotted wire
-  keys, a keyed ``Layered`` child by its key (``segments[<segmentId>]``, the
-  alt key when the list has one) and any other list item by its position in
-  the view (``[<index>]``). That is the form the server's composed modules are
-  compared in.
+``Resolved.source`` is where the value sits *in the layer it came from*: dotted
+wire keys, a list position as that layer stores it (``segments[1].outbound[0]``).
+The same segment can be at another position in the profile and in the edge.
 """
 
 import copy
 from typing import Any, cast
 
-from pydantic import MISSING, TypeAdapter
+from pydantic import MISSING
 from pydantic_core import PydanticUndefined
 
-from .base import JsonObject, item_key, wire_name
+from .base import wire_name
 from .field_kind import Edge, Effective, Kind, Profile, field_kind
-from .fields import KeySpec, get_key_spec
+from .fields import get_key_field
 from .layers import Authority, display_default, item_identity, profile_stores
 from .model import Layered
 from .owned import ByFlag, Owned
-from .path import key_text
 from .resolved import Origin, Resolved
 
-__all__ = ["Authority", "effective_dump", "effective_view"]
+__all__ = ["Authority", "effective_view"]
 
 
 # ---------------------------------------------------------------------------
@@ -64,8 +54,8 @@ def effective_view[M: Layered[Any]](
       inherit (``EDGE``); else the profile's value when the profile stores it
       (``PROFILE``); else the display default (``FACTORY``). An ``Authority``
       rule on the field then may replace the result with the profile's value;
-    - ``EdgeOnly`` and ``ProfileOnly``: that layer's value (``FACTORY`` with
-      the field's default when that layer is not there);
+    - ``ProfileOnly``: the profile's value (``FACTORY`` with the field's default
+      when the profile layer is not there);
     - ``Additive``: the edge's entries, then the profile's, each a ``Resolved``;
     - ``Unconverted``: ``MISSING``.
 
@@ -127,13 +117,9 @@ def _build[M: Layered[Any]](
                 values[name] = _inheritable(
                     cls, name, edge, profile, key, edge_at, profile_at
                 )
-            case Kind.EDGE_ONLY:
-                values[name] = _layer_only(
-                    cls, name, Origin.EDGE, edge, key, edge_at, own_at
-                )
             case Kind.PROFILE_ONLY:
-                values[name] = _layer_only(
-                    cls, name, Origin.PROFILE, profile, key, profile_at, own_at
+                values[name] = _profile_only(
+                    cls, name, profile, key, profile_at, own_at
                 )
             case Kind.ADDITIVE:
                 values[name] = _additive(name, edge, profile, key, edge_at, profile_at)
@@ -180,22 +166,21 @@ def _inheritable(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
     return resolved
 
 
-def _layer_only(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
+def _profile_only(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
     cls: type[Layered[Any]],
     name: str,
-    origin: Origin,
-    layer: Layered[Any] | None,
+    profile: Layered[Profile] | None,
     key: str,
-    layer_at: str,
+    profile_at: str,
     own_at: str,
 ) -> object:
-    """The value of an ``EdgeOnly`` or ``ProfileOnly`` field.
+    """The value of a ``ProfileOnly`` field.
 
-    It is *layer*'s value, or the field's default when the layer is not there.
+    It is the profile's value, or the field's default when *profile* is not there.
     """
-    value: object = MISSING if layer is None else getattr(layer, name)
+    value: object = MISSING if profile is None else getattr(profile, name)
     if value is not MISSING:
-        return Resolved(origin, _copy(value), _join(layer_at, key))
+        return Resolved(Origin.PROFILE, _copy(value), _join(profile_at, key))
     default: object = cls.model_fields[name].get_default(call_default_factory=True)
     if default is PydanticUndefined:
         return MISSING
@@ -290,8 +275,8 @@ def _children(  # noqa: PLR0913, PLR0917 (existing: split it when it next change
     edge_at: str,
     profile_at: str,
 ) -> list[object]:
-    spec = get_key_spec(cls.model_fields[name])
-    if spec is None:
+    key_field = get_key_field(cls.model_fields[name])
+    if key_field is None:
         raise TypeError(
             f"{cls.__name__}.{name}: a list of Layered models is matched between the "
             "edge layer and the profile layer by key, and this list has none: declare "
@@ -302,15 +287,17 @@ def _children(  # noqa: PLR0913, PLR0917 (existing: split it when it next change
     profile_items = _layered_items(profile_value)
     waiting: dict[object, list[int]] = {}
     for position, item in enumerate(edge_items):
-        waiting.setdefault(item_identity(item, spec.paths, spec.alt), []).append(
-            position
-        )
+        waiting.setdefault(
+            item_identity(item, key_field.key_paths, key_field.alt), []
+        ).append(position)
     edge_base = _join(edge_at, key)
     profile_base = _join(profile_at, key)
     built: list[object] = []
     matched: set[int] = set()
     for position, item in enumerate(profile_items):
-        counterpart = waiting.get(item_identity(item, spec.paths, spec.alt))
+        counterpart = waiting.get(
+            item_identity(item, key_field.key_paths, key_field.alt)
+        )
         index = counterpart.pop(0) if counterpart else None
         if index is not None:
             matched.add(index)
@@ -335,109 +322,3 @@ def _layered_items(value: object) -> list[Any]:
     if not isinstance(value, list):
         return []
     return [item for item in cast("list[object]", value) if isinstance(item, Layered)]
-
-
-# ---------------------------------------------------------------------------
-# The dump
-# ---------------------------------------------------------------------------
-
-
-def effective_dump(
-    view: Layered[Effective],
-) -> tuple[JsonObject, dict[str, Resolved[object]]]:
-    """The view as wire JSON, and the ``Resolved`` of each wire path in it.
-
-    The JSON has the wire keys (aliases) and the values as JSON mode writes them; a key
-    is absent where the view has ``MISSING`` (an ``Unconverted`` field), or a
-    ``Resolved`` of it (an ``EdgeOnly`` or ``ProfileOnly`` field whose layer holds none,
-    and has no default). A stored value (``EDGE`` or ``PROFILE``) is written as stored:
-    the fields of a model it was not given are left out, which is what the server
-    composes from the same data. A display default (``FACTORY``) is written whole. Each
-    ``Resolved`` is written as its value. The map has an entry for each ``Resolved`` of
-    the view, an item of an ``Additive`` list included, under its path in the view:
-    dotted wire keys, a keyed ``Layered`` child as ``segments[<segmentId>]`` (the alt
-    key; the key where the list has none) and any other list item as ``[<index>]``. That
-    is not the ``Resolved``'s own ``source``, which is its place in the layer it came
-    from.
-    """
-    found: dict[str, Resolved[object]] = {}
-    return _dump_model(view, "", found), found
-
-
-def _dump_model(
-    view: Layered[Effective], prefix: str, found: dict[str, Resolved[object]]
-) -> JsonObject:
-    cls = type(view)
-    data: JsonObject = {}
-    for name, info in cls.model_fields.items():
-        value: object = getattr(view, name)
-        if value is MISSING:
-            continue
-        key = wire_name(cls, name)
-        path = _join(prefix, key)
-        if isinstance(value, Resolved):
-            resolved = cast("Resolved[object]", value)
-            if (
-                resolved.value is MISSING
-            ):  # an EdgeOnly or ProfileOnly field its layer lacks
-                continue
-            found[path] = resolved
-            data[key] = _json(resolved.value, full=resolved.origin is Origin.FACTORY)
-        elif isinstance(value, Layered):
-            data[key] = _dump_model(cast("Layered[Effective]", value), path, found)
-        elif isinstance(value, list):
-            data[key] = _dump_list(
-                cast("list[object]", value), path, get_key_spec(info), found
-            )
-        else:
-            data[key] = _json(value)
-    return data
-
-
-def _dump_list(
-    items: list[object],
-    path: str,
-    spec: KeySpec | None,
-    found: dict[str, Resolved[object]],
-) -> list[object]:
-    dumped: list[object] = []
-    for position, item in enumerate(items):
-        if isinstance(item, Resolved):
-            resolved = cast("Resolved[object]", item)
-            found[f"{path}[{position}]"] = resolved
-            dumped.append(_json(resolved.value, full=resolved.origin is Origin.FACTORY))
-        elif isinstance(item, Layered):
-            child = cast("Layered[Effective]", item)
-            text = None if spec is None else _identity_text(child, spec)
-            where = f"{path}[{position if text is None else text}]"
-            dumped.append(_dump_model(child, where, found))
-        else:
-            dumped.append(_json(item))
-    return dumped
-
-
-def _identity_text(item: object, spec: KeySpec) -> str | None:
-    """The text of *item*'s identity in its list.
-
-    It is the alt key's value, else the key as text (a composite key as ``key_text``
-    writes it); ``None`` for an item with neither.
-    """
-    kind, found = item_identity(item, spec.paths, spec.alt)
-    if kind == "alt":
-        return str(found)
-    key = item_key(item, spec.paths)
-    if key is None:
-        return None
-    return key_text(key) if isinstance(key, tuple) else str(key)
-
-
-_ANY: TypeAdapter[object] = TypeAdapter(object)
-
-
-def _json(value: object, *, full: bool = False) -> object:
-    """*value* as JSON mode writes it.
-
-    Unless *full*, a model leaves out the fields it was not given (the stored data, not
-    the defaults the model fills in).
-    """
-    return _ANY.dump_python(value, mode="json", by_alias=True, exclude_unset=not full)

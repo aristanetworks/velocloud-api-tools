@@ -177,8 +177,6 @@ type Refusal[Req] = Callable[[VcoError, Req], Exception | None]
 
 @dataclass(frozen=True, kw_only=True)
 class _Portal[**P, Req: VcoModel, Bound](Declared[P, Req, Bound], ABC):
-    validation_context: Mapping[str, object] | None = None
-    """The context the answer is validated with."""
     refuse: Refusal[Req] | None = None
     """pyvelo's error for a VCO error that means something about the request."""
 
@@ -202,13 +200,8 @@ class _Portal[**P, Req: VcoModel, Bound](Declared[P, Req, Bound], ABC):
         *,
         empty: Callable[[], Empty] | None = None,
     ) -> T | Empty:
-        context = (
-            None if self.validation_context is None else dict(self.validation_context)
-        )
         try:
-            return await client.portal(
-                self.method, request, answer, validation_context=context
-            )
+            return await client.portal(self.method, request, answer)
         except VcoError as error:
             if isinstance(error, VcoEmptyResultError) and empty is not None:
                 return empty()

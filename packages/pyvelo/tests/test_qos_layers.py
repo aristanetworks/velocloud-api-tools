@@ -4,7 +4,7 @@ And what each layer holds.
 """
 
 import copy
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from pydantic import MISSING
@@ -24,7 +24,7 @@ from pyvelo.core import (
     field_kind,
     wire_name,
 )
-from pyvelo.core.effective import effective_dump, effective_view
+from pyvelo.core.effective import effective_view
 from pyvelo.core.field_kind import Effective
 from pyvelo.core.model import VcoModel
 from pyvelo.core.resolved import Origin
@@ -95,7 +95,7 @@ def test_profile_qos_reads_the_template_display_defaults() -> None:
     assert (qoe.video.latency.yellow, qoe.video.latency.red) == (25, 65)
     assert (qoe.transactional.latency.yellow, qoe.transactional.latency.red) == (50, 80)
     assert profile.model_fields_set == {"segments"}
-    assert profile.model_dump(mode="json", by_alias=True) == {"segments": []}
+    assert profile.model_dump(mode="json", exclude_unset=True) == {"segments": []}
 
 
 def test_a_display_default_is_a_fresh_object() -> None:
@@ -113,7 +113,7 @@ def test_a_profile_segment_without_a_cos_mapping_reads_the_default_one() -> None
     assert segment.cos_mapping == CosMapping()
     assert segment.cos_mapping.override is False
     assert "cos_mapping" not in segment.model_fields_set
-    assert "cosMapping" not in segment.model_dump(mode="json", by_alias=True)
+    assert "cosMapping" not in segment.model_dump(mode="json", exclude_unset=True)
 
 
 def test_edge_qos_values_are_owned() -> None:
@@ -124,7 +124,7 @@ def test_edge_qos_values_are_owned() -> None:
     edge = QosData[Edge].model_validate(raw)
     assert edge.service_rate_limit.is_local  # a disabled limit is local
     assert edge.qoe.is_local is False
-    assert edge.model_dump(mode="json", by_alias=True) == raw
+    assert edge.model_dump(mode="json", exclude_unset=True) == raw
 
 
 def test_a_cos_mapping_stored_with_its_flag_off_is_kept_and_not_local() -> None:
@@ -193,17 +193,11 @@ def test_a_profile_segment_without_defaults_stays_without_them() -> None:
     module = qos_mod(raw, layer=Profile)
     segment = module.data.segments[0]
     assert segment.defaults is MISSING
-    assert "defaults" not in segment.model_dump(mode="json", by_alias=True)
+    assert "defaults" not in segment.model_dump(mode="json", exclude_unset=True)
     edge = qos_mod(raw, layer=Edge, module_id=2)
     view = effective_view(edge.data, module.data, QosData[Effective])
     defaults = view.segments[0].defaults
     assert (defaults.origin, defaults.value) == (Origin.FACTORY, MISSING)
-    # A dump of the view leaves it out, and gives the rest of the segment.
-    dumped, found = effective_dump(view)
-    (dumped_segment,) = cast("list[dict[str, object]]", dumped["segments"])
-    assert "defaults" not in dumped_segment
-    assert not [path for path in found if path.endswith(".defaults")]
-    assert "cosMapping" in dumped_segment
 
 
 def test_edge_defaults_are_not_the_edge_s() -> None:
@@ -212,7 +206,7 @@ def test_edge_defaults_are_not_the_edge_s() -> None:
     module = qos_mod({"segments": [entry]}, layer=Edge)
     segment = module.data.segments[0]
     assert segment.defaults is MISSING  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-    assert "defaults" not in segment.model_dump(mode="json", by_alias=True)
+    assert "defaults" not in segment.model_dump(mode="json", exclude_unset=True)
     raw = module.raw_data
     assert isinstance(raw, dict)
     assert raw["segments"][0]["defaults"] == entry["defaults"]

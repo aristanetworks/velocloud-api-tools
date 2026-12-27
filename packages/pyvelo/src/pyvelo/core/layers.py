@@ -15,7 +15,7 @@ server returns for an edge; read only). One declaration gives all four::
         )
 
 ``Data[Edge]`` holds ``Owned[bool]`` in ``enabled``, ``Data[Profile]`` a
-``bool``. The field *kind* (``Inheritable``, ``EdgeOnly``, ``ProfileOnly``,
+``bool``. The field *kind* (``Inheritable``, ``ProfileOnly``,
 ``Additive``, ``Unconverted``, or none: structural) decides the type each layer
 gives. At runtime ``Kind[T]`` is a *carrier*, generic over the layer and ``T``;
 pydantic substitutes the layer when the model is parametrized and the
@@ -44,7 +44,6 @@ from typing import (
     ClassVar,
     Final,
     Generic,
-    NamedTuple,
     Self,
     Union,  # pyright: ignore[reportDeprecated]  # the origin of ``T | MISSING``, below
     final,
@@ -67,11 +66,7 @@ from pydantic import (
 from pydantic_core import CoreSchema, core_schema
 
 from .base import (
-    JsonObject,
     VcoModelBase,
-    note_read_copy,
-    same_state,
-    wire_name,
 )
 from .field_kind import (
     ANY_SCHEMA,
@@ -86,9 +81,7 @@ from .field_kind import (
     carrier_layer,
     field_kind,
 )
-from .fields import ConfigContext, LevelMarker
 from .owned import ByFlag, ByPresence, Encoding, MemberOf, Owned
-from .owned import unwrap as unwrap  # noqa: PLC0414 (re-exported: it is defined beside Owned, which base imports)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -204,13 +197,13 @@ def kind_default(
 ) -> Any:
     """The default of a field of one of four kinds.
 
-    The kinds are ``EdgeOnly``, ``ProfileOnly``, ``Additive`` and ``Unconverted``.
+    The kinds are ``ProfileOnly``, ``Additive`` and ``Unconverted``.
 
     ``kind_default("")`` or ``kind_default(factory=list)``: exactly one of the two; the
     value may be ``MISSING``. It is ``Field(default=value)`` or
     ``Field(default_factory=factory)`` typed ``Any``, because the checker takes a plain
-    default for a value that is not the field's declared kind (``EdgeOnly[str] = ""`` is
-    an error) and still treats the field as optional. An ``Inheritable`` field has no
+    default for a value that is not the field's declared kind (``ProfileOnly[str] = ""``
+    is an error) and still treats the field as optional. An ``Inheritable`` field has no
     use for it: it is ``= Field(default=...)`` and its default is the ``Default``.
     """
     if (value is _NO_VALUE) == (factory is None):
@@ -239,7 +232,7 @@ def _missing_for_json(_value: object) -> None:
 def _holds_missing() -> CoreSchema:
     """A schema that reads no input and holds ``MISSING``.
 
-    The field is of the other layer.
+    The field is of the profile layer.
     """
     return core_schema.no_info_plain_validator_function(
         _ignore_input,
@@ -269,9 +262,7 @@ class _InheritableCarrier(Carrier[L, T]):
                 stored: object = value.stored  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
                 if stored is MISSING:
                     return Owned(MISSING)
-                held = validate(copy.deepcopy(stored))
-                note_read_copy(held)
-                return Owned(held)
+                return Owned(validate(copy.deepcopy(stored)))
             return Owned(validate(value))
 
         def stored_of(value: Owned[Any], dump: Callable[[object], object]) -> object:
@@ -287,17 +278,6 @@ class _InheritableCarrier(Carrier[L, T]):
         return core_schema.with_default_schema(
             owned_schema, default_factory=_empty_owned
         )
-
-
-class _EdgeOnlyCarrier(Carrier[L, T]):
-    kind: ClassVar[Kind] = Kind.EDGE_ONLY
-
-    @classmethod
-    @override
-    def _profile_schema(
-        cls, inner: object, handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
-        return _holds_missing()
 
 
 class _ProfileOnlyCarrier(Carrier[L, T]):
@@ -319,7 +299,6 @@ class _UnconvertedCarrier(Carrier[L, T]):
 
 _CARRIERS: Mapping[Kind, type[Carrier[Any, Any]]] = {
     Kind.INHERITABLE: _InheritableCarrier,
-    Kind.EDGE_ONLY: _EdgeOnlyCarrier,
     Kind.PROFILE_ONLY: _ProfileOnlyCarrier,
     Kind.ADDITIVE: _AdditiveCarrier,
     Kind.UNCONVERTED: _UnconvertedCarrier,
@@ -427,43 +406,11 @@ if TYPE_CHECKING:
         def __set__(self, obj: object, value: T) -> None:
             """Assign the field a ``T``."""
 
-    class EdgeOnly[T](LevelMarker):
-        """Annotated marker: field absent at profile level.
+    class ProfileOnly[T]:
+        """Field kind: the field exists only in the profile layer.
 
-        Subscripted, ``EdgeOnly[T]`` is the field kind of a ``Layered`` model:
-        the field exists only in the edge layer (``T``), and the effective
-        view gives it with its origin (``Resolved[T]``).
+        ``T`` there, and ``Resolved[T]`` on the effective view.
         """
-
-        kind: ClassVar[Kind] = Kind.EDGE_ONLY
-
-        @overload
-        def __get__(self, obj: None, owner: type) -> Self: ...
-        @overload
-        def __get__(self, obj: LayeredBase[Edge], owner: type | None = None) -> T: ...
-        @overload
-        def __get__(
-            self, obj: LayeredBase[Effective], owner: type | None = None
-        ) -> Resolved[T]: ...
-        @overload
-        def __get__(
-            self, obj: LayeredBase[Composed], owner: type | None = None
-        ) -> T: ...
-        def __get__(self, obj: object, owner: type | None = None) -> object:
-            """The field's value, typed per layer by the overloads above."""
-
-        def __set__(self, obj: object, value: T) -> None:
-            """Assign the field a ``T``."""
-
-    class ProfileOnly[T](LevelMarker):
-        """Annotated marker: field absent at edge level.
-
-        Subscripted, ``ProfileOnly[T]`` is the field kind of a ``Layered``
-        model: the field exists only in the profile layer (``T``), and the
-        effective view gives it with its origin (``Resolved[T]``).
-        """
-
-        kind: ClassVar[Kind] = Kind.PROFILE_ONLY
 
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
@@ -523,29 +470,11 @@ else:
             """``Unconverted[item]``: the ``Kind.UNCONVERTED`` carrier of *item*."""
             return carrier(Kind.UNCONVERTED, item)
 
-    class EdgeOnly(LevelMarker):
-        """Annotated marker: field absent at profile level.
+    class ProfileOnly:
+        """Field kind: the field exists only in the profile layer.
 
-        Subscripted, ``EdgeOnly[T]`` is the field kind of a ``Layered`` model:
-        the field exists only in the edge layer (``T``), and the effective
-        view gives it with its origin (``Resolved[T]``).
+        ``T`` there, and ``Resolved[T]`` on the effective view.
         """
-
-        kind: ClassVar[Kind] = Kind.EDGE_ONLY
-
-        def __class_getitem__(cls, item: object) -> object:
-            """``EdgeOnly[item]``: the ``Kind.EDGE_ONLY`` carrier of *item*."""
-            return carrier(Kind.EDGE_ONLY, item)
-
-    class ProfileOnly(LevelMarker):
-        """Annotated marker: field absent at edge level.
-
-        Subscripted, ``ProfileOnly[T]`` is the field kind of a ``Layered``
-        model: the field exists only in the profile layer (``T``), and the
-        effective view gives it with its origin (``Resolved[T]``).
-        """
-
-        kind: ClassVar[Kind] = Kind.PROFILE_ONLY
 
         def __class_getitem__(cls, item: object) -> object:
             """``ProfileOnly[item]``: the ``Kind.PROFILE_ONLY`` carrier of *item*."""
@@ -647,19 +576,12 @@ def display_default(field_info: FieldInfo) -> object:
     return default.make()
 
 
-def _is_stored(model: VcoModelBase, name: str, default: Default) -> bool:
-    return name in model.model_fields_set or not same_state(
-        getattr(model, name), default.make()
-    )
-
-
 def profile_stores(model: LayeredBase[Profile], name: str) -> bool:
     """Whether the profile layer stores the ``Inheritable`` field *name* of *model*.
 
     It does when the field is in ``model_fields_set`` (read from data or
     assigned) or its value differs from the display default (changed in
-    place). The profile dump writes exactly the fields that are stored, and
-    the effective view takes a value from the profile only when it is.
+    place). The effective view takes a value from the profile only then.
     """
     default = _default_of(type(model).model_fields[name])
     if default is None:
@@ -667,7 +589,7 @@ def profile_stores(model: LayeredBase[Profile], name: str) -> bool:
             f"{type(model).__name__}.{name} is not an Inheritable field: only that "
             "kind has a display default, which says whether a profile stores it"
         )
-    return _is_stored(model, name, default)
+    return name in model.model_fields_set or getattr(model, name) != default.make()
 
 
 class OwnedGroup:
@@ -830,13 +752,6 @@ _READ_ONLY_MESSAGE = (
 )
 
 
-class _DumpRule(NamedTuple):
-    name: str
-    alias: str
-    action: str  # "drop", "owned" or "unless_stored"
-    default: Default | None
-
-
 _OUTSIDE_VALIDATOR_MARKERS = (AfterValidator, WrapValidator, PlainValidator)
 
 
@@ -912,16 +827,6 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
             f"{name}[Edge] or {name}[Profile], before validating or building it"
         )
 
-    @property
-    @override
-    def config_context(self) -> ConfigContext | None:
-        layer = type(self).layer()
-        if layer is Edge:
-            return ConfigContext.EDGE
-        if layer is Profile:
-            return ConfigContext.PROFILE
-        return None
-
     @model_validator(mode="wrap")
     @classmethod
     def _check_layer(
@@ -939,7 +844,7 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
                 "view with effective_view"
             )
         model = handler(data)
-        # A field of the other layer holds MISSING, whatever its default says.
+        # A profile's field holds MISSING on an edge, whatever its default says.
         for name in cls._other_layer_fields():
             object.__setattr__(model, name, MISSING)
             model.__pydantic_fields_set__.discard(name)
@@ -1000,18 +905,12 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
     @classmethod
     @functools.cache
     def _other_layer_fields(cls) -> tuple[str, ...]:
-        layer = cls.layer()
-        other = (
-            Kind.EDGE_ONLY
-            if layer is Profile
-            else Kind.PROFILE_ONLY
-            if layer is Edge
-            else None
-        )
+        if cls.layer() is not Edge:
+            return ()
         return tuple(
             name
             for name, info in cls.model_fields.items()
-            if other is not None and field_kind(info).kind is other
+            if field_kind(info).kind is Kind.PROFILE_ONLY
         )
 
     @classmethod
@@ -1103,52 +1002,3 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
             if not name.startswith("_"):
                 type(self)._refuse_replacing(name)
         return super().model_copy(update=update, deep=deep)
-
-    @classmethod
-    @functools.cache
-    def _dump_rules(cls) -> tuple[_DumpRule, ...]:
-        layer = cls.layer()
-        rules: list[_DumpRule] = []
-        for name, info in cls.model_fields.items():
-            kind = field_kind(info).kind
-            alias = wire_name(cls, name)
-            if (kind is Kind.EDGE_ONLY and layer is Profile) or (
-                kind is Kind.PROFILE_ONLY and layer is Edge
-            ):
-                rules.append(_DumpRule(name, alias, "drop", None))
-            elif kind is Kind.INHERITABLE and layer is Edge:
-                rules.append(_DumpRule(name, alias, "owned", None))
-            elif kind is Kind.INHERITABLE and layer is Profile:
-                rules.append(_DumpRule(name, alias, "unless_stored", _default_of(info)))
-        return tuple(rules)
-
-    @override
-    def _finish_dump(
-        self,
-        dumped: JsonObject,
-        *,
-        by_alias: bool,
-        compact_value: Callable[[object], object] | None,
-    ) -> JsonObject:
-        # What the layer writes: an edge field with nothing stored, and the
-        # fields of the other layer, are left out; a profile field is written
-        # when the profile stores it (assigned or read from data) or when its
-        # value is not the display default, so reading a display default
-        # never writes it.
-        for rule in type(self)._dump_rules():
-            key = rule.alias if by_alias else rule.name
-            if rule.action == "drop":
-                _ = dumped.pop(key, None)
-            elif rule.action == "owned":
-                owned: object = getattr(self, rule.name)
-                if not isinstance(owned, Owned):
-                    continue
-                if owned.stored is MISSING:  # pyright: ignore[reportUnknownMemberType]
-                    _ = dumped.pop(key, None)
-                elif compact_value is not None:
-                    dumped[key] = compact_value(owned.stored)  # pyright: ignore[reportUnknownMemberType]
-            elif rule.default is not None and not _is_stored(
-                self, rule.name, rule.default
-            ):
-                _ = dumped.pop(key, None)
-        return dumped

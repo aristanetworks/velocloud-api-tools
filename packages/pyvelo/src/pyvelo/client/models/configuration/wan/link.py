@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import MISSING, Field, field_validator
 
 from pyvelo.client.models.configuration.common import AddressType
-from pyvelo.core import Alias, NewItemId, VcoModel
+from pyvelo.core import Alias, VcoModel
 
 from .common import (
     BandwidthMeasurement,
@@ -27,7 +27,7 @@ class WanLinkCosEntry(VcoModel):
     bandwidth_percent: Annotated[int | float, Alias("bandwidthPct")] = 100
     default_class_of_service: bool = False
     dscp_tags: list[str]
-    id: Annotated[uuid.UUID | MISSING, NewItemId()] = MISSING
+    id: uuid.UUID | MISSING = MISSING
     name: str | MISSING = MISSING
     policing: bool = False
     static_sla: Annotated[WanLinkStaticSla, Alias("staticSLA")] = Field(

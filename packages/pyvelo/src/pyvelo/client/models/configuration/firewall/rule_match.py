@@ -13,17 +13,12 @@ from pyvelo.client.models.configuration.common import (
     VlanType,
 )
 from pyvelo.core import Alias, VcoModel
-from pyvelo.core.fields import Normalizer, Resolvable
+from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import (
     AddressGroupIdentity,
     ApplicationIdentity,
     ServiceGroupIdentity,
 )
-
-
-def _subnet_mask_normalizer(v: Any) -> Any:
-    return "any" if isinstance(v, str) and v == "255.255.255.255" else v
-
 
 # The UI stores null for a group that is not chosen: null and an absent key
 # both mean no group.
@@ -61,12 +56,8 @@ class OutboundRuleMatch(VcoModel):
             self.destination_ip = MISSING
 
     # Subnet masks
-    source_subnet_mask: Annotated[
-        str, Alias("ssm"), Normalizer(_subnet_mask_normalizer)
-    ] = "any"
-    destination_subnet_mask: Annotated[
-        str, Alias("dsm"), Normalizer(_subnet_mask_normalizer)
-    ] = "any"
+    source_subnet_mask: Annotated[str, Alias("ssm")] = "any"
+    destination_subnet_mask: Annotated[str, Alias("dsm")] = "any"
 
     # Port ranges
     source_port_low: Annotated[int, Alias("sport_low")] = -1

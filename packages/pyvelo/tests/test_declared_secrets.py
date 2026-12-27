@@ -6,7 +6,7 @@ from typing import Final, NamedTuple
 from declared_models import Held, held_by, model_classes
 from pyvelo.client.schemas.configuration import ConfigurationBase
 from pyvelo.core import Path, VcoModel, hide_secrets, wire_name
-from pyvelo.core.fields import get_key_spec, is_secret
+from pyvelo.core.fields import get_key_field, is_secret
 from pyvelo.core.secrets import declares_secret
 
 SECRET: Final = "s3cret"
@@ -177,19 +177,19 @@ def test_every_declared_secret_is_hidden_wherever_the_classes_reach_it() -> None
 def secret_keys() -> list[str]:
     """Each key path and alt key of a keyed list that names a secret.
 
-    A path is of python names from an item of the list (``KeySpec``); it
+    A path is of python names from an item of the list (``KeyField``); it
     names a secret where any field on the way is marked ``Secret()``.
     """
     found: list[str] = []
     for cls in model_classes():
         for name, field_info in cls.model_fields.items():
-            spec = get_key_spec(field_info)
-            if spec is None:
+            key_field = get_key_field(field_info)
+            if key_field is None:
                 continue
             items = {h.cls for h in held(cls) if h.name == name}
             found.extend(
                 f"{cls.__name__}.{name}: {path}"
-                for path in (*spec.paths, spec.alt)
+                for path in (*key_field.key_paths, key_field.alt)
                 if path is not None and names_a_secret(items, path)
             )
     return found

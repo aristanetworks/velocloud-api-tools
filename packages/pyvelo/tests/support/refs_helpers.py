@@ -12,7 +12,6 @@ from typing import Any
 from manage_testing import ModuleStore
 from pydantic import MISSING
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
-from pyvelo.core import ConfigContext
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_module_json, make_segment_resolver
@@ -81,44 +80,13 @@ def segment_row(segment_id: int, object_id: int, logical_id: str) -> dict[str, A
     }
 
 
-def service_row(
-    name: str,
-    logical_id: str,
-    object_id: int,
-    segment_object_id: int,
-    segment_logical_id: str,
-) -> dict[str, Any]:
-    """A complete per-segment row as read, of ref *name*."""
-    return {
-        "id": 8000 + object_id,
-        "configurationId": CONFIG,
-        "moduleId": DS_ID,
-        "enterpriseObjectId": object_id,
-        "ref": name,
-        "segmentObjectId": segment_object_id,
-        "segmentLogicalId": segment_logical_id,
-        "logicalId": logical_id,
-        "name": f"service-{object_id}",
-        "type": "dns",
-        "object": "NETWORK_SERVICE",
-        "data": {},
-    }
-
-
 def ds_module(
     segments: list[dict[str, Any]],
     refs: dict[str, Any] | MISSING,
-    *,
-    refs_loaded: bool = True,
-    level: ConfigContext = ConfigContext.PROFILE,
-    version: str = "v1",
 ) -> DeviceSettingsConfigurationModule:
     """A device settings module of configuration ``CONFIG``.
 
     It has the given segments and refs.
-
-    It is validated as a read is, at *level*, with *refs_loaded* as the
-    validation context's flag.
     """
     data = {"lan": {"networks": [], "interfaces": []}, "segments": segments}
     row = make_module_json(
@@ -126,26 +94,17 @@ def ds_module(
         copy.deepcopy(data),
         module_id=DS_ID,
         configuration_id=CONFIG,
-        version=version,
+        version="v1",
         refs=copy.deepcopy(refs) if refs is not MISSING else MISSING,
     )
-    return DeviceSettingsConfigurationModule.model_validate(
-        row, context={"config_level": level, "refs_loaded": refs_loaded}
-    )
+    return DeviceSettingsConfigurationModule.model_validate(row)
 
 
-def unset_provider_module(
-    *, refs_loaded: bool = True
-) -> DeviceSettingsConfigurationModule:
-    """A module whose Global Segment has a primary provider stub and no row for it.
-
-    With *refs_loaded* false it has no refs at all, as a module from
-    ``getConfigurationModules`` has none.
-    """
+def unset_provider_module() -> DeviceSettingsConfigurationModule:
+    """A module whose Global Segment has a primary provider stub and no row for it."""
     return ds_module(
         [segment_entry(0, "Global Segment", SEG0, dns=dns(primary=True))],
-        {SEGMENT: segment_row(0, SEG0_OBJECT, SEG0)} if refs_loaded else MISSING,
-        refs_loaded=refs_loaded,
+        {SEGMENT: segment_row(0, SEG0_OBJECT, SEG0)},
     )
 
 

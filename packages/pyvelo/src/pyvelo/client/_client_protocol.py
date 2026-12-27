@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -26,8 +26,6 @@ class VcoClientBaseProtocol(Protocol):
         method: str,
         request: VcoModel,
         result_type: type[T],
-        *,
-        validation_context: dict[str, Any] | None = None,
     ) -> T: ...
 
     async def portal_list[T: BaseModel](

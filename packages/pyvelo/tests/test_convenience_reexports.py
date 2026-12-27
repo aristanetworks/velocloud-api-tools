@@ -4,7 +4,7 @@ import pyvelo
 import pyvelo.client
 import pyvelo.core
 from pyvelo.client import exceptions
-from pyvelo.core import base, fields, path
+from pyvelo.core import path
 
 
 class TestErrorReexports:
@@ -17,15 +17,7 @@ class TestErrorReexports:
 
 
 class TestCoreReexports:
-    def test_the_names_that_read_a_path_and_a_list_come_from_pyvelo_core(self) -> None:
-        homes = {
-            "list_kind": base,
-            "ListKind": base,
-            "Path": path,
-            "Key": path,
-            "key_text": path,
-            "is_positional": fields,
-        }
-        for name, home in homes.items():
-            assert getattr(pyvelo.core, name) is getattr(home, name), name
+    def test_the_names_that_read_a_path_come_from_pyvelo_core(self) -> None:
+        for name in ("Path", "Key", "key_text"):
+            assert getattr(pyvelo.core, name) is getattr(path, name), name
             assert name in pyvelo.core.__all__, name

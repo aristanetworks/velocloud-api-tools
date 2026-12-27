@@ -1,7 +1,7 @@
 """The effective view: each value of an edge layer and a profile layer with its origin.
 
-One test per row of the resolution table, then the edge with no row, the
-read-only view and the dump the comparison with the server reads.
+One test per row of the resolution table, then the edge with no row and the
+read-only view.
 """
 
 from typing import Annotated, Any
@@ -14,15 +14,14 @@ from pyvelo.core import (
     ByFlag,
     Default,
     Edge,
-    EdgeOnly,
     Effective,
     Inheritable,
     Layered,
     Origin,
     Owned,
     Profile,
+    ProfileOnly,
     Resolved,
-    effective_dump,
     effective_view,
     kind_default,
 )
@@ -37,10 +36,6 @@ def _view(edge: dict[str, object] | None, profile: dict[str, object]) -> Mod[Eff
     p = Mod[Profile].model_validate(mod_json(**profile))
     e = None if edge is None else Mod[Edge].model_validate(mod_json(**edge))
     return effective_view(e, p, Mod[Effective])
-
-
-def _resolved(view: Mod[Effective]) -> dict[str, Resolved[object]]:
-    return effective_dump(view)[1]
 
 
 def test_a_local_edge_value_wins() -> None:
@@ -134,9 +129,8 @@ def test_the_authority_rule_leaves_other_values_alone() -> None:
     assert _view({}, {}).enabled.origin is Origin.FACTORY
 
 
-def test_edge_only_and_profile_only_take_their_layer() -> None:
-    view = _view({"edgeNote": "e"}, {"profileNote": "p"})
-    assert view.edge_note == Resolved(Origin.EDGE, "e", "edgeNote")
+def test_a_profile_only_field_takes_the_profiles_value() -> None:
+    view = _view({}, {"profileNote": "p"})
     assert view.profile_note == Resolved(Origin.PROFILE, "p", "profileNote")
 
 
@@ -194,11 +188,11 @@ def test_without_an_edge_row_every_origin_is_profile_or_factory() -> None:
         segments=[_seg(1, rules=[{"name": "p1"}], mapping={"override": True})],
     )
     view = _view(None, profile)
-    found = _resolved(view)
-    assert found
-    assert {r.origin for r in found.values()} == {Origin.PROFILE, Origin.FACTORY}
     assert view.level == Resolved(Origin.PROFILE, 2, "level")
-    assert view.edge_note == Resolved(Origin.FACTORY, "", "edgeNote")
+    assert view.enabled == Resolved(Origin.FACTORY, True, "enabled")
+    assert view.segments[0].mapping == Resolved(
+        Origin.PROFILE, Flagged(override=True), "segments[0].mapping"
+    )
     assert view.segments[0].rules == [
         Resolved(Origin.PROFILE, Rule(name="p1"), "segments[0].rules[0]")
     ]
@@ -242,62 +236,6 @@ def test_effective_view_refuses_a_class_of_another_layer() -> None:
         _ = effective_view(None, profile, Mod[Edge])
 
 
-def test_effective_dump_writes_a_stored_value_as_stored_and_a_default_whole() -> None:
-    # The server composes the stored data: the fields a model was not given
-    # (its own defaults) are not in it, so they are not in the dump either.
-    # A display default is written whole.
-    data, _ = effective_dump(_view({}, {"settings": {"a": 9}}))
-    assert data["settings"] == {"a": 9}
-    data, _ = effective_dump(_view({}, {}))
-    assert data["settings"] == {"a": 1, "b": False}
-
-
-def test_effective_dump_gives_values_and_origins() -> None:
-    profile = mod_json(
-        level=2,
-        profileNote="p",
-        segments=[_seg(7, "S", rules=[{"name": "p1"}])],
-    )
-    edge = mod_json(
-        enabled=False,
-        edgeNote="e",
-        segments=[_seg(9, "T"), _seg(7, "S", rules=[{"name": "e1"}])],
-    )
-    data, found = effective_dump(_view(edge, profile))
-    assert data["enabled"] is False
-    assert data["level"] == 2
-    assert data["settings"] == {"a": 1, "b": False}
-    assert data["pairA"] == {"a": 1, "b": False}
-    assert data["pairOn"] is False
-    assert data["affinity"] == {"override": False, "affinity": []}
-    assert data["edgeNote"] == "e"
-    assert data["profileNote"] == "p"
-    # Unconverted is MISSING in the view: no key.
-    assert "legacy" not in data
-    segments: Any = data["segments"]
-    assert [s["segment"]["segmentId"] for s in segments] == [7, 9]
-    assert [r["name"] for r in segments[0]["rules"]] == ["e1", "p1"]
-    assert "legacy" not in segments[0]
-    assert segments[0]["mapping"] == {"override": False, "value": 0}
-
-    # The map: one entry per Resolved, keyed by wire path, segments by id and
-    # other list items by position in the view; the source keeps the stored
-    # position in the layer it came from.
-    assert found["enabled"] == Resolved(Origin.EDGE, False, "enabled")
-    assert found["level"] == Resolved(Origin.PROFILE, 2, "level")
-    assert found["pairA"].origin is Origin.FACTORY
-    assert found["segments[7].rules[0]"] == Resolved(
-        Origin.EDGE, Rule(name="e1"), "segments[1].rules[0]"
-    )
-    assert found["segments[7].rules[1]"] == Resolved(
-        Origin.PROFILE, Rule(name="p1"), "segments[0].rules[0]"
-    )
-    assert found["segments[7].mapping"].origin is Origin.FACTORY
-    assert found["segments[9].mapping"].origin is Origin.FACTORY
-    assert "legacy" not in found
-    assert all(isinstance(r, Resolved) for r in found.values())
-
-
 def test_authority_on_a_field_that_is_not_inheritable_is_refused() -> None:
     with pytest.raises(TypeError, match=r"Bad\.flag.*Authority"):
 
@@ -307,8 +245,8 @@ def test_authority_on_a_field_that_is_not_inheritable_is_refused() -> None:
     with pytest.raises(TypeError, match=r"Bad2\.note.*Authority"):
 
         class Bad2(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
-            note: Annotated[EdgeOnly[bool], Authority(lambda _: True)] = kind_default(
-                True
+            note: Annotated[ProfileOnly[bool], Authority(lambda _: True)] = (
+                kind_default(True)
             )
 
 

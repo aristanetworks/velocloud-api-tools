@@ -70,18 +70,6 @@ class _RawStack(RootModel[list[dict[str, Any]]]):
     """A configuration stack as the JSON it came as."""
 
 
-def stack_with_levels(
-    stack: GetEdgeConfigurationStackResult,
-) -> GetEdgeConfigurationStackResult:
-    """Give every module of an edge's stack the config level of its layer.
-
-    The edge's own configuration and every model inside it get the edge level,
-    the profile's the profile level, as a configuration read with
-    ``get_configuration`` has. The two are changed in place and returned.
-    """
-    return (stack[0].for_edge(), stack[1].for_profile())
-
-
 def _confirmation(operation: str) -> Callable[[RowsModifiedConfirmation], None]:
     def check(answer: RowsModifiedConfirmation) -> None:
         if answer.error:
@@ -128,11 +116,11 @@ class EdgeGroup(Group):
     ) -> GetEdgeConfigurationStackResult:
         """Read the Edge configuration followed by its enterprise profile.
 
-        Each module carries the configuration level of its layer, as in
-        get_configuration.
+        The first is an ``EdgeConfiguration``, the second an
+        ``EnterpriseConfigurationProfile``.
         """
         result = await self._get_edge_configuration_stack.send(request)
-        return stack_with_levels(result.root)
+        return result.root
 
     _edge_configuration_stack_rows = Call(
         method="edge/getEdgeConfigurationStack",

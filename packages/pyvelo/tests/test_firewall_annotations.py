@@ -3,9 +3,8 @@
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleMatch
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
-from pyvelo.core import KeySpec
 from pyvelo.core.fields import (
-    get_key_spec,
+    get_key_field,
     get_resolvable,
 )
 
@@ -13,19 +12,14 @@ from pyvelo.core.fields import (
 class TestFirewallKeyFields:
     def test_segments_has_keyfield(self) -> None:
         fi = FirewallData.model_fields["segments"]
-        assert get_key_spec(fi) == KeySpec(("segment.name",), alt="segment.segment_id")
+        key_field = get_key_field(fi)
+        assert key_field is not None
+        assert key_field.key_paths == ("segment.name",)
+        assert key_field.alt == "segment.segment_id"
 
-    def test_inbound_has_keyfield(self) -> None:
-        fi = FirewallData.model_fields["inbound"]
-        assert get_key_spec(fi) == KeySpec(("name",), alt="rule_logical_id")
 
-    def test_inbound_v6_has_keyfield(self) -> None:
-        fi = FirewallData.model_fields["inbound_v6"]
-        assert get_key_spec(fi) == KeySpec(("name",), alt="rule_logical_id")
-
-    def test_outbound_has_keyfield(self) -> None:
-        fi = FirewallSegment.model_fields["outbound"]
-        assert get_key_spec(fi) == KeySpec(("name",), alt="rule_logical_id")
+def test_a_firewall_segment_has_no_outbound_override_field() -> None:
+    assert "outbound_override" not in FirewallSegment.model_fields
 
 
 class TestFirewallResolvable:

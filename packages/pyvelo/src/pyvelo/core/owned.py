@@ -149,9 +149,7 @@ class Owned[T]:
 def unwrap(value: object) -> object:
     """What a field's value holds: an ``Owned``'s ``stored``, anything else as it is.
 
-    A walk that reads field values from a model instance reads through this,
-    as one that reads field types goes through ``field_kind.field_kind``. What an
-    ``Owned`` stores is ``MISSING`` when the edge stores nothing.
+    What an ``Owned`` stores is ``MISSING`` when the edge stores nothing.
     """
     if isinstance(value, Owned):
         stored: object = value.stored  # pyright: ignore[reportUnknownMemberType]

@@ -21,9 +21,6 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,
-    EdgeToEdgeDetail,
-    EdgeToEdgeHub,
-    SegmentVpn,
     VpnHub,
 )
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge, RouteConfig
@@ -34,21 +31,8 @@ from pyvelo.core import (
     SegmentIdentity,
     get_resolvable,
 )
-from pyvelo.core.fields import KeySpec, get_key_spec
 
 GLOBAL = segment_helpers.GLOBAL
-
-
-def test_the_hub_lists_are_keyed_by_logical_id() -> None:
-    for model, name in (
-        (EdgeToEdgeHub, "vpn_hubs"),
-        (EdgeToEdgeDetail, "vpn_hubs"),
-        (SegmentVpn, "backhaul_edges"),
-    ):
-        assert get_key_spec(model.model_fields[name]) == KeySpec(("logical_id",))
-    assert get_key_spec(RouteConfig.model_fields["backhaul_edges"]) == KeySpec(
-        ("edge_logical_id",), "logical_id"
-    )
 
 
 def test_a_hub_list_and_a_backhaul_entry_round_trip() -> None:

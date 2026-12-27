@@ -8,7 +8,6 @@ from layered_models import Flagged, Mod, Seg, Settings, mod_json
 from pydantic import MISSING, Field
 from pyvelo.core import (
     ByPresence,
-    ConfigContext,
     Default,
     Edge,
     Inheritable,
@@ -145,11 +144,6 @@ def test_model_construct_fills_the_owned_values() -> None:
 def test_model_construct_gives_an_owned_the_encoding_of_its_field() -> None:
     built = Seg[Edge].model_construct(mapping=Owned(Flagged(override=False)))
     assert built.mapping.is_local is False
-
-
-def test_the_config_level_reaches_inside_owned() -> None:
-    e = _edge(settings={"a": 2}).for_edge()
-    assert e.settings.stored.config_context is ConfigContext.EDGE  # pyright: ignore[reportOptionalMemberAccess, reportUnknownMemberType, reportAttributeAccessIssue]
 
 
 def test_an_owned_is_not_a_condition() -> None:

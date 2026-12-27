@@ -37,7 +37,6 @@ from .base import (
     VcoModelBase,
     can_hold_field,
     field_models,
-    list_kind,
     python_name,
 )
 from .fields import is_secret
@@ -89,6 +88,12 @@ def _only_a_list(field_info: FieldInfo) -> bool:
     return shape.is_list and not shape.models
 
 
+def _only_a_map(field_info: FieldInfo) -> bool:
+    """Whether *field_info* declares a map of models, and no list."""
+    shape = field_shape(field_info)
+    return bool(shape.entries) and not shape.is_list
+
+
 def _under(classes: _Classes, key: object) -> tuple[bool, _Classes, _Holds] | None:
     """The field JSON key *key* names in *classes*.
 
@@ -110,7 +115,7 @@ def _under(classes: _Classes, key: object) -> tuple[bool, _Classes, _Holds] | No
         known = True
         field_info = cls.model_fields[name]
         secret = secret or is_secret(field_info)
-        is_map = is_map or list_kind(field_info) == "map"
+        is_map = is_map or _only_a_map(field_info)
         only_lists = only_lists and _only_a_list(field_info)
         below.extend(m for m in field_models(field_info) if m not in below)
     if not known:

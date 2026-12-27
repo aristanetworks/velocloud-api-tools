@@ -19,14 +19,8 @@ from pydantic import (
 from pyvelo.client.models.configuration.common import OverlayAddressPreferenceType
 from pyvelo.core import (
     Alias,
-    ContextDefault,
-    EdgeOnly,
-    KeyField,
     NoneIsFalse,
     NoneIsZero,
-    Normalizer,
-    OverrideFlag,
-    Positional,
     Resolvable,
     Secret,
     VcoModel,
@@ -89,9 +83,7 @@ class OspfRouteFilter(VcoModel):
 
 class OspfRoute(VcoModel):
     default_action: OspfRouteAction
-    filters: Annotated[list[OspfRouteFilter], Positional()] = Field(
-        default_factory=list
-    )
+    filters: list[OspfRouteFilter] = Field(default_factory=list)
 
 
 def _normalize_ospf_area(v: Any) -> Any:
@@ -104,12 +96,9 @@ def _normalize_ospf_area(v: Any) -> Any:
 
 class RoutedInterfaceOspfBase(VcoModel):
     enabled: bool = False
-    area: Annotated[
-        list[int] | list[str],
-        BeforeValidator(_normalize_ospf_area),
-        Normalizer(lambda v: [0] if v in ("", "0", 0, [], [0]) else v),
-        Positional(),
-    ] = Field(default_factory=lambda: [0])
+    area: Annotated[list[int] | list[str], BeforeValidator(_normalize_ospf_area)] = (
+        Field(default_factory=lambda: [0])
+    )
     hello_timer: int = 10
     dead_timer: int = 40
     mode: OspfMode = "BCAST"
@@ -122,9 +111,7 @@ class RoutedInterfaceOspfBase(VcoModel):
     outbound_route_advertisement: OspfRoute = Field(
         default_factory=lambda: OspfRoute(default_action="IGNORE")
     )
-    exclusion_routes: Annotated[list[OspfRouteFilter], Positional()] = Field(
-        default_factory=list
-    )
+    exclusion_routes: list[OspfRouteFilter] = Field(default_factory=list)
     enable_bfd: bool = False
 
 
@@ -140,7 +127,7 @@ class RoutedInterfaceDhcpServerV6(VcoModel):
     enabled: bool = False
     lease_time_seconds: int = 3600
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 10
-    options: Annotated[list[DhcpServerOption] | None, Positional()] = None
+    options: list[DhcpServerOption] | None = None
     static_reserved: int = 10
     prefix_delegation: PrefixDelegation = Field(default_factory=PrefixDelegation)
 
@@ -165,7 +152,7 @@ class RoutedInterfaceV6Detail(VcoModel):
     client_prefix_delegation: RoutedInterfaceClientPrefixDelegation = Field(
         default_factory=RoutedInterfaceClientPrefixDelegation
     )
-    dhcp_server: Annotated[RoutedInterfaceDhcpServerV6, EdgeOnly] = Field(
+    dhcp_server: RoutedInterfaceDhcpServerV6 = Field(
         default_factory=RoutedInterfaceDhcpServerV6
     )
     wan_overlay: WanOverlay | None = "AUTO_DISCOVERED"
@@ -237,22 +224,16 @@ class GponSettings(VcoModel):
 
 
 class RoutedInterfaceDhcpRelay(VcoModel):
-    servers: Annotated[list[str], EdgeOnly] = Field(default_factory=list)
+    servers: list[str] = Field(default_factory=list)
 
 
 class RoutedInterfaceDhcpServer(VcoModel):
-    base_dhcp_address: Annotated[
-        int | Literal[""], Alias("baseDhcpAddr"), ContextDefault(profile=MISSING)
-    ] = 13
-    enabled: Annotated[bool, EdgeOnly] = True
-    lease_time_seconds: Annotated[int, EdgeOnly] = 3600
-    dhcp_address_count: Annotated[
-        int, Alias("numDhcpAddr"), NoneIsZero, ContextDefault(profile=MISSING)
-    ] = 10
-    options: Annotated[list[DhcpServerOption] | None, EdgeOnly, Positional()] = Field(
-        default_factory=list
-    )
-    static_reserved: Annotated[int, EdgeOnly] = 10
+    base_dhcp_address: Annotated[int | Literal[""], Alias("baseDhcpAddr")] = 13
+    enabled: bool = True
+    lease_time_seconds: int = 3600
+    dhcp_address_count: Annotated[int, Alias("numDhcpAddr"), NoneIsZero] = 10
+    options: list[DhcpServerOption] | None = Field(default_factory=list)
+    static_reserved: int = 10
     dhcp_relay: RoutedInterfaceDhcpRelay | MISSING = MISSING
 
 
@@ -294,13 +275,11 @@ class RoutedInterfaceBase(VcoModel):
     ] = -1
     v6_detail: RoutedInterfaceV6Detail = Field(default_factory=RoutedInterfaceV6Detail)
     multicast: MulticastConfiguration = Field(default_factory=MulticastConfiguration)
-    override: Annotated[bool, OverrideFlag] = False
+    override: Annotated[bool, NoneIsFalse] = False
     dhcp_server: Annotated[
-        RoutedInterfaceDhcpServer | MISSING,
-        Lenient(_none_is_missing_dhcp_server),
-        EdgeOnly,
+        RoutedInterfaceDhcpServer | MISSING, Lenient(_none_is_missing_dhcp_server)
     ] = MISSING
-    description: Annotated[str | MISSING, EdgeOnly] = MISSING
+    description: str | MISSING = MISSING
     dns_proxy: bool = False
     edge_to_edge_encryption: bool = True
 
@@ -326,7 +305,7 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
 class RoutedInterfacePort(RoutedInterfaceCommon):
     """An Ethernet port, GE or SFP of any kind: what a LAG takes as a member."""
 
-    slave: Annotated[bool | MISSING, EdgeOnly] = MISSING
+    slave: bool | MISSING = MISSING
     evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 
@@ -377,9 +356,7 @@ class RoutedInterfaceCell(RoutedInterfaceCommon):
 
 class RoutedInterfaceLag(RoutedInterfaceCommon):
     lacp: Lacp = Field(default_factory=Lacp)
-    slave_interfaces: Annotated[list[SlaveInterface], KeyField("name")] = Field(
-        default_factory=list
-    )
+    slave_interfaces: list[SlaveInterface] = Field(default_factory=list)
     evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 

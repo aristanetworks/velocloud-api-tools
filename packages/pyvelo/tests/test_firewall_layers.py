@@ -132,11 +132,7 @@ def test_the_display_defaults_are_the_templates() -> None:
     # Each one is what the template file holds, and none is written.
     for key in ("firewall_enabled", "syslog_forwarding", "stateful_firewall_enabled"):
         assert getattr(profile, key) is module_template_value("firewall", key)
-    assert profile.model_dump(mode="json", by_alias=True) == {
-        "segments": [],
-        "inbound": [],
-        "inboundV6": [],
-    }
+    assert profile.model_dump(mode="json", exclude_unset=True) == {"segments": []}
     assert profile.model_fields_set == {"segments"}
 
 

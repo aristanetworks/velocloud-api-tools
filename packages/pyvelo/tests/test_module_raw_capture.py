@@ -54,12 +54,12 @@ def test_capture_from_python_dicts_is_a_copy() -> None:
     assert cfg.firewall.raw_mode == "python"
 
 
-def test_keyword_construction_snapshots_its_own_dump() -> None:
+def test_keyword_construction_snapshots_the_fields_it_was_given() -> None:
     data = FirewallData[Edge](segments=[], firewall_enabled=Owned(True))
     mod = FirewallConfigurationModule[Edge].model_validate(
         {**make_module_json("firewall", {}), "data": data}
     )
-    assert mod.raw_data == data.model_dump(mode="json", by_alias=True)
+    assert mod.raw_data == {"segments": [], "firewall_enabled": True}
     data.firewall_enabled.stored = False
     assert isinstance(mod.raw_data, dict)
     assert mod.raw_data["firewall_enabled"] is True

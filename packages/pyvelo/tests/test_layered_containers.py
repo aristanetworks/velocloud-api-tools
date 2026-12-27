@@ -101,10 +101,6 @@ def test_a_stack_parses_each_layer_into_its_class() -> None:
     assert type(edge.firewall) is FirewallConfigurationModule[Edge]
     assert type(edge.firewall.data) is FirewallData[Edge]
     assert all(type(s) is FirewallSegment[Edge] for s in edge.firewall.data.segments)
-    # The layer is in the class: nothing called for_edge() on any of them.
-    assert edge.firewall.config_context is EDGE
-    assert edge.firewall.data.config_context is EDGE
-    assert edge.firewall.data.segments[0].config_context is EDGE
 
     profile = EnterpriseConfigurationProfile.model_validate(
         {"name": "Default Profile", "modules": [row(PROFILE_RAW, module_id=2)]}
@@ -114,9 +110,6 @@ def test_a_stack_parses_each_layer_into_its_class() -> None:
     assert all(
         type(s) is FirewallSegment[Profile] for s in profile.firewall.data.segments
     )
-    assert profile.firewall.config_context is PROFILE
-    assert profile.firewall.data.config_context is PROFILE
-    assert profile.firewall.data.segments[1].config_context is PROFILE
 
 
 def test_a_module_list_is_of_the_layer_it_is_parametrized_with() -> None:
@@ -190,7 +183,6 @@ async def test_get_configuration_validates_into_the_layer_it_learns(
     assert type(config.firewall.data) is FirewallData[layer]
     assert config.firewall.raw_data == EDGE_RAW
     assert config.firewall.raw_mode == "json"
-    assert config.config_context is (EDGE if layer is Edge else PROFILE)
 
 
 async def test_get_configuration_modules_needs_the_layer(
@@ -209,7 +201,6 @@ async def test_get_configuration_modules_needs_the_layer(
         request, layer=Profile
     )
     assert type(listed) is FirewallConfigurationModule[Profile]
-    assert listed.refs_loaded is False
     (listed,) = await client.configuration.get_configuration_modules(
         request, layer=Edge
     )
@@ -373,8 +364,6 @@ def test_a_qos_row_is_typed_by_its_layer() -> None:
     assert type(edge.qos) is QosConfigurationModule[Edge]
     assert type(edge.qos.data) is QosData[Edge]
     assert all(type(s) is QosSegment[Edge] for s in edge.qos.data.segments)
-    assert edge.qos.config_context is EDGE
-    assert edge.qos.data.segments[0].config_context is EDGE
 
     profile = EnterpriseConfigurationProfile.model_validate(
         {"name": "Default Profile", "modules": [qos_row(module_id=4)]}
@@ -382,8 +371,6 @@ def test_a_qos_row_is_typed_by_its_layer() -> None:
     assert type(profile.qos) is QosConfigurationModule[Profile]
     assert type(profile.qos.data) is QosData[Profile]
     assert all(type(s) is QosSegment[Profile] for s in profile.qos.data.segments)
-    assert profile.qos.config_context is PROFILE
-    assert profile.qos.data.segments[0].config_context is PROFILE
 
     result = EdgeConfigurationModulesResult.model_validate(
         {

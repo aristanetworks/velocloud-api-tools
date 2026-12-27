@@ -8,12 +8,6 @@ from pyvelo.core.fields import (
 )
 
 
-class TestRoutedInterfaceOverrideFlag:
-    def test_override_none_coerced_to_false(self) -> None:
-        ri = RoutedInterfaceBase.model_validate({"override": None})
-        assert ri.override is False
-
-
 class TestRoutedInterfaceResolvable:
     def test_segment_id_resolvable(self) -> None:
         r = get_resolvable(RoutedInterfaceBase.model_fields["segment_id"])

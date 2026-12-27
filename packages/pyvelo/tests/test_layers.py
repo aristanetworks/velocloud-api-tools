@@ -11,16 +11,15 @@ from pydantic import MISSING, Field, TypeAdapter
 from pyvelo.core import (
     ByPresence,
     Composed,
-    ConfigContext,
     Default,
     Edge,
-    EdgeOnly,
     Effective,
     Inheritable,
     Kind,
     Layered,
     Owned,
     Profile,
+    ProfileOnly,
     Resolvable,
     Unconverted,
     field_kind,
@@ -28,13 +27,6 @@ from pyvelo.core import (
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.core.layers import carrier
-
-# Fields that hold their plain default in every dump and say nothing about ownership.
-_PLAIN = {"legacy", "edge_note", "profile_note"}
-
-
-def _dump(model: Mod[Edge] | Mod[Profile]) -> dict[str, Any]:
-    return model.model_dump(mode="json", by_alias=True, exclude=_PLAIN)
 
 
 def test_a_layered_model_needs_a_layer() -> None:
@@ -99,68 +91,29 @@ def test_composed_inheritable_is_the_inner_type_with_the_display_default() -> No
     assert Mod[Composed].model_validate({"segments": []}).enabled is True
 
 
-def test_wrong_layer_fields_hold_missing() -> None:
-    edge = Mod[Edge].model_validate({"profileNote": "x", "segments": []})
-    assert edge.profile_note is MISSING  # pyright: ignore[reportAttributeAccessIssue]
-    assert "profile_note" not in edge.model_fields_set
-    profile = Mod[Profile].model_validate({"edgeNote": "x", "segments": []})
-    assert profile.edge_note is MISSING  # pyright: ignore[reportAttributeAccessIssue]
-    assert "edge_note" not in profile.model_fields_set
-
-
-def test_wrong_layer_fields_hold_missing_when_the_key_is_absent() -> None:
-    assert Mod[Edge].model_validate({"segments": []}).profile_note is MISSING  # pyright: ignore[reportAttributeAccessIssue]
-    assert Mod[Profile].model_validate({"segments": []}).edge_note is MISSING  # pyright: ignore[reportAttributeAccessIssue]
-    assert Mod[Edge].model_validate({"segments": []}).edge_note == ""
+def test_a_profile_only_field_holds_missing_on_an_edge() -> None:
+    for stored in ({"segments": []}, {"segments": [], "profileNote": "x"}):
+        edge = Mod[Edge].model_validate(stored)
+        assert edge.profile_note is MISSING  # pyright: ignore[reportAttributeAccessIssue]
+        assert "profile_note" not in edge.model_fields_set
     assert Mod[Profile].model_validate({"segments": []}).profile_note == ""
 
 
-def test_the_edge_dump_omits_what_is_not_stored() -> None:
-    for raw in (
+@pytest.mark.parametrize("layer", [Edge, Profile])
+@pytest.mark.parametrize(
+    "stored",
+    [
         {"segments": []},
         {"segments": [], "level": None},
         {"segments": [], "enabled": False, "settings": {"a": 2, "b": False}},
-    ):
-        edge = Mod[Edge].model_validate(raw)
-        assert _dump(edge) == raw
-        python = edge.model_dump(by_alias=True, exclude=_PLAIN)
-        assert all(not isinstance(v, Owned) for v in python.values())
-        assert MISSING not in python.values()
-
-
-def test_the_edge_dump_leaves_out_the_other_layers_fields() -> None:
-    edge = Mod[Edge].model_validate(mod_json())
-    assert "profileNote" not in edge.model_dump(by_alias=True)
-    assert edge.model_dump(by_alias=True)["edgeNote"] == ""
-    profile = Mod[Profile].model_validate(mod_json())
-    assert "edgeNote" not in profile.model_dump(by_alias=True)
-    assert profile.model_dump(by_alias=True)["profileNote"] == ""
-
-
-def test_the_compact_dump_follows_the_same_rules() -> None:
-    edge = Mod[Edge].model_validate(
-        mod_json(enabled=False, settings={"a": 2, "b": False})
-    )
-    compact = edge.model_dump(context={"compact": True}, by_alias=True)
-    assert compact["enabled"] is False
-    assert compact["settings"] == {"a": 2}
-    assert "level" not in compact
-    assert "profileNote" not in compact
-    unstored = Mod[Edge].model_validate(mod_json())
-    assert "enabled" not in unstored.model_dump(context={"compact": True})
-
-
-def test_the_profile_dump_writes_only_what_the_profile_stores() -> None:
-    profile = Mod[Profile].model_validate({"segments": []})
-    assert _dump(profile) == {"segments": []}
-    profile.enabled = True  # equal to the display default, but assigned
-    assert _dump(profile) == {"segments": [], "enabled": True}
-    profile.settings.a = 5  # in place: differs from the display default
-    assert _dump(profile) == {
-        "segments": [],
-        "enabled": True,
-        "settings": {"a": 5, "b": False},
-    }
+        {"segments": [{"segment": {"segmentId": 1, "name": "Voice"}, "rules": []}]},
+    ],
+)
+def test_a_dump_of_the_set_fields_gives_what_was_read(
+    stored: dict[str, object], layer: type[Edge] | type[Profile]
+) -> None:
+    data = Mod[layer].model_validate(stored)  # pyright: ignore[reportInvalidTypeArguments]
+    assert data.model_dump(mode="json", exclude_unset=True) == stored
 
 
 def test_assignment_to_an_edge_inheritable_raises() -> None:
@@ -179,8 +132,8 @@ def test_assignment_to_an_edge_inheritable_raises() -> None:
 
 def test_edge_assignment_of_other_fields_is_ordinary() -> None:
     edge = Mod[Edge].model_validate(mod_json())
-    edge.edge_note = "kept"
-    assert edge.edge_note == "kept"
+    edge.legacy = [1]
+    assert edge.legacy == [1]
 
 
 def test_effective_and_composed_are_read_only() -> None:
@@ -188,7 +141,7 @@ def test_effective_and_composed_are_read_only() -> None:
     with pytest.raises(TypeError, match="read from the server and not edited"):
         composed.enabled = False
     with pytest.raises(TypeError, match="read from the server and not edited"):
-        composed.edge_note = "x"
+        composed.profile_note = "x"
     with pytest.raises(TypeError, match="Effective"):
         Mod[Effective].model_validate({})
 
@@ -200,7 +153,7 @@ def test_a_model_copy_update_cannot_replace_who_owns_an_edge_value() -> None:
     assert "Mod[Edge].enabled" in str(raised.value)
     assert edge.enabled == Owned(MISSING)
     # What is not an Inheritable is copied with the update, as for any model.
-    assert edge.model_copy(update={"edge_note": "kept"}).edge_note == "kept"
+    assert edge.model_copy(update={"legacy": [1]}).legacy == [1]
     assert edge.model_copy().enabled == Owned(MISSING)
     profile = Mod[Profile].model_validate(mod_json())
     assert profile.model_copy(update={"enabled": False}).enabled is False
@@ -208,7 +161,7 @@ def test_a_model_copy_update_cannot_replace_who_owns_an_edge_value() -> None:
 
 def test_a_model_copy_update_of_a_read_only_layer_raises() -> None:
     composed = Mod[Composed].model_validate({"segments": []})
-    for key in ("enabled", "edge_note"):
+    for key in ("enabled", "profile_note"):
         with pytest.raises(TypeError, match="read from the server and not edited"):
             composed.model_copy(update={key: False})
     assert composed.model_copy().enabled == composed.enabled
@@ -217,7 +170,6 @@ def test_a_model_copy_update_of_a_read_only_layer_raises() -> None:
 def test_every_kind_on_the_effective_layer_refuses_validation() -> None:
     for kind in (
         Kind.INHERITABLE,
-        Kind.EDGE_ONLY,
         Kind.PROFILE_ONLY,
         Kind.ADDITIVE,
         Kind.UNCONVERTED,
@@ -229,23 +181,6 @@ def test_every_kind_on_the_effective_layer_refuses_validation() -> None:
             TypeAdapter(effective).validate_python(1)
 
 
-def test_layers_report_config_context() -> None:
-    assert (
-        Mod[Edge].model_validate({"segments": []}).config_context is ConfigContext.EDGE
-    )
-    assert (
-        Mod[Profile].model_validate({"segments": []}).config_context
-        is ConfigContext.PROFILE
-    )
-    assert Mod[Composed].model_validate({"segments": []}).config_context is None
-    segment = {"segment": {"name": "Global Segment"}}
-    edge = Mod[Edge].model_validate({"segments": [segment]})
-    assert edge.segments[0].config_context is ConfigContext.EDGE
-    profile = Mod[Profile].model_validate({"segments": [segment]})
-    assert profile.segments[0].config_context is ConfigContext.PROFILE
-    assert type(edge.segments[0]) is Seg[Edge]
-
-
 def test_field_kind_unwraps_each_kind() -> None:
     fields = Mod[Edge].model_fields
     expected: dict[str, tuple[Kind, object]] = {
@@ -253,7 +188,6 @@ def test_field_kind_unwraps_each_kind() -> None:
         "enabled": (Kind.INHERITABLE, bool),
         "level": (Kind.INHERITABLE, int | None),
         "settings": (Kind.INHERITABLE, Settings),
-        "edge_note": (Kind.EDGE_ONLY, str),
         "profile_note": (Kind.PROFILE_ONLY, str),
         "legacy": (Kind.UNCONVERTED, list[int]),
     }
@@ -263,7 +197,6 @@ def test_field_kind_unwraps_each_kind() -> None:
         assert found.inner_type == inner, name
     assert isinstance(field_kind(fields["enabled"]).encoding, ByPresence)
     assert field_kind(fields["segments"]).encoding is None
-    assert field_kind(fields["edge_note"]).encoding is None
     defaults = [
         m for m in field_kind(fields["enabled"]).metadata if isinstance(m, Default)
     ]
@@ -340,7 +273,7 @@ def test_only_an_inheritable_may_carry_a_default() -> None:
     with pytest.raises(TypeError, match=r"Bad\.note.*Default"):
 
         class Bad(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
-            note: Annotated[EdgeOnly[str], Default("")] = kind_default("")
+            note: Annotated[ProfileOnly[str], Default("")] = kind_default("")
 
 
 def test_construction_by_keyword() -> None:
@@ -358,8 +291,8 @@ def test_json_schema_generation_succeeds() -> None:
 
 
 def test_kind_default_gives_a_value_or_a_factory() -> None:
-    class Holder(Layered[Edge]):
-        note: EdgeOnly[str] = kind_default("x")
+    class Holder(Layered[Profile]):
+        note: ProfileOnly[str] = kind_default("x")
         items: Unconverted[list[int]] = kind_default(factory=list)
         nothing: Unconverted[int | None] = kind_default(None)
 
