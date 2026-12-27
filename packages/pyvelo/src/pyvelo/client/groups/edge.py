@@ -12,12 +12,9 @@ from pyvelo.client.endpoints import (
     Group,
     HandledCall,
     ListCall,
+    RootCall,
 )
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.schemas.configuration import (
-    EdgeConfiguration,
-    EnterpriseConfigurationProfile,
-)
 from pyvelo.client.schemas.edge import (
     ClientVisibilityModeResult,
     CreateEdge,
@@ -27,7 +24,6 @@ from pyvelo.client.schemas.edge import (
     DisableEdgeHub,
     DisableEdgeToEdgeBridge,
     EdgeCertificate,
-    EdgeConfigurationModulesResult,
     EdgeConfigurationSet,
     EdgeGatewayAssignmentResult,
     EdgeSdwanPeerEntry,
@@ -58,12 +54,6 @@ from pyvelo.core import RowsModifiedConfirmation
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-GetEdgeConfigurationStackResult = tuple[
-    EdgeConfiguration, EnterpriseConfigurationProfile
-]
-
-GetEdgeConfigurationStackResultModel = RootModel[GetEdgeConfigurationStackResult]
 
 
 class _RawStack(RootModel[list[dict[str, Any]]]):
@@ -103,24 +93,19 @@ class EdgeGroup(Group):
     )
     """Delete an edge from the enterprise."""
 
-    _get_edge_configuration_stack = Call(
+    _edge_configuration_stack = RootCall(
         method="edge/getEdgeConfigurationStack",
         request=GetEdgeConfigurationStack,
         attributes=read("configuration"),
-        result=GetEdgeConfigurationStackResultModel,
+        result=RootModel[tuple[dict[str, Any], dict[str, Any]]],
     )
 
-    @helper(_get_edge_configuration_stack.attributes)
+    @helper(_edge_configuration_stack.attributes)
     async def get_edge_configuration_stack(
         self, request: GetEdgeConfigurationStack
-    ) -> GetEdgeConfigurationStackResult:
-        """Read the Edge configuration followed by its enterprise profile.
-
-        The first is an ``EdgeConfiguration``, the second an
-        ``EnterpriseConfigurationProfile``.
-        """
-        result = await self._get_edge_configuration_stack.send(request)
-        return result.root
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Read the Edge's own configuration and its profile's, with their modules."""
+        return await self._edge_configuration_stack.send(request)
 
     _edge_configuration_stack_rows = Call(
         method="edge/getEdgeConfigurationStack",
@@ -186,14 +171,14 @@ class EdgeGroup(Group):
     per-segment roles and IP addresses.
     """
 
-    get_edge_configuration_modules = Call(
+    get_edge_configuration_modules = RootCall(
         method="edge/getEdgeConfigurationModules",
         request=GetEdgeConfigurationModules,
         attributes=read("configuration"),
-        result=EdgeConfigurationModulesResult,
+        result=RootModel[dict[str, dict[str, Any] | None]],
     )
     """Read the effective configuration modules for an Edge after applying its
-    overrides to the profile.
+    overrides to the profile, by the VCO's name of each module.
     """
 
     get_client_visibility_mode = Call(

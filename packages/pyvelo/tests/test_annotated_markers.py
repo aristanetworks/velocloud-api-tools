@@ -2,13 +2,13 @@ from typing import Annotated
 
 import pytest
 from pydantic import MISSING
-from pyvelo.core import Alias, NoneIsFalse, VcoModel
+from pyvelo.core import Alias, NoneIsZero, VcoModel
 
 
 class Server(VcoModel):
     type_: Annotated[str, Alias("type")] = "Radius"
     dh_group: Annotated[int | MISSING, Alias("DHGroup")] = MISSING
-    unique_macs: Annotated[bool, Alias("vmacoverride"), NoneIsFalse] = True
+    retries: Annotated[int, Alias("RetryCount"), NoneIsZero] = 3
 
 
 class NamedServer(Server):
@@ -28,4 +28,4 @@ def test_an_aliased_field_is_read_by_either_name_and_dumped_by_the_vcos(
 
 
 def test_an_alias_works_beside_an_input_conversion() -> None:
-    assert Server.model_validate({"vmacoverride": None}).unique_macs is False
+    assert Server.model_validate({"RetryCount": None}).retries == 0

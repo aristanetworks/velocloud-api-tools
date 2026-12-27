@@ -1,43 +1,23 @@
-"""A configuration and its module rows, and the ``configuration/`` method models.
+"""A configuration, and the requests and results of the ``configuration/`` methods.
 
-A profile's or an Edge's configuration holds module rows (``deviceSettings``, ``WAN``,
-``QOS``, ``firewall``, ``controlPlane`` and more), each typed by its layer ``L``. A row
-keeps the JSON it was read from (``capture_key``). Also the requests and results of the
-module reads, inserts and updates, the application lists, and configuration delete.
+A configuration's module rows (``deviceSettings``, ``WAN``, ``QOS``, ``firewall``,
+``controlPlane`` and more) are the JSON the VCO sent.
 """
 
 from __future__ import annotations
 
-import copy
 import uuid
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     Any,
-    ClassVar,
-    Final,
-    Generic,
     Literal,
-    Self,
-    cast,
-    get_args,
-    overload,
 )
 
 from pydantic import (
     MISSING,
-    BaseModel,
-    ConfigDict,
     Discriminator,
     Field,
-    ModelWrapValidatorHandler,
-    PrivateAttr,
-    RootModel,
-    Tag,
-    ValidationInfo,
-    model_validator,
 )
-from pydantic_core import PydanticSerializationError, to_jsonable_python
 
 from pyvelo.client.enums.configuration import (
     ConfigurationBastionState,
@@ -45,213 +25,23 @@ from pyvelo.client.enums.configuration import (
     ConfigurationModuleType,
     ConfigurationScope,
     ConfigurationType,
-    python_module_name,
 )
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.models.configuration import (
-    DeviceSettingsData,
-    DeviceSettingsRefs,
-    FirewallData,
-    QosData,
-    WanData,
-)
-from pyvelo.client.models.configuration.control_plane.root import (
-    ControlPlaneData,
-)
 from pyvelo.core import (
     Alias,
     NoneIsMissing,
     NoneIsZero,
-    RowsModifiedConfirmation,
     Tinyint,
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.field_kind import Composed, Edge, Effective, L, Profile
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
-from pyvelo.core.narrowing import is_mapping
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 
-def capture_key(
-    source: Mapping[object, object], key: str, mode: Literal["python", "json"]
-) -> object:
-    """Snapshot ``source[key]`` as pure JSON, before validation touches it.
+class EnterpriseConfigurationProfile(VcoModel):
+    """A profile's own attributes, with its modules as the JSON they came as."""
 
-    ``MISSING`` if the key is absent or explicitly ``MISSING`` (``refs`` is
-    declared ``... | MISSING``, and ``dict(module)`` carries it). JSON-mode
-    input is already pure JSON and is deep-copied. Python-mode input may hold
-    models: a model given as the value is dumped with the fields that were set,
-    and anything else is converted with ``to_jsonable_python``. Either way the
-    snapshot shares no containers with the caller's objects, so later edits to
-    those cannot change what was captured. In a model an edge value set to an
-    ``Owned`` that stores nothing is captured as ``null``.
-    """
-    value = source.get(key, MISSING)
-    if value is MISSING:
-        return MISSING
-    if mode == "json":
-        return copy.deepcopy(value)
-    if isinstance(value, BaseModel):
-        return value.model_dump(mode="json", exclude_unset=True)
-    return to_jsonable_python(value, by_alias=True)
-
-
-class ConfigurationModuleBase(VcoModel):
-    created: VcoTimestamp
-    modified: VcoTimestamp
-    id_: Annotated[int, Alias("id")]
-    type_: Annotated[ConfigurationModuleType, Alias("type")]
-    description: str | None
-    configuration_id: Annotated[int | None, Resolvable(ProfileIdentity, lambda i: i.id)]
-    enterprise_logical_id: uuid.UUID | None
-    schema_version: str | None
-    version: str | None
-    metadata: dict[str, Any] | None
-
-    _raw_data: object = PrivateAttr(default=MISSING)
-    _raw_refs: object = PrivateAttr(default=MISSING)
-    _raw_mode: Literal["python", "json"] = PrivateAttr(default="python")
-
-    @model_validator(mode="wrap")
-    @classmethod
-    def _capture_raw(
-        cls,
-        value: object,
-        handler: ModelWrapValidatorHandler[Self],
-        info: ValidationInfo,
-    ) -> Self:
-        if not is_mapping(value):
-            # An existing instance keeps the snapshot it already has.
-            return handler(value)
-        try:
-            raw_data = capture_key(value, "data", info.mode)
-            raw_refs = capture_key(value, "refs", info.mode)
-        except PydanticSerializationError:
-            # Input that cannot become JSON is usually input that does not
-            # validate. Let validation report that field-level error first; if
-            # it passes, re-raise (pydantic surfaces it as a model-level
-            # ``value_error``, since PydanticSerializationError is a ValueError).
-            _ = handler(value)
-            raise
-        module = handler(value)
-        module._raw_data = raw_data
-        module._raw_refs = raw_refs
-        module._raw_mode = info.mode
-        return module
-
-    @property
-    def raw_data(self) -> object:
-        """``data`` exactly as validated; ``MISSING`` if the input had none."""
-        return self._raw_data
-
-    @property
-    def raw_refs(self) -> object:
-        """``refs`` exactly as validated; ``MISSING`` if the input had none."""
-        return self._raw_refs
-
-    @property
-    def raw_mode(self) -> Literal["python", "json"]:
-        """How the module was first validated."""
-        return self._raw_mode
-
-
-class ControlPlaneConfigurationModule(ConfigurationModuleBase):
-    name: Literal["controlPlane"] = "controlPlane"
-    data: ControlPlaneData
-
-
-class DeviceSettingsConfigurationModule(ConfigurationModuleBase):
-    name: Literal["deviceSettings"] = "deviceSettings"
-    data: DeviceSettingsData
-    refs: DeviceSettingsRefs | MISSING = Field(default=MISSING, frozen=True)
-
-
-class WanConfigurationModule(ConfigurationModuleBase):
-    name: Literal["WAN"] = "WAN"
-    data: WanData
-
-
-class QosConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
-    name: Literal["QOS"] = "QOS"
-    data: QosData[L]
-    refs: dict[str, Any] | MISSING = Field(default=MISSING, frozen=True)
-
-
-class FirewallConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
-    name: Literal["firewall"] = "firewall"
-    data: FirewallData[L]
-
-
-class GenericConfigurationModule(ConfigurationModuleBase):
-    name: Literal["analyticsSettings", "atpMetadata"]
-    data: dict[str, Any]
-
-
-_NAMED_MODULES: Final = (
-    ControlPlaneConfigurationModule,
-    DeviceSettingsConfigurationModule,
-    WanConfigurationModule,
-    QosConfigurationModule,
-    FirewallConfigurationModule,
-    GenericConfigurationModule,
-)
-
-
-def module_name(module: ConfigurationModuleBase) -> str:
-    """The VCO name of *module*; TypeError for a class that declares no name."""
-    if isinstance(module, _NAMED_MODULES):
-        return module.name
-    raise TypeError(f"{type(module).__name__} declares no module name")
-
-
-type AnyConfigurationModule[X: (Edge, Profile, Effective, Composed)] = Annotated[
-    ControlPlaneConfigurationModule
-    | DeviceSettingsConfigurationModule
-    | WanConfigurationModule
-    | QosConfigurationModule[X]
-    | FirewallConfigurationModule[X]
-    | GenericConfigurationModule,
-    Discriminator(discriminator="name"),
-]
-"""A module row of the layer ``X``.
-
-Only the QoS and firewall module classes depend on the layer so far; each of
-the others joins when its data is converted.
-"""
-
-type AnyStoredModule = AnyConfigurationModule[Edge] | AnyConfigurationModule[Profile]
-"""A module row of either stored layer, for code that handles both."""
-
-
-class ConfigurationModuleList(RootModel[list[AnyConfigurationModule[L]]], Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
-    """A list of module rows of one layer.
-
-    A row that does not parse is refused without quoting it.
-    """
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(hide_input_in_errors=True)
-
-
-def _wrong_module(module: object, expected: type) -> TypeError:
-    """The error for a module whose class is not the one its name has.
-
-    The module is one of a configuration's ``modules``.
-    """
-    return TypeError(
-        f"the {python_module_name(str(getattr(module, 'name', '?')))} module is a "
-        f"{type(module).__name__}, not a {expected.__name__}"
-    )
-
-
-# The configurations come after ``AnyConfigurationModule`` on purpose: a
-# parametrized base such as ``ConfigurationBase[Edge]`` takes its module list
-# from the alias when it is made, and one made before the alias exists would
-# keep it unresolved, with the layer still a type variable.
-class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
     name: str
     configuration_type: ConfigurationType = ConfigurationType.SEGMENT_BASED
     bastion_state: ConfigurationBastionState | None | MISSING = MISSING
@@ -266,95 +56,7 @@ class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constr
     schema_version: str | None | MISSING = MISSING
     version: str | None | MISSING = MISSING
     is_staging: Tinyint | None | MISSING = MISSING
-    modules: list[AnyConfigurationModule[L]] | MISSING = MISSING
-
-    def _get_module(
-        self, module_name: ConfigurationModuleName
-    ) -> AnyConfigurationModule[L]:
-        if self.modules is MISSING:
-            raise ValueError("Configuration has no modules")
-        for m in self.modules:
-            if m.name == module_name:
-                return m
-        raise ValueError(
-            f"Module '{python_module_name(module_name)}' not found in configuration"
-        )
-
-    @overload
-    def get_module(
-        self, name: Literal[ConfigurationModuleName.DEVICE_SETTINGS]
-    ) -> DeviceSettingsConfigurationModule: ...
-    @overload
-    def get_module(
-        self, name: Literal[ConfigurationModuleName.QOS]
-    ) -> QosConfigurationModule[L]: ...
-    @overload
-    def get_module(
-        self, name: Literal[ConfigurationModuleName.FIREWALL]
-    ) -> FirewallConfigurationModule[L]: ...
-    @overload
-    def get_module(
-        self, name: Literal[ConfigurationModuleName.WAN]
-    ) -> WanConfigurationModule: ...
-    @overload
-    def get_module(
-        self, name: Literal[ConfigurationModuleName.CONTROL_PLANE]
-    ) -> ControlPlaneConfigurationModule: ...
-    @overload
-    def get_module(
-        self, name: ConfigurationModuleName
-    ) -> AnyConfigurationModule[L]: ...
-
-    def get_module(self, name: ConfigurationModuleName) -> AnyConfigurationModule[L]:
-        return self._get_module(name)
-
-    def has_module(self, name: ConfigurationModuleName) -> bool:
-        if self.modules is MISSING:
-            return False
-        return any(m.name == name for m in self.modules)
-
-    @property
-    def device_settings(self) -> DeviceSettingsConfigurationModule:
-        m = self._get_module(ConfigurationModuleName.DEVICE_SETTINGS)
-        if not isinstance(m, DeviceSettingsConfigurationModule):
-            raise _wrong_module(m, DeviceSettingsConfigurationModule)
-        return m
-
-    @property
-    def qos(self) -> QosConfigurationModule[L]:
-        m = self._get_module(ConfigurationModuleName.QOS)
-        if not isinstance(m, QosConfigurationModule):
-            raise _wrong_module(m, QosConfigurationModule)
-        return m
-
-    @property
-    def firewall(self) -> FirewallConfigurationModule[L]:
-        m = self._get_module(ConfigurationModuleName.FIREWALL)
-        if not isinstance(m, FirewallConfigurationModule):
-            raise _wrong_module(m, FirewallConfigurationModule)
-        return m
-
-    @property
-    def wan(self) -> WanConfigurationModule:
-        m = self._get_module(ConfigurationModuleName.WAN)
-        if not isinstance(m, WanConfigurationModule):
-            raise _wrong_module(m, WanConfigurationModule)
-        return m
-
-    @property
-    def control_plane(self) -> ControlPlaneConfigurationModule:
-        m = self._get_module(ConfigurationModuleName.CONTROL_PLANE)
-        if not isinstance(m, ControlPlaneConfigurationModule):
-            raise _wrong_module(m, ControlPlaneConfigurationModule)
-        return m
-
-
-class EdgeConfiguration(ConfigurationBase[Edge]):
-    """An edge's own configuration."""
-
-
-class EnterpriseConfigurationProfile(ConfigurationBase[Profile]):
-    """A profile's configuration."""
+    modules: list[dict[str, Any]] | MISSING = MISSING
 
 
 class OperatorConfigurationModule(VcoModel):
@@ -411,84 +113,6 @@ class InsertConfigurationModuleResult(VcoModel):
     error: str | None | MISSING = MISSING
 
 
-def _module_names() -> frozenset[str]:
-    """The ``name`` of each module class of ``AnyConfigurationModule``.
-
-    Whatever the layer.
-
-    The alias stays a plain union with a layer variable in its QoS and firewall
-    members (``QosConfigurationModule[X]``), and those classes have their ``name``
-    as any other.
-    """
-    union = cast(
-        "object", get_args(cast("object", AnyConfigurationModule.__value__))[0]
-    )
-    modules = cast("tuple[type[ConfigurationModuleBase], ...]", get_args(union))
-    return frozenset(
-        name
-        for module in modules
-        for name in cast(
-            "tuple[str, ...]", get_args(module.model_fields["name"].annotation)
-        )
-    )
-
-
-_MODULE_NAMES = _module_names()
-
-
-def _module_or_count(value: object) -> str:
-    """``"module"`` for a module or a row whose ``name`` the models know.
-
-    Else ``"count"``.
-
-    The answer to a write is told by its shape, not by which form validates, so
-    a module row that fails validation raises its own error, as on any read.
-    """
-    if isinstance(value, ConfigurationModuleBase):
-        return "module"
-    if is_mapping(value):
-        name = value.get("name")
-        if isinstance(name, str) and name in _MODULE_NAMES:
-            return "module"
-    return "count"
-
-
-class UpdateConfigurationModuleResult(
-    RootModel[
-        Annotated[
-            Annotated[AnyConfigurationModule[L], Tag("module")]
-            | Annotated[RowsModifiedConfirmation, Tag("count")],
-            Discriminator(_module_or_count),
-        ]
-    ],
-    Generic[L],  # noqa: UP046 (one shared constrained L, as a TypeVar)
-):
-    """An update's answer when it asks for data.
-
-    The module row as stored, of the layer ``L``.
-
-    A VCO that ignores ``returnData`` answers with a row count.
-    """
-
-
-class InsertedConfigurationModule(
-    RootModel[
-        Annotated[
-            Annotated[AnyConfigurationModule[L], Tag("module")]
-            | Annotated[InsertConfigurationModuleResult, Tag("count")],
-            Discriminator(_module_or_count),
-        ]
-    ],
-    Generic[L],  # noqa: UP046 (one shared constrained L, as a TypeVar)
-):
-    """An insert's answer when it asks for data.
-
-    The module row as stored, of the layer ``L``.
-
-    A VCO that ignores ``returnData`` answers with the new ID and a row count.
-    """
-
-
 class InsertConfigurationModuleBase(VcoModel):
     description: str | None = ""
     configuration_id: Annotated[int, Resolvable(ProfileIdentity, lambda i: i.id)]
@@ -539,6 +163,13 @@ class GetConfiguration(VcoModel):
     )
     enterprise_id: int | MISSING = MISSING
     with_: Annotated[list[GetConfigurationWith] | MISSING, Alias("with")] = MISSING
+
+
+class DeleteConfigurationModule(VcoModel):
+    """Request to delete one module of a configuration, by the module's ID."""
+
+    id_: Annotated[int, Alias("id")]
+    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
 
 
 class GetIdentifiableApplications(VcoModel):
@@ -632,30 +263,15 @@ class UpdateConfiguration(VcoModel):
     update: Annotated[ConfigurationUpdate, Alias("_update")]
 
 
-class DeleteConfigurationModule(VcoModel):
-    """Request to delete one module of a configuration, by the module's ID."""
-
-    id_: Annotated[int, Alias("id")]
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
-
-
 __all__ = [
-    "AnyConfigurationModule",
-    "AnyStoredModule",
     "Configuration",
-    "ConfigurationBase",
-    "ConfigurationModuleBase",
     "ConfigurationModuleUpdate",
     "ConfigurationModuleVersion",
     "ConfigurationUpdate",
-    "ControlPlaneConfigurationModule",
     "DeleteConfiguration",
     "DeleteConfigurationModule",
-    "DeviceSettingsConfigurationModule",
-    "EdgeConfiguration",
     "EnterpriseConfigurationModule",
     "EnterpriseConfigurationProfile",
-    "FirewallConfigurationModule",
     "GetAnalyticsConfiguration",
     "GetAnalyticsConfigurationResult",
     "GetApplicationsResult",
@@ -665,13 +281,8 @@ __all__ = [
     "GetRoutableApplications",
     "InsertConfigurationModule",
     "InsertConfigurationModuleResult",
-    "InsertedConfigurationModule",
     "OperatorConfiguration",
     "OperatorConfigurationModule",
-    "QosConfigurationModule",
     "UpdateConfiguration",
     "UpdateConfigurationModule",
-    "UpdateConfigurationModuleResult",
-    "WanConfigurationModule",
-    "module_name",
 ]

@@ -8,25 +8,17 @@ profile.
 """
 
 import uuid
-from collections.abc import Mapping
-from typing import Annotated, Any, ClassVar, Literal, Self, cast
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import (
     MISSING,
     AwareDatetime,
     ConfigDict,
     Field,
-    ModelWrapValidatorHandler,
-    PrivateAttr,
-    ValidationInfo,
     model_validator,
 )
-from pydantic_core import PydanticSerializationError
 
-from pyvelo.client.enums.configuration import (
-    ConfigurationModuleName,
-    ConfigurationModuleType,
-)
+from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.edge import (
     ActivationState,
     EdgeBastionState,
@@ -47,16 +39,7 @@ from pyvelo.client.enums.edge import (
     SortDirection,
 )
 from pyvelo.client.enums.monitoring import TunnelState, TunnelType
-from pyvelo.client.models.configuration import (
-    DeviceSettingsData,
-    FirewallData,
-    ImageUpdateData,
-    ManagementPlaneData,
-    QosData,
-    WanData,
-)
-from pyvelo.client.models.configuration.control_plane.root import ControlPlaneData
-from pyvelo.client.schemas.configuration import Configuration, capture_key
+from pyvelo.client.schemas.configuration import Configuration
 from pyvelo.core import (
     Alias,
     NoneIsMissing,
@@ -65,7 +48,6 @@ from pyvelo.core import (
     VcoTimestamp,
 )
 from pyvelo.core.envelopes import ApiInterval
-from pyvelo.core.field_kind import Composed
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import (
     EdgeIdentity,
@@ -318,6 +300,25 @@ class GetEdgeConfigurationStack(VcoModel):
     )
 
 
+class GetEdgeConfigurationModules(VcoModel):
+    edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
+        MISSING
+    )
+    edge_logical_id: Annotated[
+        uuid.UUID | MISSING, Resolvable(EdgeIdentity, lambda i: i.logical_id)
+    ] = MISSING
+    enterprise_id: int | MISSING = MISSING
+    enterprise_logical_id: uuid.UUID | MISSING = MISSING
+    modules: list[ConfigurationModuleName] | MISSING = MISSING
+    encrypt_keys: bool | MISSING = MISSING
+
+    @model_validator(mode="after")
+    def _require_edge_identifier(self) -> Self:
+        if self.edge_id is MISSING and self.edge_logical_id is MISSING:
+            raise ValueError("edge_id or edge_logical_id is required")
+        return self
+
+
 class GetEdgeSdwanPeersSortBy(VcoModel):
     attribute: Literal["pathQoe"] = "pathQoe"
     type_: Annotated[SortDirection, Alias("type")] = SortDirection.ASC
@@ -498,109 +499,6 @@ class EdgeGatewayAssignmentResult(VcoModel):
     secondary_cws: GatewayAssignmentsEntry | None | MISSING = MISSING
     primary_wss: GatewayAssignmentsEntry | None | MISSING = MISSING
     secondary_wss: GatewayAssignmentsEntry | None | MISSING = MISSING
-
-
-# --- get_edge_configuration_modules (edge/getEdgeConfigurationModules) ---
-
-
-class GetEdgeConfigurationModules(VcoModel):
-    edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
-        MISSING
-    )
-    edge_logical_id: Annotated[
-        uuid.UUID | MISSING, Resolvable(EdgeIdentity, lambda i: i.logical_id)
-    ] = MISSING
-    enterprise_id: int | MISSING = MISSING
-    enterprise_logical_id: uuid.UUID | MISSING = MISSING
-    modules: list[ConfigurationModuleName] | MISSING = MISSING
-    encrypt_keys: bool | MISSING = MISSING
-
-    @model_validator(mode="after")
-    def _require_edge_identifier(self) -> Self:
-        if self.edge_id is MISSING and self.edge_logical_id is MISSING:
-            raise ValueError("edge_id or edge_logical_id is required")
-        return self
-
-
-class CompositeModuleBase(VcoModel):
-    version: str
-    schema_version: str
-    type_: Annotated[ConfigurationModuleType, Alias("type")]
-
-    _raw_data: object = PrivateAttr(default=MISSING)
-
-    @model_validator(mode="wrap")
-    @classmethod
-    def _capture_raw(
-        cls,
-        value: object,
-        handler: ModelWrapValidatorHandler[Self],
-        info: ValidationInfo,
-    ) -> Self:
-        if not isinstance(value, Mapping):
-            # An existing instance keeps the snapshot it already has.
-            return handler(value)
-        source = cast("Mapping[object, object]", value)
-        try:
-            raw_data = capture_key(source, "data", info.mode)
-        except PydanticSerializationError:
-            # As a module row does: let validation report its own error first.
-            _ = handler(value)
-            raise
-        module = handler(value)
-        module._raw_data = raw_data
-        return module
-
-    @property
-    def raw_data(self) -> object:
-        """``data`` exactly as the server composed it, as validated.
-
-        ``MISSING`` if the input had none.
-
-        The models drop a key they do not know, so this is what a comparison
-        with the composed data reads.
-        """
-        return self._raw_data
-
-
-class CompositeDeviceSettingsModule(CompositeModuleBase):
-    data: DeviceSettingsData
-
-
-class CompositeFirewallModule(CompositeModuleBase):
-    data: FirewallData[Composed]
-
-
-class CompositeQosModule(CompositeModuleBase):
-    data: QosData[Composed]
-
-
-class CompositeWanModule(CompositeModuleBase):
-    data: WanData
-
-
-class CompositeControlPlaneModule(CompositeModuleBase):
-    data: ControlPlaneData
-
-
-class CompositeManagementPlaneModule(CompositeModuleBase):
-    data: ManagementPlaneData
-
-
-class CompositeImageUpdateModule(CompositeModuleBase):
-    data: ImageUpdateData
-
-
-class EdgeConfigurationModulesResult(VcoModel):
-    device_settings: CompositeDeviceSettingsModule | None | MISSING = MISSING
-    firewall: CompositeFirewallModule | None | MISSING = MISSING
-    qos: Annotated[CompositeQosModule | None | MISSING, Alias("QOS")] = MISSING
-    wan: Annotated[CompositeWanModule | None | MISSING, Alias("WAN")] = MISSING
-    control_plane: CompositeControlPlaneModule | None | MISSING = MISSING
-    management_plane: CompositeManagementPlaneModule | None | MISSING = MISSING
-    image_update: CompositeImageUpdateModule | None | MISSING = MISSING
-    analytics_settings: dict[str, Any] | None | MISSING = MISSING
-    atp_metadata: dict[str, Any] | None | MISSING = MISSING
 
 
 # --- get_edge_nvs_tunnel_status (monitoring/getEnterpriseEdgeNvsTunnelStatus) ---

@@ -4,7 +4,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, get_args
 
-from pyvelo.client.models.configuration.firewall.common import FirewallRuleAction
+from pyvelo.client.enums.configuration import FirewallRuleAction
 from pyvelo.core import Origin
 from pyvelo.core.json import ABSENT, Absent, Json
 from pyvelo.manage.bindings.base import Names, Unrepresentable

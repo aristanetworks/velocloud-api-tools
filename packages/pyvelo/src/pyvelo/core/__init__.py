@@ -1,29 +1,17 @@
 """VcoModel base class, field declaration toolkit, and API types.
 
 This package is split into these submodules:
-- base: VcoModelBase, the base class of every model; models_below and can_hold_field,
-  what a model class can hold
-- model: VcoModel and Layered, the classes every model derives from
+- base: VcoModel, the base class of every model, and helpers for unset values
 - envelopes: the models API calls share: the JSON-RPC envelope, pages,
   confirmations and filter trees
 - errors: VcoError, the root error
-- path: Path and Key, the parts of a path into a configuration document, and its
-  text form
-- narrowing: the checks that narrow an untyped value to a list, a dict, a mapping,
-  an int or a number
+- narrowing: the checks that narrow an untyped value to a list, a dict, an int
+  or a number
 - json: JSON values, the absent marker, and same_json and the copy helpers over them
 - enums: the enums the identity types need
 - fields: Field declaration markers, validators, and helpers
-- field_kind: the layers (Edge, Profile, Effective, Composed), Kind, FieldKind and
-  field_kind, the kind of a field of a layered model
 - identity: NewType ID aliases and identity dataclasses
-- owned: Owned, the value an inheritable field holds on the edge layer, and its
-  encodings
-- layers: LayeredBase, the carriers of the field kinds, Default, and the coupled
-  groups of Owned fields
-- resolved: Origin and Resolved, a value of the effective view with where it comes from
-- effective: effective_view, which computes the view
-- secrets: hide_secrets, which shows a value without its secrets
+- resolved: Origin, where a value in effect comes from
 - filters: the common filter and sort form, its builders and parsers
 - times: whole seconds, hours and days, a time moved to a grid, the current UTC time
   and the refusal of a time with no time zone
@@ -37,18 +25,14 @@ from .base import (
     EPOCH,
     IdentityLookup,
     Tinyint,
+    VcoModel,
     VcoTimestamp,
-    can_hold_field,
     check_time_is_never,
-    field_models,
     missing_if_none,
     missing_or,
-    models_below,
-    python_name,
     value_or,
     wire_name,
 )
-from .effective import effective_view
 from .envelopes import (
     ApiFilterTree,
     ApiInterval,
@@ -64,32 +48,13 @@ from .envelopes import (
     PaginationMetadata,
     RowsModifiedConfirmation,
 )
-from .field_kind import (
-    Composed,
-    Edge,
-    Effective,
-    FieldKind,
-    Kind,
-    L,
-    Profile,
-    field_kind,
-)
 from .fields import (
     Alias,
     CoerceInt,
-    ConfigContext,
-    DefaultingModel,
-    DefaultingScalar,
-    KeyField,
-    NoneIsFalse,
     NoneIsMissing,
-    NoneIsTrue,
     NoneIsZero,
     Resolvable,
-    Secret,
-    get_key_field,
     get_resolvable,
-    is_secret,
 )
 from .filters import (
     All,
@@ -157,23 +122,7 @@ from .identity import (
     ServiceGroupLogicalId,
     ServiceGroupName,
 )
-from .layers import (
-    Additive,
-    Authority,
-    Default,
-    GroupHandle,
-    Inheritable,
-    Layer,
-    OwnedGroup,
-    ProfileOnly,
-    Unconverted,
-    kind_default,
-)
-from .model import Layered, VcoModel
-from .owned import ByFlag, ByPresence, Encoding, MemberOf, Owned, unwrap
-from .path import Key, Path, key_text
-from .resolved import Origin, Resolved
-from .secrets import HIDDEN, hide_secrets
+from .resolved import Origin
 from .times import DAY, HOUR, SECOND, as_utc, ceil_to, floor_to, utc_now
 from .versions import (
     EVERY_VERSION,
@@ -188,11 +137,9 @@ __all__ = [
     "DAY",
     "EPOCH",
     "EVERY_VERSION",
-    "HIDDEN",
     "HOUR",
     "OLDEST_SUPPORTED",
     "SECOND",
-    "Additive",
     "AddressGroupId",
     "AddressGroupIdentity",
     "AddressGroupLogicalId",
@@ -208,53 +155,33 @@ __all__ = [
     "ApplicationId",
     "ApplicationIdentity",
     "ApplicationName",
-    "Authority",
     "Availability",
-    "ByFlag",
-    "ByPresence",
     "CoerceInt",
-    "Composed",
     "Condition",
-    "ConfigContext",
-    "Default",
-    "DefaultingModel",
-    "DefaultingScalar",
-    "Edge",
     "EdgeId",
     "EdgeIdentity",
     "EdgeLogicalId",
     "EdgeName",
-    "Effective",
-    "Encoding",
     "EnterpriseId",
     "EnterpriseIdentity",
     "EnterpriseName",
     "F",
     "FeatureRelease",
-    "FieldKind",
     "FieldRef",
     "Filter",
     "GatewayId",
     "GatewayIdentity",
     "GatewayLogicalId",
     "GatewayName",
-    "GroupHandle",
     "HubIdentity",
     "HubLogicalId",
     "HubName",
     "IdentityKey",
     "IdentityLookup",
-    "Inheritable",
     "InsertionConfirmation",
     "JsonRpcError",
     "JsonRpcRequest",
     "JsonRpcResponse",
-    "Key",
-    "KeyField",
-    "Kind",
-    "L",
-    "Layer",
-    "Layered",
     "LicenseId",
     "LicenseIdentity",
     "LicenseName",
@@ -264,34 +191,24 @@ __all__ = [
     "LinkInternalId",
     "LinkLogicalId",
     "LinkName",
-    "MemberOf",
     "NetworkServiceIdentity",
     "NetworkServiceLogicalId",
     "NetworkServiceName",
     "NetworkServiceObjectId",
-    "NoneIsFalse",
     "NoneIsMissing",
-    "NoneIsTrue",
     "NoneIsZero",
     "Op",
     "Origin",
-    "Owned",
-    "OwnedGroup",
     "PaginatedResult",
     "PaginatedVcoModel",
     "PaginationMetadata",
-    "Path",
-    "Profile",
     "ProfileId",
     "ProfileIdentity",
     "ProfileName",
-    "ProfileOnly",
     "Resolvable",
-    "Resolved",
     "ResolverNotLoadedError",
     "RowsModifiedConfirmation",
     "S",
-    "Secret",
     "SegmentId",
     "SegmentIdentity",
     "SegmentLogicalId",
@@ -305,33 +222,20 @@ __all__ = [
     "SortKey",
     "SortRef",
     "Tinyint",
-    "Unconverted",
     "VcoModel",
     "VcoTimestamp",
     "VcoVersion",
     "VcoVersionError",
     "as_utc",
-    "can_hold_field",
     "ceil_to",
     "check_time_is_never",
-    "effective_view",
-    "field_kind",
-    "field_models",
     "floor_to",
-    "get_key_field",
     "get_resolvable",
-    "hide_secrets",
-    "is_secret",
     "iter_conditions",
-    "key_text",
-    "kind_default",
     "missing_if_none",
     "missing_or",
-    "models_below",
     "parse_filter",
     "parse_sort",
-    "python_name",
-    "unwrap",
     "utc_now",
     "value_or",
     "wire_name",

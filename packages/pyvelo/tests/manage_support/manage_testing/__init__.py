@@ -26,10 +26,6 @@ from manage_testing.mock_client import (
 from manage_testing.module_store import (
     ModuleStore,
     StoreHook,
-    as_stored,
-    configuration_row,
-    module_row,
-    store_of,
 )
 from manage_testing.object_store import ObjectStore
 
@@ -44,13 +40,9 @@ __all__ = [
     "Rewrite",
     "RpcError",
     "StoreHook",
-    "as_stored",
-    "configuration_row",
     "make_error_response",
     "make_jsonrpc_response",
     "make_module_json",
     "make_transport",
-    "module_row",
-    "store_of",
     "stored_as",
 ]

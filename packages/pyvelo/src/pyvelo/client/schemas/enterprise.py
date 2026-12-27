@@ -46,7 +46,6 @@ from pyvelo.client.enums.enterprise import (
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import FilterSpec, QuickSearch
 from pyvelo.client.filters.wire import EDGE_LIST_WIRE, EDGES_WIRE
-from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.client.models.enterprise import (
     AddressGroupEntry,
     AuthenticationServiceData,
@@ -195,7 +194,7 @@ EDGE_LINK_FILTERS: Final[FilterSpec[ApiFilterTree]] = dataclasses.replace(
 
 class GetEnterpriseEdgeListItem(GetEnterpriseEdgesItem):
     is_assigned_gateway_quiesced: bool | None | MISSING = MISSING
-    wan_links: WanData | None | MISSING = MISSING
+    wan_links: dict[str, Any] | None | MISSING = MISSING
 
 
 class GetEnterpriseEdgeList(FilterableRequest, PaginatedVcoModel):

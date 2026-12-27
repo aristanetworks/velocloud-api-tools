@@ -3,6 +3,7 @@
 from .common import PendingActionStatus
 from .configuration import (
     ConfigurationBastionState,
+    ConfigurationModuleName,
     ConfigurationModuleType,
     ConfigurationScope,
     ConfigurationType,
@@ -160,6 +161,7 @@ __all__ = [
     "BgpPeerState",
     "CategoryMetric",
     "ConfigurationBastionState",
+    "ConfigurationModuleName",
     "ConfigurationModuleType",
     "ConfigurationScope",
     "ConfigurationType",

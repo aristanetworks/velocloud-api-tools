@@ -30,11 +30,10 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from .base import VcoTimestamp
+from .base import VcoModel, VcoTimestamp
 from .fields import (
     Alias,
 )
-from .model import VcoModel
 from .narrowing import is_dict
 
 

@@ -13,7 +13,6 @@ from pyvelo.client.availability import method_availability, parse_vco_version
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    LayerUnknownError,
     StreamCursorError,
     VcoApiError,
     VcoClientNotInitializedError,
@@ -54,7 +53,6 @@ __all__ = [
     "Exchange",
     "ExchangeHook",
     "FilterError",
-    "LayerUnknownError",
     "PageFault",
     "Paged",
     "PendingDiagnostic",

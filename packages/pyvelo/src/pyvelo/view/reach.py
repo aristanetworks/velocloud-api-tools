@@ -17,7 +17,7 @@ from ipaddress import (
 )
 from typing import Final, NamedTuple, Self, get_args
 
-from pyvelo.client.models.configuration.common import RuleMatchType
+from pyvelo.client.enums.configuration import RuleMatchType
 from pyvelo.core.json import ABSENT, Absent, Json, is_dict, is_list
 from pyvelo.core.narrowing import is_int
 from pyvelo.manage.bindings.rules_get import ANY_HOST

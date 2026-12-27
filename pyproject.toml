@@ -103,13 +103,7 @@ ignore = [
 # These hold or return a value of any type, so a bool given to one is the
 # value itself, not a flag that changes what the call does.
 extend-allowed-calls = [
-    "pyvelo.core.Default",
-    "pyvelo.core.kind_default",
-    "pyvelo.core.Owned",
-    "pyvelo.core.Resolved",
-    "pyvelo.core.path.Key",
     "pyvelo.core.missing_or",
-    "pyvelo.core.fields._none_to",
 ]
 
 [tool.ruff.lint.flake8-type-checking]
@@ -121,18 +115,10 @@ runtime-evaluated-base-classes = [
     "pydantic.BaseModel",
     "pydantic.RootModel",
     "pyvelo.core.VcoModel",
-    "pyvelo.core.base.VcoModelBase",
-    "pyvelo.core.model.VcoModel",
+    "pyvelo.core.base.VcoModel",
     "pyvelo.core.PaginatedVcoModel",
     "pyvelo.core.envelopes.PaginatedVcoModel",
-    "pyvelo.core.Layered",
-    "pyvelo.core.layers.LayeredBase",
-    "pyvelo.core.model.Layered",
     "pyvelo.client.schemas.edge.EdgeObject",
-    "pyvelo.client.models.configuration.ConfigurationRef",
-    "pyvelo.client.models.configuration.ref.ConfigurationRef",
-    "pyvelo.client.models.configuration.qos.root.QosData",
-    "pyvelo.client.models.configuration.qos.segment.QosSegment",
 ]
 
 [tool.ruff.lint.pydocstyle]

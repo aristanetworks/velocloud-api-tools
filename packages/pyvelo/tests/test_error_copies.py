@@ -10,7 +10,6 @@ from typing import Any
 from pyvelo.client import EventRecoveryError
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    LayerUnknownError,
     StreamCursorError,
     VcoApiError,
     VcoClientNotInitializedError,
@@ -114,9 +113,6 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoCredentialsError("VCO_HOST is not set"),
         VcoTokenOwnerError("The API token's row has no network."),
         ConfigConflictError(1, "v1", "stale"),
-        LayerUnknownError(
-            "the row has no layer", module_id=1, answer={"id": 1, "data": {}}
-        ),
     ]
     assert {type(error) for error in errors} == {*subclasses(VcoError), VcoError}
     for error in errors:

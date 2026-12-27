@@ -6,7 +6,6 @@ Pydantic contexts and field values arrive untyped. A bare
 their types. For a value already known to be JSON, use the checks of ``json``.
 """
 
-from collections.abc import Mapping
 from typing import TypeIs
 
 
@@ -18,11 +17,6 @@ def is_list(value: object) -> TypeIs[list[object]]:
 def is_dict(value: object) -> TypeIs[dict[object, object]]:
     """Whether *value* is a dict, narrowed to a dict of ``object`` keys and values."""
     return isinstance(value, dict)
-
-
-def is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
-    """Whether *value* is a mapping, narrowed to ``object`` keys and values."""
-    return isinstance(value, Mapping)
 
 
 def is_int(value: object) -> TypeIs[int]:

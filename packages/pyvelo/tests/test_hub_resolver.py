@@ -9,9 +9,9 @@ and ``enterprise/getEnterpriseServices`` from a ``ModuleStore`` through a
 
 import uuid
 
-import hub_helpers
+import manage_hub_helpers
 import pytest
-from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, NOT_A_HUB, Hub
+from manage_hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, NOT_A_HUB, Hub
 from manage_testing import ModuleStore
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.core.identity import (
@@ -32,7 +32,7 @@ SHARED = uuid.UUID("f7f7f7f7-f7f7-4f7f-8f7f-f7f7f7f7f7f7")
 
 
 def store_with_hubs() -> ModuleStore:
-    return hub_helpers.hub_store(HUB_A, HUB_B, CLUSTER, MEMBER, NOT_A_HUB)
+    return manage_hub_helpers.hub_store(HUB_A, HUB_B, CLUSTER, MEMBER, NOT_A_HUB)
 
 
 def edge_identity(hub: Hub) -> HubIdentity:
