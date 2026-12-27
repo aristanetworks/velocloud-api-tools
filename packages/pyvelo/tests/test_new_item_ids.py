@@ -3,20 +3,16 @@
 import copy
 import json
 import uuid
-from typing import Annotated, Any
+from typing import Annotated
 
 import pytest
 from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.device_settings.segment import (
     BgpFilter,
     BgpNeighbor,
-    SegmentBgp,
 )
 from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
-from pyvelo.client.module_plan import ModulePlan
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
-    DeviceSettingsConfigurationModule,
     WanConfigurationModule,
 )
 from pyvelo.core import (
@@ -269,12 +265,6 @@ LINK = {
     "logicalId": "x",
     "internalId": "11111111-1111-4111-8111-111111111111",
 }
-GLOBAL_SEGMENT = {
-    "segmentId": 0,
-    "name": "Global Segment",
-    "type": "REGULAR",
-    "segmentLogicalId": "00000000-0000-4000-8000-000000000000",
-}
 
 
 def test_a_wan_class_read_without_an_id_has_none() -> None:
@@ -284,64 +274,3 @@ def test_a_wan_class_read_without_an_id_has_none() -> None:
     links = mod.data.links
     assert links is not MISSING
     assert links[0].classes_of_service.classes_of_service[0].id is MISSING
-
-
-def bgp_module() -> DeviceSettingsConfigurationModule:
-    bgp = {
-        "enabled": True,
-        "ASN": "65000",
-        "neighbors": [{"neighborIp": "10.0.0.1", "neighborAS": "65001"}],
-        "filters": [{"name": "f1", "rules": []}],
-    }
-    raw = {
-        "lan": {"networks": [], "interfaces": []},
-        "segments": [{"segment": GLOBAL_SEGMENT, "bgp": bgp}],
-    }
-    return DeviceSettingsConfigurationModule.model_validate(
-        make_module_json("deviceSettings", copy.deepcopy(raw), module_id=1)
-    )
-
-
-def bgp_config(mod: DeviceSettingsConfigurationModule) -> SegmentBgp:
-    bgp = mod.data.segments[0].bgp
-    assert bgp is not MISSING
-    return bgp
-
-
-def bgp_of(plan: ModulePlan) -> dict[str, Any]:
-    return plan.data["segments"][0]["bgp"]
-
-
-def test_an_added_filter_keeps_one_id_across_plans() -> None:
-    mod = bgp_module()
-    _ = mod.data.merge_patch(
-        {
-            "segments": {
-                "Global Segment": {
-                    "bgp": {"filters": {"f2": add({"name": "f2", "rules": []})}}
-                }
-            }
-        }
-    )
-    filters = bgp_config(mod).filters
-    assert [f.name for f in filters] == ["f1", "f2"]
-    assert filters[0].id_ is MISSING
-    new = filters[1]
-    assert _is_v4(new.id_)
-    first = bgp_of(plan_module(mod, level=ConfigContext.PROFILE))["filters"]
-    second = bgp_of(plan_module(mod, level=ConfigContext.PROFILE))["filters"]
-    assert first == second
-    read, added = first
-    assert "id" not in read
-    assert added["id"] == str(new.id_)
-
-
-def test_a_neighbor_built_by_its_constructor_is_sent_with_its_id() -> None:
-    mod = bgp_module()
-    new = BgpNeighbor(neighbor_ip="10.0.0.2", neighbor_as="65000")
-    assert _is_v4(new.id_)
-    bgp_config(mod).neighbors.append(new)
-    neighbors = bgp_of(plan_module(mod, level=ConfigContext.PROFILE))["neighbors"]
-    read, added = neighbors
-    assert "id" not in read
-    assert added["id"] == str(new.id_)

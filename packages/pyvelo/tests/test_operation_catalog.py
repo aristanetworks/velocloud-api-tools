@@ -43,9 +43,7 @@ def test_all_group_members_are_classified() -> None:
 
 def test_helpers_send_no_method_of_their_own() -> None:
     entries = catalog()
-    for name in ("configuration.write_module", "event.stream_events"):
-        assert entries[name].method is None
-        assert entries[name].transport is None
-    assert entries["configuration.write_module"].attributes.effect == "update"
+    assert entries["event.stream_events"].method is None
+    assert entries["event.stream_events"].transport is None
     assert entries["execute_vco_api"].attributes.effect == "dynamic"
     assert entries["edge.delete_edge"].attributes.effect == "delete"

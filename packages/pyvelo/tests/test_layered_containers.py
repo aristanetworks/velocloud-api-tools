@@ -9,9 +9,9 @@ import pickle
 from typing import Any
 
 import pytest
+from manage_testing import ModuleStore
 from pydantic import MISSING
 from pyvelo.client.enums.configuration import (
-    ConfigurationModuleName,
     ConfigurationModuleType,
 )
 from pyvelo.client.enums.profiles import GetConfigurationWith
@@ -20,7 +20,6 @@ from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.qos.segment import QosSegment
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleList,
     ConfigurationModuleUpdate,
@@ -32,7 +31,6 @@ from pyvelo.client.schemas.configuration import (
     InsertFirewallConfigurationModule,
     QosConfigurationModule,
     UpdateConfigurationModule,
-    new_edge_module,
 )
 from pyvelo.client.schemas.edge import (
     CompositeFirewallModule,
@@ -40,15 +38,14 @@ from pyvelo.client.schemas.edge import (
     EdgeConfigurationModulesResult,
     GetEdgeConfigurationModules,
 )
-from pyvelo.core import ConfigContext, add
+from pyvelo.core import ConfigContext
 from pyvelo.core.field_kind import Composed, Edge, Profile
-from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_module_json, store_of
+from pyvelo.testing import MockVcoClientFactory, make_module_json
 
 from ._type_support import require_present
 
 EDGE = ConfigContext.EDGE
 PROFILE = ConfigContext.PROFILE
-UPDATE = "configuration/updateConfigurationModule"
 
 
 def desc(sid: int, name: str) -> dict[str, object]:
@@ -140,14 +137,6 @@ def test_a_module_list_is_of_the_layer_it_is_parametrized_with() -> None:
         type(profile.model_validate_json(text).root[0])
         is FirewallConfigurationModule[Profile]
     )
-
-
-def test_new_edge_module_is_an_edge_firewall_module() -> None:
-    module = new_edge_module(ConfigurationModuleName.FIREWALL, 10)
-    assert type(module) is FirewallConfigurationModule[Edge]
-    assert type(module.data) is FirewallData[Edge]
-    assert module.is_new
-    assert module.config_context is EDGE
 
 
 def test_an_unparametrized_firewall_module_does_not_validate() -> None:
@@ -354,78 +343,6 @@ def test_the_composed_read_asks_for_encrypted_keys_only_when_told_to() -> None:
 # --- a firewall save is unchanged ------------------------------------------
 
 
-def disable(module: Any) -> None:
-    module.data.firewall_enabled.set_local(False)
-
-
-def block_a_rule(module: Any) -> None:
-    _ = module.data.merge_patch(
-        {
-            "segments": {
-                "Global Segment": {
-                    "outbound": {
-                        "block": add({"action": {"allow_or_deny": "deny"}, "match": {}})
-                    }
-                }
-            }
-        }
-    )
-
-
-@pytest.mark.parametrize(
-    ("layer", "raw", "edit", "paths", "sent"),
-    [
-        pytest.param(
-            Edge,
-            EDGE_RAW,
-            disable,
-            ["firewall_enabled"],
-            {**EDGE_RAW, "firewall_enabled": False},
-            id="edge",
-        ),
-        pytest.param(
-            Profile,
-            PROFILE_RAW,
-            block_a_rule,
-            ['segments["Global Segment"].outbound[block]'],
-            None,
-            id="profile",
-        ),
-    ],
-)
-async def test_a_firewall_save_is_unchanged(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
-    mock_vco_client: MockVcoClientFactory,
-    layer: Any,
-    raw: dict[str, Any],
-    edit: Any,
-    paths: list[str],
-    sent: dict[str, Any] | None,
-) -> None:
-    level = EDGE if layer is Edge else PROFILE
-    module = FirewallConfigurationModule[layer].model_validate(row(raw))
-    edit(module)
-    plan = plan_module(module, level=level)
-    assert plan.operation == "update"
-    assert [str(c.path) for c in plan.changes] == paths
-    if sent is not None:
-        assert plan.data == sent
-        assert [(c.before, c.after) for c in plan.changes] == [(MISSING, False)]
-    else:
-        assert "outboundOverride" not in plan.data["segments"][0]
-        assert plan.data["segments"][0]["outbound"][-1]["name"] == "block"
-
-    store = store_of(module)
-    client = await mock_vco_client(store)
-    stored = await client.configuration.update_module(module, module.data)
-    ((method, params),) = store.requests
-    assert method == UPDATE
-    assert params["_update"]["data"] == plan.data
-    assert params["version"] == "v1"
-    assert type(stored) is FirewallConfigurationModule[layer]
-    assert stored.config_context is level
-    assert stored.raw_data == plan.data
-
-
 # --- the QoS models are layered -----------------------------------------------
 
 QOS_RAW: dict[str, Any] = {
@@ -488,33 +405,3 @@ def test_a_qos_row_is_typed_by_its_layer() -> None:
         _ = QosData.model_validate({})
     with pytest.raises(TypeError, match=r"QosData\[Edge\]"):
         _ = QosConfigurationModule.model_validate(qos_row())
-
-
-def test_new_edge_module_is_an_edge_qos_module() -> None:
-    module = new_edge_module(ConfigurationModuleName.QOS, 10)
-    assert type(module) is QosConfigurationModule[Edge]
-    assert type(module.data) is QosData[Edge]
-    assert module.is_new
-    assert module.config_context is EDGE
-
-
-def test_a_qos_segment_made_by_the_data_is_of_its_layer() -> None:
-    guest = {"segments": [{"segment": desc(2, "Guest")}]}
-    edge = QosData[Edge].model_validate({"segments": []})
-    edge.bind_profile(guest)
-    made_for_the_edge = edge.segment("Guest")
-    assert type(made_for_the_edge) is QosSegment[Edge]
-    assert edge.get_segment(name="Guest") is made_for_the_edge
-
-    profile = QosData[Profile].model_validate({"segments": []})
-    profile.bind_profile(guest)
-    made_for_the_profile = profile.segment("Guest")
-    assert type(made_for_the_profile) is QosSegment[Profile]
-    assert profile.get_segment(name="Guest") is made_for_the_profile
-
-
-def test_a_qos_module_planned_at_each_layer_writes_the_raw_data() -> None:
-    edge = QosConfigurationModule[Edge].model_validate(qos_row())
-    assert plan_module(edge, level=EDGE).operation == "none"
-    profile = QosConfigurationModule[Profile].model_validate(qos_row())
-    assert plan_module(profile, level=PROFILE).operation == "none"

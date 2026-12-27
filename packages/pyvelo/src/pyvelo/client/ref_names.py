@@ -5,11 +5,7 @@ from typing import Final
 APPEND_ONLY_REF_NAMES: Final = frozenset(
     {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}
 )
-"""Ref names whose rows the VCO keeps itself, whether or not a write sends them.
-
-A module save never plans one as removed, never lists one as ``left_out``, and
-sends none.
-"""
+"""Ref names whose rows the VCO keeps itself, whether or not a write sends them."""
 
 PROCESSOR_REF_NAMES: Final = frozenset(
     {
@@ -30,9 +26,7 @@ PROCESSOR_REF_NAMES: Final = frozenset(
 )
 """Ref names the VCO's inline processors manage.
 
-Their rows are passed through as read and are not compared after the write; a
-difference is a server change. ``deviceSettings:vnfs:edge`` is also
-append-only, and that wins when the refs to send are built.
+``deviceSettings:vnfs:edge`` is also append-only, and that wins.
 """
 
 REBUILDING_MODULES: Final = frozenset({"deviceSettings", "QOS"})

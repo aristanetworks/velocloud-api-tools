@@ -7,23 +7,15 @@ Segments, services, ref rows, modules, stores and registries.
 """
 
 import copy
-import json
-import uuid
-from collections.abc import Callable
 from typing import Any
 
-import httpx2
+from manage_testing import ModuleStore
 from pydantic import MISSING
-from pyvelo.client.models.configuration import DeviceSettingsData
-from pyvelo.client.models.configuration.device_settings.segment import (
-    DnsPrimaryProvider,
-    SegmentDns,
-)
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
 from pyvelo.core import ConfigContext
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.resolvers.base import ResolverRegistry
-from pyvelo.testing import ModuleStore, make_module_json, make_segment_resolver
+from pyvelo.testing import make_module_json, make_segment_resolver
 from pyvelo.testing.fixtures import make_network_service_resolver
 
 CONFIG = 100
@@ -180,23 +172,6 @@ def unset_provider_module(
     )
 
 
-def copy_of_data(module: DeviceSettingsConfigurationModule) -> DeviceSettingsData:
-    """A deep copy of the module's data, to edit."""
-    return module.data.model_copy(deep=True)
-
-
-def set_primary_provider(data: DeviceSettingsData, value: uuid.UUID | None) -> None:
-    """Set the primary provider of the first segment of *data*.
-
-    Set it to the service *value*.
-    """
-    dns_section = data.segments[0].dns
-    assert isinstance(dns_section, SegmentDns)
-    provider = dns_section.primary_provider
-    assert isinstance(provider, DnsPrimaryProvider)
-    provider.service = value
-
-
 def store_with_services() -> ModuleStore:
     """A store holding the four services and the two segment objects."""
     store = ModuleStore()
@@ -219,33 +194,6 @@ def store_with_services() -> ModuleStore:
         object_="NETWORK_SEGMENT",
     )
     return store
-
-
-def changing_after_the_version_read(
-    handler: Callable[[httpx2.Request], httpx2.Response],
-    store: ModuleStore,
-    module_id: int,
-    edit: Callable[[dict[str, Any]], None],
-) -> Callable[[httpx2.Request], httpx2.Response]:
-    """A handler that answers with *handler*.
-
-    After the version read it has another writer *edit* module *module_id* of *store*.
-
-    A write that sends refs reads the module's version before it sends. The
-    module changes between that read and the write, which the read does not
-    close: the update itself then meets a stale version, as before the read.
-    *handler* is *store* or a handler that sends to it.
-    """
-
-    def racing(request: httpx2.Request) -> httpx2.Response:
-        response = handler(request)
-        if json.loads(request.content)["method"] == (
-            "configuration/getConfigurationModules"
-        ):
-            store.other_writer(module_id, edit)
-        return response
-
-    return racing
 
 
 async def table_registry(*identities: object) -> ResolverRegistry:

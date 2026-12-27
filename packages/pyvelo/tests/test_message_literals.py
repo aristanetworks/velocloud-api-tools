@@ -46,10 +46,6 @@ ALLOWED: Final[dict[tuple[str, str], str]] = {
         "WAN link ",
     ): "a column header; WAN is the word here, not the module",
     (
-        "client/exceptions.py",
-        "configuration/updateConfigurationModule with",
-    ): "the parameters of a request to the VCO, which is sent its own keys",
-    (
         "client/websocket.py",
         "logicalId=%s",
     ): "a log line of the remote diagnostics protocol, in the protocol's words",
@@ -270,7 +266,7 @@ def test_the_models_and_the_schemas_are_read() -> None:
     read = modules()
     assert SOURCE / "client" / "schemas" / "edge.py" in read
     assert (
-        SOURCE / "client" / "models" / "configuration" / "profile_segments.py" in read
+        SOURCE / "client" / "models" / "configuration" / "template_defaults.py" in read
     )
 
 

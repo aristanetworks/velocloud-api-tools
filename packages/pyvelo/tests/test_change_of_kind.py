@@ -16,13 +16,9 @@ from typing import Annotated, Any, Literal
 
 import pytest
 from pydantic import MISSING, Field
-from pyvelo.client.models.configuration.device_settings.lan import LanWiredInterface
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
-    AdslSettings,
-    RoutedInterfaceSfpDsl,
     RoutedInterfaceSfpGpon,
     RoutedInterfaceSfpStandard,
-    VdslSettings,
 )
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssConfigGenericIpsec,
@@ -31,14 +27,13 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     NsdVcgRoute,
     SegmentCss,
 )
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
-from pyvelo.core import HIDDEN, Alias, ConfigContext, NewItemId, PatchError, VcoModel
+from pyvelo.core import Alias, ConfigContext, NewItemId, PatchError, VcoModel
 from pyvelo.core.kinds import changed_kind, common_base, shared_fields
 from pyvelo.testing import make_module_json
 
 from .test_list_value_reconcile import NSD_ROUTE
-from .test_module_write import desc
+from .write_helpers import desc
 
 EDGE = ConfigContext.EDGE
 
@@ -86,60 +81,6 @@ def interfaces(module: DeviceSettingsConfigurationModule) -> list[Any]:
     return list(held)
 
 
-def assert_now_standard(
-    module: DeviceSettingsConfigurationModule, before: list[Any]
-) -> None:
-    after = interfaces(module)
-    assert [i.name for i in after] == ["GE3", "SFP1", "SFP2"]
-    assert after[0] is before[0]
-    assert after[2] is before[2]
-    sfp1, gpon = after[1], before[1]
-    assert type(sfp1) is RoutedInterfaceSfpStandard
-    assert not sfp1.is_added
-    shared = shared_fields(RoutedInterfaceSfpGpon, RoutedInterfaceSfpStandard)
-    assert {"addressing", "ospf", "trusted", "name"} <= set(shared)
-    for name in shared:
-        assert getattr(sfp1, name) == getattr(gpon, name), name
-    assert sfp1.sfp_type == "standard"
-    assert "gpon_settings" not in type(sfp1).model_fields
-    assert sfp1.model_extra in (None, {})
-
-    plan = plan_module(module, level=EDGE)
-    assert plan.operation == "update"
-    expected = copy.deepcopy(SFP1_GPON)
-    del expected["gponSettings"], expected["futureKey"]
-    expected["sfpType"] = "standard"
-    assert plan.data["routedInterfaces"][1] == expected
-    assert plan.data["routedInterfaces"][0] == {"name": "GE3"}
-    assert plan.data["routedInterfaces"][2] == {"name": "SFP2"}
-
-
-def test_gpon_to_standard_sfp_keeps_the_shared_fields() -> None:
-    module = edge_ds(SFP1_GPON)
-    before = interfaces(module)
-    assert type(before[1]) is RoutedInterfaceSfpGpon
-
-    _ = module.data.merge_patch(
-        {"routed_interfaces": {"SFP1": {"sfp_type": "standard"}}}
-    )
-
-    assert_now_standard(module, before)
-
-
-def test_the_same_change_as_a_list_value() -> None:
-    module = edge_ds(SFP1_GPON)
-    before = interfaces(module)
-    value: list[dict[str, Any]] = module.data.model_dump(mode="json")[
-        "routedInterfaces"
-    ]
-    assert value[1]["gponSettings"] == GPON_SETTINGS
-    value[1]["sfpType"] = "standard"
-
-    _ = module.data.merge_patch({"routed_interfaces": value})
-
-    assert_now_standard(module, before)
-
-
 def test_a_field_only_the_old_kind_has_given_another_value_is_refused() -> None:
     # Given back as held it goes with the old kind; given another value it is
     # an edit the new kind cannot hold, and would be lost with the old kind.
@@ -161,41 +102,6 @@ def test_a_field_only_the_old_kind_has_given_another_value_is_refused() -> None:
         "RoutedInterfaceSfpGpon, the kind it leaves: the field goes with that "
         "kind, and the value given with it. Leave gpon_settings out, or give it "
         "as the item holds it"
-    )
-
-
-def test_a_secret_only_the_old_kind_has_given_as_the_mask_goes_with_it() -> None:
-    # A named dump shows a secret as the mask: given back with the kind
-    # changed, it is the secret as held, and goes with the old kind.
-    raw = {
-        "lan": {
-            "networks": [],
-            "interfaces": [
-                {"name": "WLAN1", "type": "wireless", "ssid": "s", "passphrase": "pw"}
-            ],
-        },
-        "segments": [{"segment": desc(0, "Global Segment")}],
-        "routedInterfaces": [],
-    }
-    module = DeviceSettingsConfigurationModule.model_validate(
-        make_module_json("deviceSettings", raw)
-    )
-    _ = module.data.for_edge()
-    lan = module.data.lan
-    assert lan is not None
-    body = lan.interfaces[0].model_dump(mode="json", by_alias=False)
-    assert body["passphrase"] == "pw"
-    body.update(name="LAN2", type_="wired", passphrase=HIDDEN)
-
-    _ = module.data.merge_patch({"lan": {"interfaces": {"WLAN1": body}}})
-
-    wired = lan.interfaces[0]
-    assert type(wired) is LanWiredInterface
-    assert wired.name == "LAN2"
-    assert "passphrase" not in type(wired).model_fields
-    assert wired.model_extra in (None, {})
-    assert (
-        "passphrase" not in plan_module(module, level=EDGE).data["lan"]["interfaces"][0]
     )
 
 
@@ -416,33 +322,6 @@ def test_an_nsd_route_changing_kind_keeps_its_shared_fields() -> None:
     assert route.next_hop == ["10.0.0.9"]
 
 
-def test_fields_only_the_old_kind_has_are_dropped() -> None:
-    module, nsd = nsd_routes()
-
-    _ = module.data.merge_patch(
-        {
-            "segments": {
-                "Global Segment": {
-                    "routes": {
-                        "nsd": [{"nsd_type": "dataCenter", "next_hop": ["10.0.0.9"]}]
-                    }
-                }
-            }
-        }
-    )
-
-    (route,) = list(nsd)
-    for name in ("metric", "gateway", "tunnel_protocol"):
-        assert name not in type(route).model_fields
-    plan = plan_module(module, level=EDGE)
-    (written,) = plan.data["segments"][0]["routes"]["nsd"]
-    assert "metric" not in written
-    assert "tunnelProtocol" not in written
-    assert "gateway" not in written
-    assert written["nsdType"] == "dataCenter"
-    assert written["cost"] == 3
-
-
 def test_fields_only_the_new_kind_has_take_the_body_or_their_defaults() -> None:
     module, nsd = nsd_routes()
 
@@ -469,115 +348,6 @@ def test_fields_only_the_new_kind_has_take_the_body_or_their_defaults() -> None:
 
 
 # --- a field typed as a union of models -------------------------------------------
-
-
-def dsl_sfp() -> DeviceSettingsConfigurationModule:
-    return edge_ds(
-        {
-            "name": "SFP1",
-            "sfpType": "dsl",
-            "trusted": True,
-            "dslSettings": {
-                "mode": "adsl2",
-                "properties": {
-                    "pvc": "1",
-                    "vpi": "8",
-                    "vci": "35",
-                    "vlan": "0",
-                    "vlanidtx": "0",
-                    "vlanidrx": "0",
-                    "vlanoptx": "0",
-                    "vlanoprx": "0",
-                },
-            },
-        }
-    )
-
-
-def test_a_union_field_changing_kind_keeps_its_shared_fields() -> None:
-    # The two DSL kinds share no base but VcoModel: the change keeps the port
-    # and gives the new kind what it requires.
-    module = dsl_sfp()
-    before = interfaces(module)
-    port = before[1]
-    assert type(port) is RoutedInterfaceSfpDsl
-    assert type(port.dsl_settings) is AdslSettings
-    assert shared_fields(AdslSettings, VdslSettings) == ()
-
-    _ = module.data.merge_patch(
-        {
-            "routed_interfaces": {
-                "SFP1": {
-                    "dsl_settings": {"mode": "vdsl2", "properties": {"profile": "17a"}}
-                }
-            }
-        }
-    )
-
-    after = interfaces(module)
-    assert after[1] is port
-    assert type(port.dsl_settings) is VdslSettings
-    assert port.dsl_settings.properties.profile == "17a"
-    plan = plan_module(module, level=EDGE)
-    assert plan.data["routedInterfaces"][1]["dslSettings"] == {
-        "mode": "vdsl2",
-        "properties": {"profile": "17a"},
-    }
-
-
-def dsl_sfp_with_a_future_key() -> DeviceSettingsConfigurationModule:
-    module = dsl_sfp()
-    raw = ds_raw(
-        {
-            "name": "SFP1",
-            "sfpType": "dsl",
-            "trusted": True,
-            "dslSettings": {
-                **module.data.model_dump(mode="json")["routedInterfaces"][1][
-                    "dslSettings"
-                ],
-                "futureDsl": 1,
-            },
-        }
-    )
-    module = DeviceSettingsConfigurationModule.model_validate(
-        make_module_json("deviceSettings", raw)
-    )
-    _ = module.data.for_edge()
-    return module
-
-
-def test_a_union_field_changing_kind_drops_the_keys_no_model_declares() -> None:
-    module = dsl_sfp_with_a_future_key()
-
-    _ = module.data.merge_patch(
-        {
-            "routed_interfaces": {
-                "SFP1": {
-                    "dsl_settings": {"mode": "vdsl2", "properties": {"profile": "17a"}}
-                }
-            }
-        }
-    )
-
-    plan = plan_module(module, level=EDGE)
-    assert plan.data["routedInterfaces"][1]["dslSettings"] == {
-        "mode": "vdsl2",
-        "properties": {"profile": "17a"},
-    }
-
-
-def test_a_union_field_edit_that_keeps_its_kind_keeps_the_undeclared_keys() -> None:
-    module = dsl_sfp_with_a_future_key()
-
-    _ = module.data.merge_patch(
-        {"routed_interfaces": {"SFP1": {"dsl_settings": {"properties": {"pvc": "2"}}}}}
-    )
-
-    written = plan_module(module, level=EDGE).data["routedInterfaces"][1]
-    assert written["dslSettings"]["futureDsl"] == 1
-    assert written["dslSettings"]["mode"] == "adsl2"
-    assert written["dslSettings"]["properties"]["pvc"] == "2"
 
 
 def test_a_css_config_changing_kind_keeps_its_shared_fields() -> None:

@@ -10,8 +10,7 @@ import copy
 from typing import Any, Final, Literal, NamedTuple
 
 import segment_helpers
-from pyvelo.client.models.configuration.profile_segments import segment_template
-from pyvelo.testing.module_store import ModuleStore
+from manage_testing import ModuleStore
 from refs_helpers import CONFIG, DS_ID, QOS_ID
 
 
@@ -67,7 +66,7 @@ def backhaul_rule(name: str, *entries: dict[str, Any]) -> dict[str, Any]:
 
     They are its ``backhaulEdges``.
     """
-    rule = segment_template("QOS")["rules"][0]
+    rule = segment_helpers.segment_template("qos")["rules"][0]
     rule["name"] = name
     rule["ruleLogicalId"] = "f6f6f6f6-f6f6-4f6f-8f6f-f6f6f6f6f6f6"
     rule["action"]["edge2EdgeRouteAction"]["routeCfg"] = {

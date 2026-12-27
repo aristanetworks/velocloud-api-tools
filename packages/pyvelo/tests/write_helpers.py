@@ -93,3 +93,13 @@ def qos_mod(
     if layer is Edge:
         return QosConfigurationModule[Edge].model_validate(row)
     return QosConfigurationModule[Profile].model_validate(row)
+
+
+def desc(sid: int, name: str, **extra: object) -> dict[str, object]:
+    return {
+        "segmentId": sid,
+        "name": name,
+        "type": "REGULAR",
+        "segmentLogicalId": f"00000000-0000-0000-0000-{sid:012d}",
+        **extra,
+    }

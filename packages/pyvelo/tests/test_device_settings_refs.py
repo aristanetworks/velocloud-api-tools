@@ -18,12 +18,11 @@ from pyvelo.client.models.configuration.device_settings.refs import (
     DeviceSettingsRefs,
     DeviceSettingsZscalerSubLocationRef,
 )
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     QosConfigurationModule,
 )
-from pyvelo.core import ConfigContext, Edge, field_models, is_secret, shown_value
+from pyvelo.core import Edge, field_models, is_secret, shown_value
 from pyvelo.testing import make_module_json
 
 REF_NAME = "deviceSettings:clientConnector:config"
@@ -96,8 +95,6 @@ def test_an_edge_configuration_stack_with_such_a_ref_loads_and_keeps_it_as_read(
     module = stack[0].device_settings
     assert isinstance(module, DeviceSettingsConfigurationModule)
     assert module.raw_refs == {REF_NAME: CONNECTOR_REF}
-    plan = plan_module(module, level=ConfigContext.EDGE)
-    assert (plan.operation, plan.refs) == ("none", None)
 
 
 SEGMENT_REF_NAME = "deviceSettings:segment"
@@ -233,8 +230,6 @@ def test_a_zscaler_sub_location_row_loads_and_is_kept_as_read(held: Any) -> None
     assert isinstance(row, DeviceSettingsZscalerSubLocationRef)
     assert row.object_ == "ZSCALER_SUBLOCATION"
     assert module.raw_refs == {SUB_LOCATION_REF_NAME: held}
-    plan = plan_module(module, level=ConfigContext.EDGE)
-    assert (plan.operation, plan.refs) == ("none", None)
 
 
 def test_a_sub_location_row_is_not_a_network_service() -> None:

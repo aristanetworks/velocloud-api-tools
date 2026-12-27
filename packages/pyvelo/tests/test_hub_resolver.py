@@ -12,6 +12,7 @@ import uuid
 import hub_helpers
 import pytest
 from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, NOT_A_HUB, Hub
+from manage_testing import ModuleStore
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.core.identity import (
     HubIdentity,
@@ -22,7 +23,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.hub import HubResolver
-from pyvelo.testing import MockVcoClientFactory, ModuleStore
+from pyvelo.testing import MockVcoClientFactory
 from pyvelo.testing.fixtures import make_hub_resolver
 
 GET_EDGES = "enterprise/getEnterpriseEdgeList"

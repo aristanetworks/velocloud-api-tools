@@ -12,10 +12,6 @@ class HasOverride(VcoModel):
     value: int = 0
 
 
-class NoOverride(VcoModel):
-    name: str = ""
-
-
 class TestOverrideFlagMarker:
     def test_processed_marker_in_metadata(self) -> None:
         fi = HasOverride.model_fields["override"]

@@ -3,18 +3,14 @@
 ``profile_false_wins`` is how the VCO combines ``firewall_enabled`` across layers.
 """
 
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, ClassVar
 
-from pydantic import Field, PrivateAttr
+from pydantic import Field
 
 from pyvelo.client.models.configuration.common import (
-    bind_profile_layers,
     find_segment,
-    get_or_create_segment,
-    profile_segment_id,
-    profile_segment_name,
 )
-from pyvelo.client.models.configuration.profile_segments import template_default
+from pyvelo.client.models.configuration.template_defaults import template_default
 from pyvelo.core import (
     Alias,
     Authority,
@@ -27,7 +23,7 @@ from pyvelo.core import (
     VcoModel,
     kind_default,
 )
-from pyvelo.core.field_kind import L, Profile
+from pyvelo.core.field_kind import L
 from pyvelo.core.fields import DefaultingScalar, KeyField
 from pyvelo.core.layers import OwnedGroup
 
@@ -201,64 +197,6 @@ class FirewallData(Layered[L]):
         bundle=NetworkProtectionLocal,
     )
     atp: ClassVar[OwnedGroup] = OwnedGroup("atp", anchor="atp_enabled", bundle=AtpLocal)
-
-    _profile_segments: list[dict[str, Any]] | None = PrivateAttr(default=None)
-
-    def bind_profile(self, profile_data: object) -> None:
-        """Remember the profile module this layer inherits from.
-
-        *profile_data* is that module's raw ``data`` (anything else, as for an
-        edge whose profile has no firewall module, is a profile with no
-        segments). Its segments are what :meth:`segment` copies a missing
-        segment's descriptor from. On the edge layer the data, and the segments
-        in it, are also bound to the profile layer read from it (a
-        ``FirewallData[Profile]``), which is where ``localize`` copies from: see
-        ``pyvelo.core.layers.bind_layers``. A segment :meth:`segment` adds
-        afterwards is bound as well. Raises ``ValidationError`` for a profile
-        module that does not parse.
-        """
-        self._profile_segments = bind_profile_layers(
-            self, profile_data, FirewallData[Profile]
-        )
-
-    def segment(self, name: str) -> FirewallSegment[L]:
-        """The segment called *name*; a layer that lacks it gets an empty entry.
-
-        The new entry has the profile segment's descriptor and inherits all of
-        its content, and on the edge layer it is bound to the profile's segment,
-        so its keys can be localized. Raises ``UnboundError`` if the data is not
-        bound to a profile (see :meth:`bind_profile`) and ``ValueError`` if the
-        profile has no such segment. Use :meth:`get_segment` to look up without
-        creating.
-        """
-        # FirewallSegment[layer], where the layer is this data's own.
-        segment_class: Any = FirewallSegment
-        segment_type: type[FirewallSegment[L]] = segment_class[self.layer()]
-        return get_or_create_segment(
-            self.segments,
-            name,
-            self._profile_segments,
-            "firewall",
-            segment_type.model_validate,
-            self.config_context,
-            owner=self,
-        )
-
-    def profile_segment_name(self, selector: object) -> str | None:
-        """The bound profile's name for the segment *selector* names, or None.
-
-        See :func:`~pyvelo.client.models.configuration.common.profile_segment_name`.
-        Raises ``UnboundError`` if the data is not bound to a profile.
-        """
-        return profile_segment_name(self._profile_segments, selector)
-
-    def profile_segment_id(self, selector: object) -> object | None:
-        """The ``segmentId`` of the bound profile's segment *selector* names, or None.
-
-        See :func:`~pyvelo.client.models.configuration.common.profile_segment_id`.
-        Raises ``UnboundError`` if the data is not bound to a profile.
-        """
-        return profile_segment_id(self._profile_segments, selector)
 
     def get_segment(
         self, *, name: str | None = None, segment_id: int | None = None

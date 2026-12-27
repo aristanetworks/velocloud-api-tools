@@ -1,7 +1,7 @@
 """The cloud security sites of an edge's segment, as a VCO stores them.
 
 An IPsec site holds its credentials (``ikeId`` and ``psk``); a stored one may
-lack them, and must still load and be sent back as it was read.
+lack them, and must still load.
 """
 
 import copy
@@ -15,14 +15,12 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     CssIpsecSite,
     CssIpsecSiteData,
 )
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
-from pyvelo.core import ConfigContext, Key, Path, hide_secrets, is_secret
+from pyvelo.core import Key, Path, hide_secrets, is_secret
 from pyvelo.testing import make_module_json
 
 from ._type_support import require_present
 
-EDGE = ConfigContext.EDGE
 PSK = "PSK-made-up"
 
 
@@ -88,7 +86,7 @@ def sites_of(module: DeviceSettingsConfigurationModule) -> list[Any]:
     return list(require_present(module.data.segments[0].css).sites)
 
 
-def test_an_ipsec_site_without_its_credentials_loads_and_is_sent_as_read() -> None:
+def test_an_ipsec_site_without_its_credentials_loads() -> None:
     raw = document(IPSEC, BARE)
     for module in parsed(raw):
         full, bare = sites_of(module)
@@ -97,17 +95,7 @@ def test_an_ipsec_site_without_its_credentials_loads_and_is_sent_as_read() -> No
         assert (full.data.ike_id, full.data.psk) == ("edge@example.test", PSK)
         assert bare.data.ike_id is MISSING
         assert bare.data.psk is MISSING
-        plan = plan_module(module, level=EDGE)
-        assert (plan.operation, plan.data) == ("none", raw)
-
-
-def test_an_edit_beside_the_sites_leaves_a_site_without_credentials_as_read() -> None:
-    raw = document(IPSEC, BARE)
-    (module, _) = parsed(raw)
-    require_present(module.data.segments[0].css).enabled = False
-    expected = copy.deepcopy(raw)
-    expected["segments"][0]["css"]["enabled"] = False
-    assert plan_module(module, level=EDGE).data == expected
+        assert module.raw_data == raw
 
 
 def test_absent_credentials_are_left_out_of_a_dump_not_written_null() -> None:
@@ -119,8 +107,7 @@ def test_sites_that_are_all_gre_are_still_read_as_gre() -> None:
     raw = document(GRE, {**GRE, "logicalId": u(5)})
     for module in parsed(raw):
         assert [type(site) for site in sites_of(module)] == [CssGreSite, CssGreSite]
-        plan = plan_module(module, level=EDGE)
-        assert (plan.operation, plan.data) == ("none", raw)
+        assert module.raw_data == raw
 
 
 def test_the_psk_is_still_a_secret() -> None:

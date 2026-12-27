@@ -12,18 +12,8 @@ from pyvelo.client.auth import VcoAuth
 from pyvelo.client.availability import method_availability, parse_vco_version
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import (
-    BackhaulWithoutHubError,
-    ComposedModuleError,
     ConfigConflictError,
-    DanglingReferenceError,
-    FixedListError,
-    HubListError,
     LayerUnknownError,
-    LossyFieldError,
-    ModuleWriteError,
-    RefsDroppedError,
-    RefsNotLoadedError,
-    SegmentSetError,
     StreamCursorError,
     VcoApiError,
     VcoClientNotInitializedError,
@@ -39,9 +29,6 @@ from pyvelo.client.exceptions import (
     VcoWebSocketError,
     VcoWebSocketTimeoutError,
     VcoWebSocketValidationError,
-    VersionRequiredError,
-    WriteNotAppliedError,
-    WriteOutcomeUnknownError,
 )
 from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.paged import Collected, Paged
@@ -62,11 +49,8 @@ from pyvelo.core.errors import (
 )
 
 __all__ = [
-    "BackhaulWithoutHubError",
     "Collected",
-    "ComposedModuleError",
     "ConfigConflictError",
-    "DanglingReferenceError",
     "DetachedObjectError",
     "EnterpriseEvents",
     "EventBatch",
@@ -74,21 +58,14 @@ __all__ = [
     "Exchange",
     "ExchangeHook",
     "FilterError",
-    "FixedListError",
     "GroupOwnershipError",
-    "HubListError",
     "LayerUnknownError",
-    "LossyFieldError",
-    "ModuleWriteError",
     "PageFault",
     "Paged",
     "PendingDiagnostic",
     "ReadFailed",
-    "RefsDroppedError",
-    "RefsNotLoadedError",
     "RequestObservation",
     "RequestObserver",
-    "SegmentSetError",
     "StreamCursorError",
     "UnboundError",
     "UnresolvedRange",
@@ -112,9 +89,6 @@ __all__ = [
     "VcoWebSocketError",
     "VcoWebSocketTimeoutError",
     "VcoWebSocketValidationError",
-    "VersionRequiredError",
-    "WriteNotAppliedError",
-    "WriteOutcomeUnknownError",
     "get_vco_credentials",
     "make_file_dump_hook",
     "method_availability",
