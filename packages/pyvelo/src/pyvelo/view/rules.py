@@ -4,11 +4,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, get_args
 
-from pydantic import ValidationError
-
-from pyvelo.client.models.configuration.firewall import FirewallData
 from pyvelo.client.models.configuration.firewall.common import FirewallRuleAction
-from pyvelo.core import Edge, Effective, Origin, Profile, Resolved, effective_view
+from pyvelo.core import Origin
 from pyvelo.core.json import ABSENT, Absent, Json
 from pyvelo.manage.bindings.base import Names, Unrepresentable
 from pyvelo.manage.bindings.business_policy_get import (
@@ -21,7 +18,6 @@ from pyvelo.manage.bindings.firewall_get import COMMENTS_KEY, comment_messages
 from pyvelo.manage.bindings.helpers import (
     as_list,
     as_object,
-    refusal,
     segment_refs,
 )
 from pyvelo.manage.bindings.policy_action_get import Place
@@ -63,6 +59,8 @@ from pyvelo.view.stored_rule import Problem, Say, StoredRule, flag, one_of, text
 _LONGEST_COMMENT: Final = 160
 _ROOM_FOR_PROBLEMS: Final = 200
 _NO_RULES: Final = "  no rules"
+_FIREWALL: Final = "firewall_enabled"
+_STATEFUL: Final = "stateful_firewall_enabled"
 
 
 def _stored_name(row: Mapping[str, Json]) -> str:
@@ -353,37 +351,35 @@ def _size(rules: Sequence[RuleItem], defaults: Sequence[RuleItem] = ()) -> str:
     return f"{count} ({' and '.join(found)} partly understood)" if found else count
 
 
-def _switch(name: str, value: Resolved[bool]) -> str:
-    return f"{name} {'ON' if value.value else 'OFF'} {label(value.origin)}"
-
-
-_RULE_KEYS: Final = frozenset({"segments", "inbound", "inboundV6"})
-
-
-def _switch_data(subject: Subject, origin: Origin) -> dict[str, Json]:
-    """The firewall module's data less its rules, so that no rule hides a switch."""
-    data = subject.data(origin, "firewall")
-    return {key: value for key, value in data.items() if key not in _RULE_KEYS}
+def _switch(
+    subject: Subject, name: str, key: str, *, default: bool
+) -> str | Unrepresentable:
+    """The switch *key* as it is in effect: the edge's, else the profile's."""
+    stored: dict[Origin, bool] = {}
+    for origin in subject.layers:
+        value = subject.data(origin, "firewall").get(key, ABSENT)
+        if isinstance(value, bool):
+            stored[origin] = value
+        elif not (value is ABSENT or (value is None and origin is Origin.EDGE)):
+            return Unrepresentable(f"{key} is not true or false")
+    origin, on = next(iter(stored.items()), (Origin.FACTORY, default))
+    # A profile with the firewall off turns it off for every edge.
+    if key == _FIREWALL and stored.get(Origin.PROFILE) is False:
+        origin, on = Origin.PROFILE, False
+    return f"{name} {'ON' if on else 'OFF'} {label(origin)}"
 
 
 def _switches(subject: Subject) -> tuple[str, str] | Unrepresentable:
     """The firewall's switch and its stateful switch, as they are in effect."""
     if subject.profile is None:
         return Unrepresentable(NO_PROFILE)
-    try:
-        view = effective_view(
-            None
-            if subject.edge is None
-            else FirewallData[Edge].model_validate(_switch_data(subject, Origin.EDGE)),
-            FirewallData[Profile].model_validate(_switch_data(subject, Origin.PROFILE)),
-            FirewallData[Effective],
-        )
-    except ValidationError as error:
-        return Unrepresentable(refusal(error))
-    return (
-        _switch("firewall", view.firewall_enabled),
-        _switch("stateful", view.stateful_firewall_enabled),
-    )
+    firewall = _switch(subject, "firewall", _FIREWALL, default=True)
+    stateful = _switch(subject, "stateful", _STATEFUL, default=False)
+    if isinstance(firewall, Unrepresentable):
+        return firewall
+    if isinstance(stateful, Unrepresentable):
+        return stateful
+    return firewall, stateful
 
 
 def _inbound(subject: Subject) -> str:

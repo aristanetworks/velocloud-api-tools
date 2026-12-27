@@ -1,5 +1,4 @@
 import dataclasses
-import json
 from typing import Any, Final
 
 import pytest
@@ -36,13 +35,44 @@ def test_values_under_a_secret_key_are_hidden_at_any_depth() -> None:
     assert data["wifi"] == {"passphrase": "s3cret-c"}
 
 
-def test_a_field_marked_secret_is_hidden_whatever_its_name() -> None:
+@pytest.mark.parametrize(
+    "key",
+    [
+        "authPassphrase",
+        "clientSecret",
+        "community",
+        "communityList",
+        "ispKey",
+        "key",
+        "md5Password",
+        "passphrase",
+        "password",
+        "psk",
+        "simPin",
+        "token",
+    ],
+)
+def test_a_value_under_a_key_that_holds_a_secret_is_hidden(key: str) -> None:
+    found = masked_modules({"WAN": {"data": {key: "s3cret"}}})
+    assert found["WAN"]["data"] == {key: "***"}
+
+
+def test_the_secrets_of_an_interface_are_hidden() -> None:
     row: dict[str, Json] = {
-        "name": "GE1",
+        "name": "CELL1",
+        "cellular": {"simPin": "s3cret", "apn": "internet"},
         "ospf": {"authPassphrase": "s3cret", "md5Authentication": True},
     }
     found = masked_modules({"deviceSettings": {"data": {"routedInterfaces": [row]}}})
-    assert "s3cret" not in json.dumps(found)
+    assert found["deviceSettings"]["data"] == {
+        "routedInterfaces": [
+            {
+                "name": "CELL1",
+                "cellular": {"simPin": "***", "apn": "internet"},
+                "ospf": {"authPassphrase": "***", "md5Authentication": True},
+            }
+        ]
+    }
 
 
 @pytest.mark.parametrize("stage", ROOTS, ids=lambda stage: stage[1])
