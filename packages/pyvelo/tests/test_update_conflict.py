@@ -348,6 +348,18 @@ async def test_an_insert_answered_with_an_id_returns_it(
     assert result.id_ == 8
 
 
+async def test_an_insert_that_did_not_ask_for_the_row_returns_its_id(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    row = make_module_json("QOS", {"segments": []}, module_id=8)
+    client = await mock_vco_client(
+        lambda _: httpx2.Response(200, json=make_jsonrpc_response(row))
+    )
+    result = await client.configuration.insert_configuration_module(qos_insert())
+    assert isinstance(result, InsertConfigurationModuleResult)
+    assert result.id_ == 8
+
+
 async def test_an_insert_answered_with_an_error_raises(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:

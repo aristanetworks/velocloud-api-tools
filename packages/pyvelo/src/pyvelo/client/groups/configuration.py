@@ -232,7 +232,7 @@ class ConfigurationGroup(Group):
         or from a VCO that ignores ``returnData``, it is the new module's ID.
         """
         answer = await self._insert_configuration_module.send(request)
-        if _is_module_row(answer):
+        if request.return_data is True and _is_module_row(answer):
             return answer
         result = InsertConfigurationModuleResult.model_validate(answer)
         if isinstance(result.error, str):
