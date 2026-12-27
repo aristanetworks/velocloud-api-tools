@@ -5,9 +5,6 @@ from typing import Any
 import pytest
 from lab_stages import rule_step
 from lab_vco import LabVco
-from pyvelo.client.models.configuration.firewall import FirewallData
-from pyvelo.client.models.configuration.qos import QosData
-from pyvelo.core import Edge, Effective, Profile, effective_view
 from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.view import Answer
@@ -154,9 +151,10 @@ async def test_a_legacy_edge_in_the_tenant_hides_no_rule_and_no_reason() -> None
         assert "2 rules" in text or "\n2|AllowAny" in text
 
 
-async def test_a_firewall_whose_switches_cannot_be_read_is_unknown() -> None:
+@pytest.mark.parametrize("key", ["firewall_enabled", "stateful_firewall_enabled"])
+async def test_a_firewall_whose_switches_cannot_be_read_is_unknown(key: str) -> None:
     def broken(modules: Any) -> None:
-        modules["firewall"]["data"]["statefulFirewallSettings"] = 5
+        modules["firewall"]["data"][key] = 5
 
     answer = await asked(lab(profile=broken))
     lines = answer.text.splitlines()
@@ -165,6 +163,45 @@ async def test_a_firewall_whose_switches_cannot_be_read_is_unknown() -> None:
     assert [one.where for one in answer.unseen if one.kind == "held"] == [
         "firewall switches"
     ]
+
+
+@pytest.mark.parametrize(
+    ("edge", "profile", "shown"),
+    [
+        ({}, {}, "firewall ON [default]   stateful OFF [default]"),
+        (
+            {"firewall_enabled": False, "stateful_firewall_enabled": True},
+            {"firewall_enabled": True, "stateful_firewall_enabled": False},
+            "firewall OFF [edge]   stateful ON [edge]",
+        ),
+        (
+            {"firewall_enabled": True, "stateful_firewall_enabled": True},
+            {"firewall_enabled": False, "stateful_firewall_enabled": False},
+            "firewall OFF [profile]   stateful ON [edge]",
+        ),
+        (
+            {"firewall_enabled": None, "stateful_firewall_enabled": None},
+            {"firewall_enabled": True, "stateful_firewall_enabled": True},
+            "firewall ON [profile]   stateful ON [profile]",
+        ),
+    ],
+)
+async def test_a_switch_is_the_edges_unless_the_profile_has_the_firewall_off(
+    edge: dict[str, Any], profile: dict[str, Any], shown: str
+) -> None:
+    def stores(switches: dict[str, Any]) -> Callable[[Any], None]:
+        def store(modules: Any) -> None:
+            data = modules.setdefault("firewall", {"name": "firewall", "data": {}})[
+                "data"
+            ]
+            for key in ("firewall_enabled", "stateful_firewall_enabled"):
+                data.pop(key, None)
+            data.update(switches)
+
+        return store
+
+    answer = await asked(lab(edge=stores(edge), profile=stores(profile)))
+    assert answer.text.splitlines()[1].startswith(shown)
 
 
 async def test_an_edge_read_without_its_profile_says_so(
@@ -256,9 +293,7 @@ async def test_a_policy_that_is_cut_counts_its_default_rules_too() -> None:
 
 
 @pytest.mark.parametrize("module", ["firewall", "QOS"])
-async def test_the_rules_are_in_the_order_the_effective_view_gives(
-    module: str,
-) -> None:
+async def test_the_edges_own_rules_come_before_the_profiles(module: str) -> None:
     vco = lab()
     key, section = {
         "firewall": ("outbound", "firewall"),
@@ -266,22 +301,9 @@ async def test_the_rules_are_in_the_order_the_effective_view_gives(
     }[module]
     own = [renamed_rule(vco, module, key, name) for name in ("own-1", "own-2")]
     own_segment(vco, module, **{key: own})
-    edge: Any = vco.edges["ut1-spoke-2"]["modules"]
     profile: Any = vco.profiles["ut1-spoke"]["modules"]
-    if module == "firewall":
-        segments = effective_view(
-            FirewallData[Edge].model_validate(edge[module]["data"]),
-            FirewallData[Profile].model_validate(profile[module]["data"]),
-            FirewallData[Effective],
-        ).segments
-        expected = [rule.value.name for rule in segments[0].outbound]
-    else:
-        policies = effective_view(
-            QosData[Edge].model_validate(edge[module]["data"]),
-            QosData[Profile].model_validate(profile[module]["data"]),
-            QosData[Effective],
-        ).segments
-        expected = [rule.value.name for rule in policies[0].rules]
+    inherited = profile[module]["data"]["segments"][0][key]
+    expected = [rule["name"] for rule in (*own, *inherited)]
     lines = (await asked(vco, section)).text.splitlines()
     shown = [line for line in lines if line.split("|")[0].isdecimal()]
     assert len(expected) > 3

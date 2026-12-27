@@ -2,13 +2,7 @@ from typing import Any, Final
 
 import pytest
 from lab_vco import LabVco
-from pydantic.alias_generators import to_camel
-from pyvelo.client.models.configuration.device_settings.segment import (
-    NsdEdgeRoute,
-    NsdVcgRoute,
-    StaticRoute,
-)
-from pyvelo.core import Origin, VcoModel
+from pyvelo.core import Origin
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.snapshot import NOTHING_READ, EdgeWire, ProfileWire
 from pyvelo.view import facts
@@ -114,6 +108,17 @@ VIA_GATEWAY: Final[dict[str, Any]] = {
     "nextHop": ["10.0.0.1", "10.0.0.2"],
     "gatewayName": "gateway-1",
 }
+STATIC_KEYS: Final = frozenset(STATIC)
+NSD_KEYS: Final = frozenset(NSD) | {
+    "cidrIp",
+    "ipVersion",
+    "isStatic",
+    "netMask",
+    "nsdLogicalId",
+    "nsdType",
+}
+VIA_EDGE_KEYS: Final = NSD_KEYS | {"gateway", "metric", "tunnelProtocol"}
+VIA_GATEWAY_KEYS: Final = NSD_KEYS | {"gatewayLogicalId", "gatewayName", "nextHop"}
 STATED_TWICE: Final = frozenset({"netmask", "netMask", "cidrIp", "ipVersion"})
 IDS_OF_WHAT_IS_NAMED: Final = frozenset({"nsdLogicalId", "gatewayLogicalId"})
 
@@ -124,22 +129,18 @@ def route_text(kind: str, row: dict[str, Any]) -> str:
 
 
 @pytest.mark.parametrize(
-    ("kind", "model", "row"),
+    ("kind", "keys", "row"),
     [
-        ("static", StaticRoute, STATIC),
-        ("staticV6", StaticRoute, STATIC),
-        ("nsd", NsdEdgeRoute, VIA_EDGE),
-        ("nsd", NsdVcgRoute, VIA_GATEWAY),
-        ("nsdV6", NsdVcgRoute, VIA_GATEWAY),
+        ("static", STATIC_KEYS, STATIC),
+        ("staticV6", STATIC_KEYS, STATIC),
+        ("nsd", VIA_EDGE_KEYS, VIA_EDGE),
+        ("nsd", VIA_GATEWAY_KEYS, VIA_GATEWAY),
+        ("nsdV6", VIA_GATEWAY_KEYS, VIA_GATEWAY),
     ],
 )
 def test_each_field_of_a_route_is_printed_or_said_to_be_left_out(
-    kind: str, model: type[VcoModel], row: dict[str, Any]
+    kind: str, keys: frozenset[str], row: dict[str, Any]
 ) -> None:
-    keys = {
-        to_camel(name) if field.alias is None else field.alias
-        for name, field in model.model_fields.items()
-    }
     before = route_text(kind, row)
     silent = {
         key
