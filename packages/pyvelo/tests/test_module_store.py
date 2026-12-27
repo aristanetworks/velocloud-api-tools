@@ -22,7 +22,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation
 from pyvelo.core.field_kind import Edge
-from pyvelo.testing import MockVcoClient, MockVcoClientFactory, make_module_json
+from pyvelo.testing import MockVcoClientFactory, make_module_json
 from pyvelo.testing.module_store import (
     ModuleStore,
     RpcError,
@@ -377,17 +377,6 @@ async def test_a_delete_of_an_id_the_store_lacks_is_answered_with_no_row(
 
     assert result == RowsModifiedConfirmation(rows=0)
     assert list(store.rows) == [1]
-
-
-async def test_the_mock_client_records_a_delete() -> None:
-    client = MockVcoClient()
-    request = DeleteConfigurationModule(id_=1)
-
-    result = await client.configuration.delete_configuration_module.send(request)
-
-    assert result == RowsModifiedConfirmation(rows=0)
-    assert client.calls == [("delete_configuration_module", request)]
-    assert client.delete_requests == [request]
 
 
 def test_store_of_holds_the_rows_and_their_configurations() -> None:

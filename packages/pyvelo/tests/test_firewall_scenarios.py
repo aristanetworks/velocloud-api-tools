@@ -20,8 +20,7 @@ from pyvelo.client.models.configuration.firewall import (
 from pyvelo.client.models.configuration.qos import QosRuleMatch
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import FirewallConfigurationModule
-from pyvelo.config import add
-from pyvelo.core import ConfigContext, Edge, Profile
+from pyvelo.core import ConfigContext, Edge, Profile, add
 from pyvelo.core.effective import effective_view
 from pyvelo.core.errors import GroupOwnershipError
 from pyvelo.core.field_kind import Effective

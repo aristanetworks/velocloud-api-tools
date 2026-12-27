@@ -10,9 +10,6 @@ The canonical entry points are re-exported here for convenience:
   :class:`ResolverRegistry`, :class:`ResolverContext`,
   :class:`ResolutionError`) and concrete resolvers under
   :mod:`pyvelo.resolvers` for translating object names to IDs.
-
-The configuration pipeline and its state (:class:`ConfigPipeline`,
-:class:`ConfigState`) are in :mod:`pyvelo.config`.
 """
 
 from pyvelo.client import (

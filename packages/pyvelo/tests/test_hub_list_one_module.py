@@ -13,16 +13,12 @@ from typing import Any
 
 import pytest
 from hub_helpers import CLUSTER, HUB_A, HUB_B, Hub, ds_with_vpn, hub_entry
-from hub_state import hub_profile_state, profile_hub_rows
 from pyvelo.client.exceptions import HubListError
 from pyvelo.client.hub_services import hub_list_fields
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
-from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.state import ConfigState
 from pyvelo.core import ConfigContext
-from refs_helpers import segment_row
-from segment_helpers import GLOBAL, GUEST, firewall_entry, profile_rows, qos_entry
+from segment_helpers import GLOBAL, GUEST, profile_rows
 
 LIST_PATHS = {
     "hub": ("edgeToEdgeHub", "vpnHubs"),
@@ -210,58 +206,6 @@ def test_the_refusal_names_the_list_and_the_module_by_name() -> None:
     removal = {"backhaul_edges": {"Hub-A": {"_op": "delete"}}}
     assert json.dumps({"segments": {"Guest": {"vpn": removal}}}) in text
     assert 'pipeline.apply(state, module="device_settings", patch=...)' in text
-
-
-async def guest_state() -> ConfigState:
-    """A profile state whose device settings are those ``refused_removal`` plans."""
-    return await hub_profile_state(
-        guest_removal_rows(),
-        [qos_entry(GLOBAL), qos_entry(GUEST)],
-        [firewall_entry(GLOBAL), firewall_entry(GUEST)],
-        ds_refs=profile_hub_rows(
-            segment_row(GLOBAL[0], GLOBAL[3], GLOBAL[2]),
-            segment_row(GUEST[0], GUEST[3], GUEST[2]),
-        ),
-    )
-
-
-async def test_the_removal_the_refusal_shows_is_accepted_by_the_module_it_names() -> (
-    None
-):
-    text = str(refused_removal())
-    state = await guest_state()
-
-    _ = await ConfigPipeline(client=None).apply(
-        state, module="device_settings", patch=shown_patch(text)
-    )
-
-    guest = state.profile.device_settings.segments[1]
-    assert guest.segment.name == "Guest"
-    assert guest.vpn.backhaul_edges == []
-
-
-async def test_the_addition_the_refusal_shows_is_accepted_by_the_module_it_names() -> (
-    None
-):
-    row = profile_rows(guest_removal_rows(), [], [])[0]
-    module = DeviceSettingsConfigurationModule.model_validate(
-        row, context={"config_level": ConfigContext.PROFILE}
-    )
-    raw = edited_raw(module)
-    raw["segments"][1]["vpn"]["edgeToEdgeDetail"]["vpnHubs"].append(hub_entry(HUB_A))
-    with pytest.raises(HubListError) as caught:
-        plan_module(module, raw)
-    text = str(caught.value)
-    assert caught.value.lists == ("vpn.edge_to_edge_detail.vpn_hubs",)
-    assert 'module="device_settings"' in text
-    state = await guest_state()
-
-    _ = await ConfigPipeline(client=None).apply(
-        state, module="device_settings", patch=shown_patch(text)
-    )
-
-    bridges = state.profile.device_settings.segments[1].vpn.edge_to_edge_detail
-    assert [hub.name for hub in bridges.vpn_hubs] == ["Hub-A"]
 
 
 def test_each_hub_list_has_its_python_path_beside_its_wire_path() -> None:

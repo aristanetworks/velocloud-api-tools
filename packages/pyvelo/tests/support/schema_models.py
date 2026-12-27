@@ -1,6 +1,6 @@
 """The model classes the configuration modules and the enterprise services hold.
 
-Test modules import this as they import ``hub_state``
+Test modules import this as they import ``refs_helpers``
 (``from schema_models import module_models``).
 """
 

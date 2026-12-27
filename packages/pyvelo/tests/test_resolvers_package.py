@@ -1,5 +1,4 @@
 import ast
-import importlib.util
 from pathlib import Path
 
 import pyvelo
@@ -11,11 +10,6 @@ CORE = Path(pyvelo.__file__).parent / "core"
 def test_resolvers_package_exports_framework_and_resolvers() -> None:
     for name in resolvers.__all__:
         assert hasattr(resolvers, name)
-
-
-def test_config_no_longer_holds_resolver_modules() -> None:
-    assert importlib.util.find_spec("pyvelo.config.resolver") is None
-    assert importlib.util.find_spec("pyvelo.config.resolvers") is None
 
 
 def test_core_modules_do_not_import_resolvers() -> None:

@@ -133,17 +133,6 @@ def answer[**P, Req: VcoModel, R](
     return install
 
 
-def replace_method[G: Group, **P, R](
-    group: G, method: Callable[Concatenate[G, P], R]
-) -> Callable[[Callable[P, R]], None]:
-    """Install on *group*, in place of *method*, the handler it is given."""
-
-    def install(handler: Callable[P, R]) -> None:
-        setattr(group, method.__name__, handler)
-
-    return install
-
-
 class _StubGroup[G: Group]:
     def __init__(self, group: type[G]) -> None:
         self.group: type[G] = group

@@ -28,25 +28,13 @@ forbidden_modules = ["pyvelo.testing"]
 [[tool.importlinter.contracts]]
 name = "Lower layers do not import the engine"
 type = "forbidden"
-source_modules = ["pyvelo.client", "pyvelo.config", "pyvelo.core", "pyvelo.frames", "pyvelo.resolvers", "pyvelo.wire"]
+source_modules = ["pyvelo.client", "pyvelo.core", "pyvelo.frames", "pyvelo.resolvers", "pyvelo.wire"]
 forbidden_modules = ["pyvelo.manage"]
-
-[[tool.importlinter.contracts]]
-name = "The engine does not use the old pipeline"
-type = "forbidden"
-source_modules = ["pyvelo.manage", "pyvelo.wire"]
-forbidden_modules = ["pyvelo.config"]
-
-[[tool.importlinter.contracts]]
-name = "The view does not use the old pipeline"
-type = "forbidden"
-source_modules = ["pyvelo.view"]
-forbidden_modules = ["pyvelo.config"]
 
 [[tool.importlinter.contracts]]
 name = "Nothing below the view imports it"
 type = "forbidden"
-source_modules = ["pyvelo.client", "pyvelo.config", "pyvelo.core", "pyvelo.frames", "pyvelo.manage", "pyvelo.resolvers", "pyvelo.wire"]
+source_modules = ["pyvelo.client", "pyvelo.core", "pyvelo.frames", "pyvelo.manage", "pyvelo.resolvers", "pyvelo.wire"]
 forbidden_modules = ["pyvelo.view"]
 
 [[tool.importlinter.contracts]]
@@ -167,7 +155,6 @@ testpaths = ["packages/pyvelo/tests"]
 pythonpath = ["packages/pyvelo/tests/support", "packages/pyvelo/tests/manage_support"]
 markers = [
     "integration: live tests against a real Orchestrator (VCO_HOST and VCO_TOKEN); deselected by default",
-    "live_write: live tests that write to the Orchestrator (PYVELO_IT_WRITE_HOST and PYVELO_IT_WRITE_ENTERPRISE_ID as well)",
     "slow: wall-clock timing checks, flaky on a loaded machine; run with -m slow",
 ]
 

@@ -8,7 +8,7 @@ concurrency-safe and independent.
 Requires env vars:  VCO_HOST, VCO_TOKEN, VCO_ENTERPRISE_ID
 
 Run:
-    uv run --env-file .env pytest -m "integration and not live_write" \
+    uv run --env-file .env pytest -m integration \
         packages/pyvelo/tests/integration/test_frames_live.py
 """
 
