@@ -45,7 +45,7 @@ from pyvelo.manage.snapshot import (
     by_name,
     edge_from_stack,
     families_by_name,
-    modules_by_name,
+    listed_modules,
     names_by_logical_id,
     object_rows,
     profile_wire,
@@ -86,7 +86,7 @@ async def read_edge(
         edge_id=vco_id(record), enterprise_id=enterprise_id
     )
     try:
-        stack = await client.edge.get_edge_configuration_stack_rows(request)
+        stack = await client.edge.get_edge_configuration_stack.send(request)
         return edge_from_stack(record, stack, profiles)
     except _FAILED as error:
         raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
@@ -299,8 +299,8 @@ async def read_profile(
         with_=[GetConfigurationWith.MODULES],
     )
     try:
-        modules = await client.configuration.get_configuration_rows(request)
-        return profile_wire(record, modules_by_name(modules))
+        found = await client.configuration.get_configuration.send(request)
+        return profile_wire(record, listed_modules(found))
     except _FAILED as error:
         raise ObserveError(
             f"cannot read profile {vco_name(record)!r}: {error}"

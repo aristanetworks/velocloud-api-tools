@@ -39,7 +39,6 @@ _RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
 
 try:
     from pyvelo.client import VcoClient, get_vco_credentials
-    from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
     from pyvelo.client.schemas.enterprise import (
         GetEnterpriseEdges,
         GetEnterpriseEdgesItem,
@@ -139,7 +138,7 @@ async def collect_bgp_neighbors(
     rows: list[BgpNeighborRow] = []
     try:
         own, _ = await client.edge.get_edge_configuration_stack(
-            GetEdgeConfigurationStack(edge_id=edge_id, enterprise_id=enterprise_id)
+            edge_id=edge_id, enterprise_id=enterprise_id
         )
         modules = {module["name"]: module for module in own["modules"]}
 

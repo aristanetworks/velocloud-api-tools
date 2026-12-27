@@ -15,7 +15,6 @@ from pyvelo.client.schemas.edge import (
     CreateEdge,
     DeleteEdge,
     GetEdge,
-    GetEdgeConfigurationStack,
 )
 from pyvelo.client.schemas.enterprise import (
     DeleteEnterpriseNetworkSegment,
@@ -548,10 +547,7 @@ async def test_a_stack_answers_each_configuration_with_its_module_rows() -> None
     client.store.add_configuration({**own, "modules": [module]})
     client.store.add_configuration({"id": 100, "name": "P1"})
     client.store.add_stack(200, 100, edge_id=7)
-    rows = await client.edge.get_edge_configuration_stack_rows(
-        GetEdgeConfigurationStack(edge_id=7)
-    )
-    assert rows == [
+    assert await client.edge.get_edge_configuration_stack(edge_id=7) == (
         {**own, "modules": [module]},
         {"id": 100, "name": "P1", "modules": []},
-    ]
+    )

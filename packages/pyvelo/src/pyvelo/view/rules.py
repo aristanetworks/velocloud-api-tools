@@ -2,9 +2,8 @@
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, get_args
+from typing import Final
 
-from pyvelo.client.enums.configuration import FirewallRuleAction
 from pyvelo.core import Origin
 from pyvelo.core.json import ABSENT, Absent, Json
 from pyvelo.manage.bindings.base import Names, Unrepresentable
@@ -208,7 +207,9 @@ def _comment(rule: StoredRule) -> str:
     return ", ".join(map(json_text, messages))
 
 
-_VERDICTS: Final = {verdict: verdict for verdict in get_args(FirewallRuleAction)}
+_VERDICTS: Final = {
+    verdict: verdict for verdict in ("allow", "deny", "drop", "reject", "skip")
+}
 _FIREWALL_EXTRAS: Final[Mapping[str, Say]] = {
     "loggingEnabled": flag(on="logged"),
     "hostedLoggingEnabled": flag(on="hosted logging"),
@@ -351,35 +352,24 @@ def _size(rules: Sequence[RuleItem], defaults: Sequence[RuleItem] = ()) -> str:
     return f"{count} ({' and '.join(found)} partly understood)" if found else count
 
 
-def _switch(
-    subject: Subject, name: str, key: str, *, default: bool
-) -> str | Unrepresentable:
+def _switch(subject: Subject, key: str, *, default: bool) -> str | Unrepresentable:
     """The switch *key* as it is in effect: the edge's, else the profile's."""
+    if subject.profile is None:
+        return Unrepresentable(NO_PROFILE)
     stored: dict[Origin, bool] = {}
     for origin in subject.layers:
         value = subject.data(origin, "firewall").get(key, ABSENT)
         if isinstance(value, bool):
             stored[origin] = value
+            if key != _FIREWALL:
+                break
         elif not (value is ABSENT or (value is None and origin is Origin.EDGE)):
             return Unrepresentable(f"{key} is not true or false")
     origin, on = next(iter(stored.items()), (Origin.FACTORY, default))
     # A profile with the firewall off turns it off for every edge.
     if key == _FIREWALL and stored.get(Origin.PROFILE) is False:
         origin, on = Origin.PROFILE, False
-    return f"{name} {'ON' if on else 'OFF'} {label(origin)}"
-
-
-def _switches(subject: Subject) -> tuple[str, str] | Unrepresentable:
-    """The firewall's switch and its stateful switch, as they are in effect."""
-    if subject.profile is None:
-        return Unrepresentable(NO_PROFILE)
-    firewall = _switch(subject, "firewall", _FIREWALL, default=True)
-    stateful = _switch(subject, "stateful", _STATEFUL, default=False)
-    if isinstance(firewall, Unrepresentable):
-        return firewall
-    if isinstance(stateful, Unrepresentable):
-        return stateful
-    return firewall, stateful
+    return f"{'ON' if on else 'OFF'} {label(origin)}"
 
 
 def _inbound(subject: Subject) -> str:
@@ -406,17 +396,23 @@ def firewall(subject: Subject) -> Shown:
         ]
         rules += found
         items += found or [Item(heading, _NO_RULES)]
-    switches = _switches(subject)
-    unseen: list[Unseen] = []
-    if isinstance(switches, Unrepresentable):
-        unseen.append(Unseen("firewall switches", switches.reason, "held"))
-        on, stateful = "firewall UNKNOWN", "stateful UNKNOWN"
-    else:
-        on, stateful = switches
+    switches = {
+        "firewall": _switch(subject, _FIREWALL, default=True),
+        "stateful": _switch(subject, _STATEFUL, default=False),
+    }
+    on, stateful = (
+        f"{name} {'UNKNOWN' if isinstance(found, Unrepresentable) else found}"
+        for name, found in switches.items()
+    )
+    reasons = dict.fromkeys(
+        found.reason
+        for found in switches.values()
+        if isinstance(found, Unrepresentable)
+    )
     return Shown(
         head=(f"{on}   {stateful}   {_inbound(subject)}",),
         items=tuple(items),
-        unseen=tuple(unseen),
+        unseen=tuple(Unseen("firewall switches", why, "held") for why in reasons),
         summary=f"{on}, {_size(rules)}",
         noun="rules",
     )

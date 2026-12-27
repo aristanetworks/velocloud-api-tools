@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from ipaddress import ip_network
 from typing import Final, Literal
 
-from pyvelo.client.enums.configuration import RuleMatchType
 from pyvelo.core.json import ABSENT, Absent, Json
 from pyvelo.core.narrowing import is_int
 from pyvelo.manage.bindings.base import Names
@@ -30,6 +29,7 @@ from pyvelo.view.reach import (
     NOT_UNDERSTOOD,
     WILDCARD,
     Reach,
+    RuleMatchType,
     Span,
     is_certain,
     span_of,

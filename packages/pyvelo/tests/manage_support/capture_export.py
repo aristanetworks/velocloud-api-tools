@@ -12,7 +12,7 @@ from lab_replay import UUID
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.snapshot import (
     edge_wire,
-    modules_by_name,
+    listed_modules,
     object_rows,
     profile_wire,
     vco_id,
@@ -70,7 +70,7 @@ def _written(module: Json, out: Path) -> str:
 
 
 def _modules(configuration: Json) -> dict[str, dict[str, Json]]:
-    return modules_by_name(_rows(object_at(configuration)["modules"]))
+    return listed_modules(object_at(configuration))
 
 
 def _digests(modules: Mapping[str, Json], out: Path) -> dict[str, Json]:

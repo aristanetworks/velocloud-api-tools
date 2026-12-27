@@ -1,6 +1,6 @@
 """What one VCO read holds: profiles, edges and objects, as raw JSON."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -148,11 +148,6 @@ def vco_name(row: Mapping[str, Json]) -> str:
     return str(row["name"])
 
 
-def modules_by_name(rows: Iterable[Json]) -> dict[str, dict[str, Json]]:
-    """Module rows, by module name."""
-    return by_name(map(_object, rows))
-
-
 def _shown(names: Iterable[Module]) -> str:
     return ", ".join(MODULE_NAMES[name] for name in sorted(names))
 
@@ -203,17 +198,18 @@ def edge_wire(
     return EdgeWire(kept, own, profile)
 
 
-def _listed_modules(configuration: Mapping[str, Json]) -> dict[str, dict[str, Json]]:
+def listed_modules(configuration: Mapping[str, Json]) -> dict[str, dict[str, Json]]:
+    """A configuration's module rows, by module name; ValueError if it lists none."""
     if "modules" not in configuration:
         raise ValueError(
             f"configuration {configuration.get('name')!r} lists no modules"
         )
-    return modules_by_name(_rows(configuration["modules"]))
+    return by_name(map(_object, _rows(configuration["modules"])))
 
 
 def profile_rule_modules(row: Mapping[str, Json]) -> dict[str, dict[str, Json]]:
     """The modules with rules of a profile listed with its modules and their refs."""
-    modules = _required(_listed_modules(row), frozenset(RULE_MODULES))
+    modules = _required(listed_modules(row), frozenset(RULE_MODULES))
     without: list[Module] = [
         name for name in RULE_MODULES if not is_dict(modules[name].get("refs"))
     ]
@@ -231,7 +227,7 @@ def edge_rule_modules(row: Mapping[str, Json]) -> dict[str, dict[str, Json]]:
     listed = configuration.get("enterprise") if is_dict(configuration) else None
     if not is_dict(listed):
         raise ValueError("its configuration is not in the answer")
-    modules = _named(_listed_modules(listed), frozenset(RULE_MODULES))
+    modules = _named(listed_modules(listed), frozenset(RULE_MODULES))
     own: dict[str, dict[str, Json]] = {}
     for name in RULE_MODULES:
         module = modules[name]
@@ -244,24 +240,18 @@ def edge_rule_modules(row: Mapping[str, Json]) -> dict[str, dict[str, Json]]:
 
 def edge_from_stack(
     record: Mapping[str, Json],
-    stack: Sequence[Mapping[str, Json]],
+    stack: tuple[Mapping[str, Json], Mapping[str, Json]],
     profiles: Mapping[str, ProfileWire],
 ) -> EdgeWire:
     """An edge from its record and configuration stack.
 
     Its profile is the one in *profiles* of that name, else the stack's.
     """
-    match stack:
-        case [own, profile]:
-            pass
-        case _:
-            raise ValueError(
-                f"its configuration stack holds {len(stack)} configurations"
-            )
+    own, profile = stack
     found = profiles.get(vco_name(profile))
     if found is None:
-        found = profile_wire(profile, _listed_modules(profile))
-    return edge_wire(record, _listed_modules(own), found)
+        found = profile_wire(profile, listed_modules(profile))
+    return edge_wire(record, listed_modules(own), found)
 
 
 def by_name(rows: Iterable[dict[str, Json]]) -> dict[str, dict[str, Json]]:

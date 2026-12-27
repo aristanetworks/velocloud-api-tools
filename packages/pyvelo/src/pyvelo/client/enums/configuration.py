@@ -42,5 +42,3 @@ class ConfigurationScope(StrEnum):
 
 
 AddressType = Literal["IPv4", "IPv6", "IPv4v6"]
-RuleMatchType = Literal["prefix", "exact", "network", "netmask", "wildcard"]
-FirewallRuleAction = Literal["allow", "deny", "drop", "reject", "skip"]

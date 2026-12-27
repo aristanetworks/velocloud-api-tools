@@ -44,14 +44,14 @@ async def test_a_counted_stub_counts_the_items_its_handler_reads() -> None:
     assert await read.count(enterprise_id=1) == 3
 
 
-class _RowsGroup(Group):
-    async def get_configuration_rows(self) -> None: ...
+class _SameNameGroup(Group):
+    async def insert_configuration_module(self) -> None: ...
 
 
 def test_a_handler_named_for_two_groups_is_refused() -> None:
-    with pytest.raises(TypeError, match="ConfigurationGroup and _RowsGroup"):
+    with pytest.raises(TypeError, match="ConfigurationGroup and _SameNameGroup"):
 
         class _TwoGroups(StubGroups):  # pyright: ignore[reportUnusedClass]  # made only to be refused
-            edge: _StubGroup[_RowsGroup] = _StubGroup(_RowsGroup)  # pyright: ignore[reportPrivateUsage]  # the edge group is not exposed by default
+            edge: _StubGroup[_SameNameGroup] = _StubGroup(_SameNameGroup)  # pyright: ignore[reportPrivateUsage]  # the edge group is not exposed by default
 
-            def get_configuration_rows(self) -> None: ...
+            def insert_configuration_module(self) -> None: ...

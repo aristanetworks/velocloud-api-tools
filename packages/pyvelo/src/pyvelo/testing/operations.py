@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from inspect import isfunction
 from types import MappingProxyType, MethodType
-from typing import Concatenate, Final, Protocol, Self, override
+from typing import Concatenate, Final, Self, override
 from unittest.mock import Mock
 
 from pyvelo.client.endpoints import (
@@ -114,23 +114,6 @@ def stub[**P, Req: VcoModel, T](
     if isinstance(endpoint, (PagedRead, ExpandedRead)):
         return StubPagedRead(endpoint, handler)
     return StubRead(endpoint, handler)
-
-
-class _Sends[Req, R](Protocol):
-    def send(self, request: Req, /) -> R: ...
-
-
-def answer[**P, Req: VcoModel, R](
-    group: Group, endpoint: Declared[P, Req, _Sends[Req, R]]
-) -> Callable[[Callable[[Req], R]], None]:
-    """Install on *group* the handler it is given, typed as *endpoint* sends."""
-    if not isinstance(group, endpoint.owner):
-        raise TypeError(f"{endpoint.method} is not an operation of {type(group)}")
-
-    def install(handler: Callable[[Req], R]) -> None:
-        setattr(group, endpoint.name, stub(endpoint, handler))
-
-    return install
 
 
 class _StubGroup[G: Group]:
