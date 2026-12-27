@@ -151,17 +151,62 @@ async def test_a_legacy_edge_in_the_tenant_hides_no_rule_and_no_reason() -> None
         assert "2 rules" in text or "\n2|AllowAny" in text
 
 
-@pytest.mark.parametrize("key", ["firewall_enabled", "stateful_firewall_enabled"])
-async def test_a_firewall_whose_switches_cannot_be_read_is_unknown(key: str) -> None:
-    def broken(modules: Any) -> None:
-        modules["firewall"]["data"][key] = 5
+def stores_switches(switches: dict[str, Any]) -> Callable[[Any], None]:
+    def store(modules: Any) -> None:
+        module = modules.setdefault("firewall", {"name": "firewall", "data": {}})
+        for key in ("firewall_enabled", "stateful_firewall_enabled"):
+            module["data"].pop(key, None)
+        module["data"].update(switches)
 
-    answer = await asked(lab(profile=broken))
+    return store
+
+
+@pytest.mark.parametrize(
+    ("edge", "profile", "shown", "unread"),
+    [
+        (
+            {},
+            {"firewall_enabled": 5},
+            "firewall UNKNOWN   stateful OFF [default]",
+            ["firewall_enabled"],
+        ),
+        (
+            {"firewall_enabled": True},
+            {"firewall_enabled": 5},
+            "firewall UNKNOWN   stateful OFF [default]",
+            ["firewall_enabled"],
+        ),
+        (
+            {},
+            {"stateful_firewall_enabled": "true"},
+            "firewall ON [default]   stateful UNKNOWN",
+            ["stateful_firewall_enabled"],
+        ),
+        (
+            {"stateful_firewall_enabled": True},
+            {"stateful_firewall_enabled": 5},
+            "firewall ON [default]   stateful ON [edge]",
+            [],
+        ),
+        (
+            {"firewall_enabled": 5, "stateful_firewall_enabled": 5},
+            {},
+            "firewall UNKNOWN   stateful UNKNOWN",
+            ["firewall_enabled", "stateful_firewall_enabled"],
+        ),
+    ],
+)
+async def test_a_switch_that_cannot_be_read_is_unknown_and_hides_nothing_else(
+    edge: dict[str, Any], profile: dict[str, Any], shown: str, unread: list[str]
+) -> None:
+    answer = await asked(
+        lab(edge=stores_switches(edge), profile=stores_switches(profile))
+    )
     lines = answer.text.splitlines()
-    assert lines[1].startswith("firewall UNKNOWN")
+    assert lines[1].startswith(shown)
     assert "2|AllowAny||||allow" in lines
-    assert [one.where for one in answer.unseen if one.kind == "held"] == [
-        "firewall switches"
+    assert [(one.where, one.reason) for one in answer.unseen if one.kind == "held"] == [
+        ("firewall switches", f"{key} is not true or false") for key in unread
     ]
 
 
@@ -189,18 +234,9 @@ async def test_a_firewall_whose_switches_cannot_be_read_is_unknown(key: str) -> 
 async def test_a_switch_is_the_edges_unless_the_profile_has_the_firewall_off(
     edge: dict[str, Any], profile: dict[str, Any], shown: str
 ) -> None:
-    def stores(switches: dict[str, Any]) -> Callable[[Any], None]:
-        def store(modules: Any) -> None:
-            data = modules.setdefault("firewall", {"name": "firewall", "data": {}})[
-                "data"
-            ]
-            for key in ("firewall_enabled", "stateful_firewall_enabled"):
-                data.pop(key, None)
-            data.update(switches)
-
-        return store
-
-    answer = await asked(lab(edge=stores(edge), profile=stores(profile)))
+    answer = await asked(
+        lab(edge=stores_switches(edge), profile=stores_switches(profile))
+    )
     assert answer.text.splitlines()[1].startswith(shown)
 
 
@@ -211,8 +247,8 @@ async def test_an_edge_read_without_its_profile_says_so(
         "pyvelo.view.tenant.masked_edge", lambda w: EdgeWire(w.record, w.modules, None)
     )
     answer = await asked(lab())
-    assert "firewall UNKNOWN" in answer.text
-    assert "no profile came with the edge" in answer.text
+    assert "firewall UNKNOWN   stateful UNKNOWN" in answer.text
+    assert answer.text.count("no profile came with the edge") == 1
 
 
 async def test_inbound_rules_are_counted_but_not_shown() -> None:

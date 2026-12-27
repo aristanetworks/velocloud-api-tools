@@ -15,14 +15,14 @@ from ipaddress import (
     ip_address,
     ip_network,
 )
-from typing import Final, NamedTuple, Self, get_args
+from typing import Final, Literal, NamedTuple, Self, get_args
 
-from pyvelo.client.enums.configuration import RuleMatchType
 from pyvelo.core.json import ABSENT, Absent, Json, is_dict, is_list
 from pyvelo.core.narrowing import is_int
 from pyvelo.manage.bindings.rules_get import ANY_HOST
 
 type Network = IPv4Network | IPv6Network
+RuleMatchType = Literal["prefix", "exact", "network", "netmask", "wildcard"]
 
 WILDCARD: Final[RuleMatchType] = "wildcard"
 MASK_TYPES: Final[tuple[RuleMatchType, ...]] = get_args(RuleMatchType)
