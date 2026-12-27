@@ -33,12 +33,11 @@ import shutil
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Literal, cast
+from typing import Literal
 
 _RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
 
 try:
-    from pydantic import MISSING
     from pyvelo.client import VcoClient, get_vco_credentials
     from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
     from pyvelo.client.schemas.enterprise import (
@@ -120,6 +119,8 @@ def _string_or_default(value: object, default: str = "") -> str:
 
 
 def _integer_or_default(value: object, default: int = 0) -> int:
+    if isinstance(value, str) and value.isdecimal():
+        return int(value)
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
@@ -137,39 +138,33 @@ async def collect_bgp_neighbors(
     """Extract BGP neighbors from a single edge's device settings."""
     rows: list[BgpNeighborRow] = []
     try:
-        stack = await client.edge.get_edge_configuration_stack(
-            GetEdgeConfigurationStack(edge_id=edge_id, enterprise_id=enterprise_id)  # type: ignore[arg-type]
+        own, _ = await client.edge.get_edge_configuration_stack(
+            GetEdgeConfigurationStack(edge_id=edge_id, enterprise_id=enterprise_id)
         )
-        edge_config, _profile = stack[0], stack[1]
-        data = edge_config.device_settings.data
+        modules = {module["name"]: module for module in own["modules"]}
 
-        for seg in data.segments:
-            if segment_filter and seg.segment.name != segment_filter:
+        for segment in modules["deviceSettings"]["data"]["segments"]:
+            segment_name = _string_or_default(segment["segment"].get("name"))
+            if segment_filter and segment_name != segment_filter:
                 continue
 
-            bgp = seg.bgp
-            if bgp is MISSING:
-                continue
-            if not bgp.enabled:
-                continue
-
-            neighbors = bgp.neighbors
-            if neighbors is MISSING:
+            bgp = segment.get("bgp") or {}
+            if not bgp.get("enabled"):
                 continue
 
             rows.extend(
                 BgpNeighborRow(
                     edge_name=edge_name,
                     edge_id=edge_id,
-                    segment_name=_string_or_default(cast("object", seg.segment.name)),
-                    neighbor_ip=_string_or_default(cast("object", n.neighbor_ip)),
-                    neighbor_as=_integer_or_default(cast("object", n.neighbor_as)),
-                    local_ip=_string_or_default(cast("object", n.local_ip)),
-                    bfd=_boolean_or_default(cast("object", n.enable_bfd)),
-                    uplink=_boolean_or_default(cast("object", n.uplink)),
-                    max_hop=_integer_or_default(cast("object", n.max_hop), 1),
+                    segment_name=segment_name,
+                    neighbor_ip=_string_or_default(n.get("neighborIp")),
+                    neighbor_as=_integer_or_default(n.get("neighborAS")),
+                    local_ip=_string_or_default(n.get("localIP")),
+                    bfd=_boolean_or_default(n.get("enableBfd")),
+                    uplink=_boolean_or_default(n.get("uplink")),
+                    max_hop=_integer_or_default(n.get("maxHop"), 1),
                 )
-                for n in neighbors
+                for n in bgp.get("neighbors") or []
             )
     except Exception as e:  # noqa: BLE001 - continue collecting neighbors from other edges
         logger.warning(

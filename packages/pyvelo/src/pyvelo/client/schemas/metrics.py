@@ -22,6 +22,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from pyvelo.client.enums.configuration import AddressType
 from pyvelo.client.enums.edge import (
     EdgeState,
     HaRole,
@@ -85,7 +86,6 @@ from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.spec import FilterSpec, QuickSearch
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire, SortItem
-from pyvelo.client.models.configuration.common import AddressType
 from pyvelo.client.schemas.firewall_filter_spec import (
     EDGE_SUMMARY_DEFAULT_RANK,
     EDGE_SUMMARY_RANKS,

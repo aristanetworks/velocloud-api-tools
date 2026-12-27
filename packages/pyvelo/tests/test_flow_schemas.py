@@ -10,7 +10,6 @@ from pyvelo.client.endpoints import (
     FilteredList,
     ListCall,
     PagedRead,
-    RootCall,
     SortedList,
 )
 from pyvelo.client.enums.metrics import BasicMetricViewBy
@@ -55,8 +54,6 @@ def _read(value: object) -> tuple[str, str, object] | None:
         return value.method, "data", value.item
     if isinstance(value, (ListCall, FilteredList, SortedList)):
         return value.method, "list", value.item
-    if isinstance(value, RootCall):
-        return value.method, "portal", value.result.model_fields["root"].annotation
     if isinstance(value, (Call, FilteredCall)) and not (
         isinstance(value, Call) and value.empty is not None
     ):

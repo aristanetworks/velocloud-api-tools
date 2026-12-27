@@ -1,7 +1,6 @@
 """Tests for newly created enums from schema enum migration."""
 
 from pyvelo.client.enums.configuration import (
-    ConfigurationScope,
     ConfigurationType,
 )
 from pyvelo.client.enums.edge import HaRole, SdwanPeerType, SortDirection
@@ -66,9 +65,6 @@ class TestConfigurationNewEnums:
     def test_configuration_type(self) -> None:
         assert ConfigurationType("SEGMENT_BASED") == "SEGMENT_BASED"
         assert ConfigurationType("NETWORK_BASED") == "NETWORK_BASED"
-
-    def test_configuration_scope(self) -> None:
-        assert ConfigurationScope("ENTERPRISE") == "ENTERPRISE"
 
 
 class TestEnterpriseNewEnums:

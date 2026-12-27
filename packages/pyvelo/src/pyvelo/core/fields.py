@@ -1,10 +1,8 @@
 """Field declaration toolkit for VcoModel.
 
 Provides:
-- ConfigContext enum
-- Annotated validators (NoneIsFalse, NoneIsTrue, NoneIsZero, NoneIsMissing, CoerceInt)
-- DefaultingModel for fallback-to-default validation
-- Composable Annotated markers (Alias, KeyField, Resolvable, Secret)
+- Annotated validators (NoneIsZero, NoneIsMissing, CoerceInt)
+- Composable Annotated markers (Alias, Resolvable)
 """
 
 from __future__ import annotations
@@ -13,7 +11,6 @@ import dataclasses
 import difflib
 import functools
 from dataclasses import dataclass
-from enum import StrEnum
 from types import UnionType
 from typing import (
     TYPE_CHECKING,
@@ -34,12 +31,7 @@ from pydantic import (
     MISSING,
     BaseModel,
     BeforeValidator,
-    TypeAdapter,
-    ValidationError,
-    ValidationInfo,
 )
-
-from .field_kind import field_kind
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -47,39 +39,17 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
 
-class ConfigContext(StrEnum):
-    """The level a configuration is read or written at: an Edge's or a profile's."""
-
-    EDGE = "edge"
-    PROFILE = "profile"
-
-
 def is_union(tp: object) -> bool:
     """Whether *tp* is a ``Union[...]`` or ``X | Y`` type."""
     return get_origin(tp) in (Union, UnionType)  # pyright: ignore[reportDeprecated]
 
 
-def _markers(field_info: FieldInfo) -> tuple[object, ...]:
-    """The markers of a field: its own, and those inside its kind (``field_kind``)."""
-    return field_kind(field_info).metadata
-
-
-def get_key_field(field_info: FieldInfo) -> KeyField | None:
-    """The ``KeyField`` a field is marked with, or None."""
-    return next((m for m in _markers(field_info) if isinstance(m, KeyField)), None)
-
-
 def get_resolvable(field_info: FieldInfo) -> _ProcessedResolvable | None:
     """Extract Resolvable info from FieldInfo.metadata, or None."""
-    for m in _markers(field_info):
+    for m in field_info.metadata:
         if isinstance(m, _ProcessedResolvable):
             return m
     return None
-
-
-def is_secret(field_info: FieldInfo) -> bool:
-    """Check if a field is marked with ``Secret``."""
-    return any(isinstance(m, Secret) for m in _markers(field_info))
 
 
 # ---------------------------------------------------------------------------
@@ -97,8 +67,6 @@ def _none_to(default: Any) -> Callable[[Any], Any]:
 
 
 _none_to_missing = _none_to(MISSING)
-_none_to_false = _none_to(False)
-_none_to_true = _none_to(True)
 _none_to_zero = _none_to(0)
 
 
@@ -120,89 +88,8 @@ def _coerce_int(v: Any) -> Any:
 CoerceInt = BeforeValidator(_coerce_int)
 
 
-# ---------------------------------------------------------------------------
-# DefaultingModel
-# ---------------------------------------------------------------------------
-
-
-def Lenient(rewrite: Callable[[Any], Any]) -> BeforeValidator:  # noqa: N802 (an Annotated marker, named like the types it stands beside)
-    """Annotated marker: *rewrite* a value on parse, to tolerate a bad one from the VCO.
-
-    Usage: ``lease: Annotated[int, Lenient(lambda v: 86400 if v is None else v)]``
-    """
-    return BeforeValidator(rewrite)
-
-
-NoneIsMissing = Lenient(_none_to_missing)
-NoneIsFalse = Lenient(_none_to_false)
-NoneIsTrue = Lenient(_none_to_true)
-NoneIsZero = Lenient(_none_to_zero)
-
-
-def _audit(info: ValidationInfo, v: Any, reason: str) -> None:
-    ctx = info.context or {}
-    audit = ctx.get("audit")
-    if audit is None or not isinstance(audit, list):
-        return
-
-    audit.append(
-        {
-            "field": info.field_name if info.field_name is not None else "<unknown>",
-            "bad_value": v,
-            "reason": reason,
-            "action": "set_to_default",
-        }
-    )
-
-
-def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types it stands beside)
-    model_type: type[T] | UnionType,
-    *,
-    default_factory: Callable[..., Any] | None = None,
-) -> BeforeValidator:
-    """Annotated marker: validate as *model_type*, and fall back to a default.
-
-    The default is what *default_factory* returns, else ``model_type()``. The bad
-    value is appended to the validation context's ``audit`` list, when it has one.
-
-    Usage: ``networks: Annotated[list[BgpNetwork], DefaultingModel(list[BgpNetwork],
-    default_factory=list)]``
-    """
-    adapter: TypeAdapter[Any] = TypeAdapter(cast("Any", model_type))
-
-    if default_factory is None:
-        default_factory = model_type  # pyright: ignore[reportAssignmentType]  # ty: ignore[invalid-assignment]
-
-    def _validator(v: Any, info: ValidationInfo) -> Any:
-        try:
-            return adapter.validate_python(v)
-        except ValidationError as e:
-            _audit(
-                info, v, f"failed model validation: {e.errors(include_context=False)}"
-            )
-            return default_factory()  # pyright: ignore[reportOptionalCall]  # ty: ignore[call-non-callable]
-
-    return BeforeValidator(_validator)
-
-
-def DefaultingScalar(model_type: Any, *, default: Any) -> BeforeValidator:  # noqa: N802 (an Annotated marker, named like the types it stands beside)
-    """Annotated marker: fall back to *default* when validation fails.
-
-    Usage: duplex: Annotated[PortDuplex, DefaultingScalar(PortDuplex,
-    default="FULL")] = "FULL"
-    """
-    adapter = TypeAdapter(model_type)
-
-    def _validator(v: Any, info: ValidationInfo) -> Any:
-        try:
-            return adapter.validate_python(v)
-        except ValidationError as e:
-            _audit(
-                info, v, f"failed model validation: {e.errors(include_context=False)}"
-            )
-            return default
-
-    return BeforeValidator(_validator)
+NoneIsMissing = BeforeValidator(_none_to_missing)
+NoneIsZero = BeforeValidator(_none_to_zero)
 
 
 # ---------------------------------------------------------------------------
@@ -221,28 +108,6 @@ class Alias:
     def __init__(self, key: str) -> None:
         """*key* is the VCO's JSON key for the field."""
         self.key: str = key
-
-
-class KeyField:
-    """Annotated marker: the items of a list field are named by a key.
-
-    Usage: ``segments: Annotated[list[Segment], KeyField("segment.name",
-    alt="segment.segment_id")]``
-
-    Each path is a dotted path of python field names. The key is the value at
-    the one path, or the tuple of the values at several (a composite key).
-    *alt* names a second field that identifies an item on its own (a stable
-    ID).
-    """
-
-    __slots__: ClassVar[tuple[str, ...]] = ("alt", "key_paths")
-
-    def __init__(self, *key_paths: str, alt: str | None = None) -> None:
-        """Raises ``TypeError`` when no key path is given."""
-        if not key_paths:
-            raise TypeError("KeyField needs at least one key path")
-        self.key_paths: tuple[str, ...] = key_paths
-        self.alt: str | None = alt
 
 
 class Resolvable[IdentityT]:
@@ -393,21 +258,6 @@ def _probe_refusal(
 
 
 @dataclass(frozen=True, slots=True)
-class Secret:
-    """Annotated marker: the field holds a configuration secret.
-
-    A secret is a password, a key or a community string. The ``data`` of a
-    ref row is marked too: it is the data of the object the row refers to,
-    which can hold a service's credentials.
-
-    ``hide_secrets`` shows ``***`` in its place; the value itself is read,
-    compared and written like any other.
-
-    Usage: ``password: Annotated[str, Secret()] = ""``
-    """
-
-
-@dataclass(frozen=True, slots=True)
 class _ProcessedResolvable:
     """Stored in FieldInfo.metadata by apply_vco_markers."""
 
@@ -502,7 +352,7 @@ def _check_resolvable(
     type does not).
     """
     identity, attribute = marker.identity_type, marker.attribute
-    held_type = field_kind(fi).inner_type
+    held_type = fi.annotation
     hints = get_type_hints(identity)
     wanted = _type_atoms(hints[attribute])
     held = _type_atoms(held_type)
@@ -565,7 +415,7 @@ def apply_vco_markers(cls: type[BaseModel]) -> None:
     """
     needs_rebuild = False
     for field_name, fi in cls.model_fields.items():
-        for m in _markers(fi):
+        for m in fi.metadata:
             if isinstance(m, Alias):
                 fi.validation_alias = m.key
                 fi.serialization_alias = m.key

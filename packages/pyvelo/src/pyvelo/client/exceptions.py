@@ -1,8 +1,8 @@
 """The client's errors, each a ``VcoError``.
 
 An HTTP status, a JSON-RPC error, an empty result, a scan budget stop, the rate
-limit, the WebSocket and the credentials; and those of a module update: a stale
-version and an answer whose layer is unknown.
+limit, the WebSocket and the credentials; and that of a module update: a
+stale version.
 """
 
 from __future__ import annotations
@@ -270,32 +270,6 @@ class ConfigConflictError(VcoError):
             f"Configuration module {module_id} changed since it was read "
             f"(version {version}): {detail}"
         )
-
-
-class LayerUnknownError(VcoError):
-    """Raised by an update that was given no layer and answered with a firewall row.
-
-    The update asked for the module row back.
-
-    A firewall module is of the edge layer or the profile layer, and the row
-    the VCO answers with does not say which; reading it as the wrong one would
-    not raise. The update was sent and the VCO answered with the module's row,
-    so the write is most likely stored. ``module_id`` is the row's ``id`` and
-    ``answer`` the row as the VCO returned it, as JSON, so that nothing it said
-    is lost. Read the module again, or call with ``level=ConfigContext.EDGE`` or
-    ``level=ConfigContext.PROFILE``.
-    """
-
-    module_id: int | None
-    answer: dict[str, object]
-
-    def __init__(
-        self, message: str, *, module_id: int | None, answer: dict[str, object]
-    ) -> None:
-        """The error with *message*, the row's *module_id* and the row as *answer*."""
-        self.module_id = module_id
-        self.answer = answer
-        super().__init__(message)
 
 
 PRECONDITION_FAILED: Final = "UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED"

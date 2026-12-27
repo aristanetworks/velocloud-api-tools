@@ -1,11 +1,8 @@
-"""The reads of a configuration's module rows and of their versions leave rows unparsed.
-
-So a row of another module that does not parse does not stop them.
-"""
+"""The reads of a configuration and its modules give the JSON the VCO sent."""
 
 import copy
 
-from manage_testing import ModuleStore, store_of
+from manage_testing import ModuleStore
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.schemas.configuration import (
@@ -13,27 +10,30 @@ from pyvelo.client.schemas.configuration import (
     GetConfiguration,
     GetConfigurationModules,
 )
+from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.testing import MockVcoClientFactory, make_module_json
-from refs_helpers import CONFIG, DS_ID, unset_provider_module
 
-BROKEN_ID = DS_ID + 50
+CONFIG = 100
 
 
-def with_a_row_that_does_not_parse(store: ModuleStore) -> dict[str, object]:
-    """Add a QoS row whose data no model reads to *store*; return the row."""
-    row = make_module_json(
-        "QOS", {"segments": "not a list"}, module_id=BROKEN_ID, configuration_id=CONFIG
-    )
-    store.rows[BROKEN_ID] = row
-    return copy.deepcopy(row)
+def two_module_store() -> ModuleStore:
+    store = ModuleStore()
+    store.add_configuration({"id": CONFIG, "name": "Profile 100"})
+    for module_id, name, data in (
+        (10, "deviceSettings", {"segments": [], "vendorKey": 1}),
+        (11, "QOS", {"segments": "not a list"}),
+    ):
+        store.rows[module_id] = make_module_json(
+            name, data, module_id=module_id, configuration_id=CONFIG
+        )
+    return store
 
 
 async def test_the_rows_of_a_configuration_are_as_stored(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    store = store_of(unset_provider_module())
-    broken = with_a_row_that_does_not_parse(store)
-    stored = copy.deepcopy(store.rows[DS_ID])
+    store = two_module_store()
+    stored = copy.deepcopy(store.rows)
     client = await mock_vco_client(store)
     rows = await client.configuration.get_configuration_rows(
         GetConfiguration(id_=CONFIG, with_=[GetConfigurationWith.MODULES])
@@ -41,48 +41,74 @@ async def test_the_rows_of_a_configuration_are_as_stored(
     assert [method for method, _ in store.requests] == [
         "configuration/getConfiguration"
     ]
-    assert {row["id"]: row for row in rows} == {DS_ID: stored, BROKEN_ID: broken}
+    assert {row["id"]: row for row in rows} == stored
 
 
 async def test_a_configuration_without_modules_has_no_rows(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    store = store_of(unset_provider_module())
-    client = await mock_vco_client(store)
+    client = await mock_vco_client(two_module_store())
     assert (
         await client.configuration.get_configuration_rows(GetConfiguration(id_=CONFIG))
         == []
     )
 
 
-async def test_the_versions_of_a_configurations_modules_are_read_without_data(
+async def test_a_configuration_is_read_whole(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    store = store_of(unset_provider_module())
-    _ = with_a_row_that_does_not_parse(store)
+    store = two_module_store()
     client = await mock_vco_client(store)
-    send_versions = client.configuration.get_configuration_module_versions.send
-    versions = await send_versions(GetConfigurationModules(configuration_id=CONFIG))
-    assert sorted(versions, key=lambda v: v.id_) == [
-        ConfigurationModuleVersion(id_=DS_ID, name="deviceSettings", version="v1"),
-        ConfigurationModuleVersion(id_=BROKEN_ID, name="QOS", version="v1"),
-    ]
-    ((_, params),) = store.requests
-    assert params["noData"] is True
-    named = await send_versions(
+    found = await client.configuration.get_configuration(
+        GetConfiguration(id_=CONFIG, with_=[GetConfigurationWith.MODULES])
+    )
+    assert (found["id"], found["name"]) == (CONFIG, "Profile 100")
+    assert found["modules"] == list(store.rows.values())
+
+
+async def test_the_modules_of_a_configuration_are_as_stored(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    store = two_module_store()
+    client = await mock_vco_client(store)
+    read = client.configuration.get_configuration_modules
+    assert await read(GetConfigurationModules(configuration_id=CONFIG)) == list(
+        store.rows.values()
+    )
+    assert await read(
         GetConfigurationModules(
             configuration_id=CONFIG, modules=[ConfigurationModuleName.QOS]
         )
-    )
-    assert [v.id_ for v in named] == [BROKEN_ID]
+    ) == [store.rows[11]]
 
 
-def test_a_version_row_has_no_data() -> None:
-    row = ConfigurationModuleVersion.model_validate(
-        {"id": 10, "name": "deviceSettings", "version": "5", "configurationId": 1}
+async def test_the_versions_of_a_configurations_modules_are_read_without_data(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    store = two_module_store()
+    client = await mock_vco_client(store)
+    versions = await client.configuration.get_configuration_module_versions.send(
+        GetConfigurationModules(configuration_id=CONFIG)
     )
-    assert (row.id_, row.name, row.version) == (10, "deviceSettings", "5")
-    empty = ConfigurationModuleVersion.model_validate(
-        {"id": 10, "name": "QOS", "version": None}
+    assert versions == [
+        ConfigurationModuleVersion(
+            id_=row["id"], name=row["name"], version=row["version"]
+        )
+        for row in store.rows.values()
+    ]
+    ((_, params),) = store.requests
+    assert params["noData"] is True
+
+
+async def test_an_edges_stack_is_its_own_configuration_and_its_profiles(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    store = two_module_store()
+    store.add_configuration({"id": 200, "name": "Edge Specific Profile"})
+    store.add_stack(200, CONFIG, edge_id=7)
+    client = await mock_vco_client(store)
+    own, profile = await client.edge.get_edge_configuration_stack(
+        GetEdgeConfigurationStack(edge_id=7)
     )
-    assert empty.version is None
+    assert (own["id"], own["modules"]) == (200, [])
+    assert (profile["id"], profile["modules"]) == (CONFIG, list(store.rows.values()))

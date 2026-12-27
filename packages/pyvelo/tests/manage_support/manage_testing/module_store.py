@@ -49,14 +49,8 @@ from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 import httpx2
-from pydantic import MISSING
 from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES, REBUILDING_MODULES
-from pyvelo.client.schemas.configuration import (
-    ConfigurationModuleBase,
-    EdgeConfiguration,
-    EnterpriseConfigurationProfile,
-)
 from pyvelo.core.json import copy_json
 from pyvelo.wire.families import block_key
 
@@ -1426,56 +1420,3 @@ def _set_refs(
         row["refs"] = refs
     else:
         _ = row.pop("refs", None)
-
-
-def module_row(module: ConfigurationModuleBase) -> dict[str, Any]:
-    """*module* as a row in wire form.
-
-    Its data and refs as read, no ``refs`` key when it had none.
-    """
-    if module.raw_data is MISSING:
-        raise ValueError(f"module {module.id_} has no raw data to store")
-    row = module.model_dump(mode="json", by_alias=True, exclude={"data", "refs"})
-    row["data"] = copy.deepcopy(module.raw_data)
-    if module.raw_refs is not MISSING:
-        row["refs"] = copy.deepcopy(module.raw_refs)
-    return row
-
-
-def configuration_row(
-    config: EdgeConfiguration | EnterpriseConfigurationProfile,
-) -> dict[str, Any]:
-    """*config* as a row in wire form, without ``modules``."""
-    return config.model_dump(mode="json", by_alias=True, exclude={"modules"})
-
-
-def as_stored[M: ConfigurationModuleBase](
-    module: M, data: object, *, version: str = "v2", refs: object = MISSING
-) -> M:
-    """*module* as the VCO would return it: its row with *data*, validated from JSON.
-
-    The row keeps the refs of *module* unless *refs* is given. The result has
-    the class of *module*.
-    """
-    row = module_row(module)
-    row["data"] = data
-    row["version"] = version
-    if refs is not MISSING:
-        row["refs"] = refs
-    return type(module).model_validate_json(json.dumps(row))
-
-
-def store_of(*modules: ConfigurationModuleBase, **knobs: Any) -> ModuleStore:
-    """A store that holds the rows of *modules*.
-
-    It holds a configuration row for each ``configuration_id`` too.
-
-    *knobs* are the keyword arguments of ``ModuleStore``.
-    """
-    store = ModuleStore(**knobs)
-    for module in modules:
-        config_id = module.configuration_id
-        if config_id is not None and config_id not in store.configurations:
-            store.add_configuration({"id": config_id, "name": f"Profile {config_id}"})
-        store.rows[module.id_] = module_row(module)
-    return store

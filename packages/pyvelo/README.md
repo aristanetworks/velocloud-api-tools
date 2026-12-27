@@ -28,7 +28,7 @@ pyvelo = { git = "https://github.com/aristanetworks/velocloud-api-tools.git", su
 | Module | What it provides |
 |---|---|
 | `pyvelo.client` | `VcoClient` (async JSON-RPC), `VcoClientProtocol`, `VcoAuth`, `get_vco_credentials` (reads `VCO_HOST` / `VCO_TOKEN`, optionally from a `.env` file with the `dotenv` extra), `VcoWebSocket` / `PendingDiagnostic`, `ExchangeHook`, request/response schemas, enums, operations, VCO data models |
-| `pyvelo.core` | `VcoModel` base class, layer models (`Layered`, generic over a layer: `Edge`, `Profile`, `Effective` or `Composed`) and their field kinds (`Inheritable`, `Additive`, `Unconverted` and `ProfileOnly`), `Default` (the display default of an `Inheritable` field), `Owned` with its encodings `ByPresence` and `ByFlag` (`Encoding` is either), coupled groups (`MemberOf`, `OwnedGroup`, `GroupHandle`), `effective_view` (computes `Data[Effective]` from an edge layer and its profile layer: each value a `Resolved` with its `Origin` `EDGE`, `PROFILE` or `FACTORY` and its `source`, read-only) and `Authority` (marks an `Inheritable` field whose effective value is the profile's whenever a rule on the profile's value holds), `field_kind`, `FieldKind` and `Kind` (what a field of such a model is, and the names of its kinds), `kind_default` (the default of a `ProfileOnly`, `Additive` or `Unconverted` field) and `unwrap` (the value an `Owned` stores; any other value as it is), field markers (`KeyField` (the fields that identify an item of a layered list), `Resolvable` (an identity type and an accessor of it, checked against the field's type at class creation), and `Alias`), `ConfigContext`, input conversions (`NoneIsMissing`, `CoerceInt`, `DefaultingModel`, `DefaultingScalar`), `Secret` (marks a field that holds a secret), `is_secret` and `hide_secrets(model, path, value)` (the value with each secret shown as `HIDDEN`, `"***"`), identity types (`EdgeId`, `SegmentId`, `ProfileId`, …; for a hub `HubIdentity`, `HubName` and `HubLogicalId`), `Path` and `Key` (the parts of a location in a document) and `key_text`; facts about a field for a schema view: `wire_name` (the JSON key it is written under), `python_name` (the field a key names) and `field_models` (the model classes its value, its list items or its map values can be) |
+| `pyvelo.core` | `VcoModel` base class; field markers (`Alias`, and `Resolvable`: an identity type and an accessor of it, checked against the field's type at class creation); input conversions (`NoneIsMissing`, `NoneIsZero`, `CoerceInt`); identity types (`EdgeId`, `SegmentId`, `ProfileId`, …; for a hub `HubIdentity`, `HubName` and `HubLogicalId`); the filter and sort form; `Origin`, where a value in effect comes from; `VcoVersion`; `wire_name` (the JSON key a field is written under) |
 | `pyvelo.manage` | The engine for configuration files: it compares the files with a VCO, plans the changes and applies them (`python -m pyvelo.manage`). It does not drop a VPN hub, or take backhaul from it, while a business policy rule still uses it. When only backhaul is taken, an edge's own rule is found only if the VCO lists the edge as using the hub; it does not for a rule that was saved through the API without a reference to the hub. |
 | `pyvelo.view` | Read-only answers about what a tenant's edges are configured to do, in text small enough for a model to read whole; each answer says what it could not show |
 | `pyvelo.resolvers.base` | `Resolver` Protocol (one type parameter, the identity), `BaseResolver`, `ResolverRegistry` (`lookup`, `lookup_by`, `resolve`, `find`, `identities`), `ResolverContext`, `ResolutionError` |
@@ -96,16 +96,29 @@ identity class) and `candidates` (the names its message lists).
 
 ## Reading and writing a configuration module
 
-`client.configuration` reads a configuration with its modules, each parsed into
-its model. A key no model knows is kept in `module.raw_data`, the data as read.
-To change a configuration, use `pyvelo.manage`.
+The client gives a configuration as the JSON the VCO sent, in plain `dict`, `list`
+and `tuple`: pyvelo has no models of what a module holds.
+
+| Call | Answer |
+|---|---|
+| `configuration.get_configuration` | The configuration, a `dict`; ask for its `modules` with `with_` |
+| `configuration.get_configuration_modules` | Its module rows, a `list` |
+| `configuration.get_configuration_module_versions` | The ID, name and version of each module |
+| `edge.get_edge_configuration_stack` | The edge's own configuration and its profile's, a `tuple` of two |
+| `edge.get_edge_configuration_modules` | What the VCO composes for the edge, a `dict` by module name |
+| `configuration.insert_configuration_module`, `update_configuration_module` | With `return_data`, the module row as stored |
+
+To read what a tenant's edges are configured to do, use `pyvelo.view`. To change a
+configuration, use `pyvelo.manage`.
 
 `update_configuration_module` is the low-level request the engine sends. Given
 the `version` that was read, the VCO stores the update only when the module
 still has it, and `ConfigConflictError` is raised when it does not. The error
 has the `module_id`, the `version`, the VCO's `detail`, and `skipped`, which is
 `True` when the VCO answered that it changed no row: it kept its data, but
-stored the refs it was sent.
+stored the refs it was sent. With `return_data`, some
+VCOs answer a stale update with the unchanged row and no error, so compare the row
+with what was sent.
 
 ### Ref rows
 
@@ -114,133 +127,6 @@ module (usually one of its segments) with an enterprise object. Which service is
 a segment's DNS provider or its authentication service is only in such a row: the
 data has a stub (`{"ref": "deviceSettings:dns:primaryProvider"}`) that does not
 name it.
-
-`module.refs` is read-only. `module.refs = ...` raises a `ValidationError`, and
-the rows (`ConfigurationRef` and its subclasses) and the device settings refs
-container are frozen: a ref name that holds several rows holds a tuple of them.
-
-### Dumps
-
-`module.raw_data` is what the VCO sent. `model_dump(exclude_unset=True)` gives the
-fields a model read, in the VCO's keys. A plain `model_dump()` also writes each
-default, and `null` for a value the edge does not store.
-
-## Layers and ownership
-
-A configuration module is read at two stored layers, and a model that is
-`Layered` has one class for each: `FirewallData[Edge]` holds what an edge
-stores, `FirewallData[Profile]` what a profile stores, `FirewallData[Effective]`
-(computed by `effective_view`, read-only) what the edge shows once its profile
-is applied, and `FirewallData[Composed]` what the VCO composes for an edge
-(`edge/getEdgeConfigurationModules`, read-only). The firewall and QoS modules
-are layered so far: `QosData[Edge]`, `QosData[Profile]` and
-`QosData[Composed]`, with `QosSegment` and `QosConfigurationModule` typed the
-same way; a segment's `web_proxy` is the one QoS field still `Unconverted`
-(see "QoS"). A model needs its layer: a class
-without one raises `TypeError` when it is validated or built. Each field of
-such a model has a kind, which says what it is at each layer:
-
-| Kind | Edge | Profile | Meaning |
-|---|---|---|---|
-| none (structural) | the value | the value | the same at both layers (`segments`, a segment's `segment`) |
-| `Inheritable[T]` | `Owned[T]` | `T` | the edge may override what the profile provides |
-| `Additive[list[T]]` | `list[T]` | `list[T]` | the edge's items come ahead of the profile's, which are not copied into the edge |
-| `ProfileOnly[T]` | absent | `T` | only a profile has the field |
-| `Unconverted[T]` | `T` | `T` | inheritance not declared yet: as the field has always been |
-
-`Owned[T]` is what an `Inheritable` field holds on the edge layer. `stored` is
-what the edge holds at the key (a value, `None` for a stored JSON `null`, or
-`MISSING` when the key is absent); `is_local` says whether that counts as the
-edge overriding the profile (for the firewall: the key is present and not
-`null`, so `false`, `0` and `{}` are local); `local` is `stored` when it is
-local and `MISSING` otherwise. A `null` is kept as read and does not count as
-local. An assignment to the field (`data.syslog_forwarding = True`) raises
-`TypeError`, because it would lose who owns the value. An `Owned` is not a
-condition: a test of it (`if data.syslog_forwarding:`) raises `TypeError`, as it
-would be true whatever the edge holds, and `data.syslog_forwarding == True` is
-`False`, as an `Owned` equals only another `Owned`. Read `local`, `stored` or
-`is_local`; the value the edge runs with is `effective_view(edge_data,
-profile_data).syslog_forwarding.value`, and a `Resolved` is not a condition
-either. The models are for reading: a change to a configuration goes through
-`pyvelo.manage`.
-
-### The firewall
-
-The module-level values of the firewall are `Inheritable` and stored by
-presence. Their wire keys are as they have always been (`firewall_enabled`,
-`firewall_logging_enabled`, `syslog_forwarding`, `stateful_firewall_enabled` and
-`atp_enabled` in snake case; the rest in camel case).
-
-| Field | Group | Display default |
-|---|---|---|
-| `firewall_enabled` | | `true`; the effective value is `false` whenever the profile's is |
-| `firewall_logging_enabled` | | `false` (`null` is a stored value that is not local) |
-| `syslog_forwarding` | | `false` |
-| `services` | | the template's `services`; the whole object is local or inherited, its children are never filled from the profile |
-| `stateful_firewall_settings`, `stateful_firewall_settings_v6`, `stateful_firewall_enabled` | `stateful` | the template's settings; `false` |
-| `network_protection_settings`, `network_protection_settings_v6` | `network_protection` | the template's settings |
-| `atp_enabled`, `security_features` | `atp` | `false`; the template's features |
-
-`inbound` and `inbound_v6` are `Unconverted`, as is a segment's
-`firewall_logging_enabled`. A segment's `outbound` is `Additive`: the edge's
-own rules, in the order the caller gives them, with no profile rule copied in.
-
-The fields of a group are local or inherited together: a group with some members
-inherited and others local is a state the VCO UI does not recognize. On the edge
-layer `data.stateful`, `data.network_protection` and `data.atp` are handles whose
-`is_local` says whether the group is the edge's own (its anchor member is local).
-
-The profile layer has plain values and no group handles. A key it does not
-store reads as its display default and is not in `model_fields_set`.
-
-A display default is what a value is when nothing stores it: the profile
-layer's reading of an absent key, and the `FACTORY` origin of an effective
-value. It comes from the profile template the library ships
-(`new_segment_templates.json`, its `firewall.module` part, read by
-`module_template_value("firewall", key)` in
-`pyvelo.client.models.configuration.template_defaults`), so an untouched profile
-displays `stateful_firewall_enabled` and `firewall_logging_enabled` as `false`
-and `networkProtectionSettings.icmpBasedAttacks.enablePingOfDeath` as `true`.
-
-SSH access (`services.ssh`, an `SshService`) has one allow list,
-`allow_selected_ip`, which holds IPv4 and IPv6 addresses alike. SNMP and the
-local UI have a second list for IPv6, `allow_selected_ip_v6`. `ssh` has no
-`allow_selected_ip_v6`, because the Edge reads none for SSH. A stored
-`allowSelectedIpV6` on SSH is kept in `raw_data`, like any key the models do not
-know.
-
-The ICMP service (`services.icmp`) is not modeled, because the Edge does not use
-it. A stored one is kept in `raw_data`, like any key the models do not know. The
-display default of `services` carries no `icmp`, even though the template has one.
-
-### QoS
-
-The module-level values of QoS are `Inheritable` and stored by presence, as the
-firewall's are, with the template's display defaults
-(`module_template_value("QOS", key)`); none of them is in a group. Their wire
-keys are `serviceRateLimit` and `qoe`.
-
-| Field | Display default |
-|---|---|
-| `service_rate_limit` | the template's: disabled, `percent`, `1`. A disabled limit the edge stores is local |
-| `qoe` | the template's latency thresholds |
-
-`qosClientConnector` (an edge's Client Connector settings) is not modeled. A
-stored one is kept in `raw_data`, like any key the models do not know.
-
-A segment's fields are these kinds:
-
-| Field | Kind | Meaning |
-|---|---|---|
-| `rules` | `Additive` | the edge's own rules, in the order the caller gives them; the profile's are not copied in, and the effective view lists the edge's first, then the profile's |
-| `defaults` | `ProfileOnly` | the profile's four fixed rules; an edge segment holds none |
-| `cos_mapping` | `Inheritable`, by flag | see below |
-| `web_proxy` | `Unconverted` | as it has always been |
-
-`cos_mapping` is stored by its flag, `override`. The object is local when it is
-present and `override` is true. An edge object stored with `override: false` is
-kept as read and is not local, yet the VCO applies a present edge object without
-reading its flag, so the effective view shows it as the edge's (`Origin.EDGE`): `is_local == False` does not mean the edge inherits.
 
 ## Portal list methods
 
@@ -407,11 +293,3 @@ callback errors are logged without their contents and preserve the source result
 uv run --package pyvelo pytest packages/pyvelo/tests
 uv run basedpyright packages/pyvelo
 ```
-
-`packages/pyvelo/tests/test_layer_typing.py` is a typing module: its `_cases`
-function is never called, and basedpyright is its test. Each `assert_type` is a
-cell of the kind table in "Layers and ownership" (what a field gives on each
-layer), and each `# pyright: ignore` marks an access the table forbids. The
-module turns on `reportUnnecessaryTypeIgnoreComment`, so an ignore that hides
-no error is an error too, and a change that makes a forbidden access legal
-fails the check.

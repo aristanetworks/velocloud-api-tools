@@ -1,12 +1,10 @@
-"""``VcoModelBase``, the helpers that read a model's fields, and utility types."""
+"""``VcoModel``, the base class of every model, and utility types."""
 
 from __future__ import annotations
 
 import datetime as dt
-import functools
 import re
 import sys
-import types
 from enum import IntEnum
 from typing import (
     TYPE_CHECKING,
@@ -14,10 +12,6 @@ from typing import (
     ClassVar,
     Final,
     Protocol,
-    TypeIs,
-    Union,  # pyright: ignore[reportDeprecated]
-    get_args,
-    get_origin,
     override,
 )
 
@@ -30,14 +24,12 @@ from pydantic import (
 )
 from pydantic.alias_generators import to_camel
 
-from .field_kind import field_kind
 from .fields import apply_vco_markers
 
 if TYPE_CHECKING:
     from collections.abc import (
         Callable,
         Collection,
-        Mapping,
     )
 
     from pydantic.fields import FieldInfo
@@ -81,10 +73,6 @@ def aware_time(value: object) -> dt.datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
-def _is_vco_model_type(tp: object) -> TypeIs[type[VcoModelBase]]:
-    return isinstance(tp, type) and issubclass(tp, VcoModelBase)
-
-
 def _field_alias(field_info: FieldInfo, python_name: str) -> str:
     """Get the field's serialization key.
 
@@ -98,17 +86,14 @@ def _field_alias(field_info: FieldInfo, python_name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# VcoModelBase
+# VcoModel
 # ---------------------------------------------------------------------------
 
 
 def _register_parametrization(cls: type[BaseModel]) -> None:
-    """Make a parametrized generic model findable by pickle.
+    """Put ``PaginatedResult[Item]`` and the like in their module, by that name.
 
-    ``Data[Edge]`` is a class made when it is first written, named
-    ``Data[Edge]`` and found nowhere, so an instance of it, or a plan or an
-    error that holds the class, cannot be pickled. It is put in the module of
-    the generic class under that name, which is where pickle looks.
+    Pickle looks a class up there, and nothing else holds a parametrized one.
     """
     metadata = cls.__pydantic_generic_metadata__
     if metadata["origin"] is None or metadata["parameters"]:
@@ -118,11 +103,10 @@ def _register_parametrization(cls: type[BaseModel]) -> None:
         _ = module.__dict__.setdefault(cls.__qualname__, cls)
 
 
-class VcoModelBase(BaseModel):
+class VcoModel(BaseModel):
     """The base of every VCO model: python field names, camelCase on the wire.
 
     A model validates by either name and dumps by alias.
-    Models derive from ``model.VcoModel``.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(
@@ -139,61 +123,10 @@ class VcoModelBase(BaseModel):
     def __pydantic_on_complete__(cls) -> None:
         super().__pydantic_on_complete__()
         _register_parametrization(cls)
-        cls._alias_map.cache_clear()
         apply_vco_markers(cls)
 
-    @classmethod
-    @functools.cache
-    def _alias_map(cls) -> dict[str, str]:
-        """Map each accepted input key to its python field name. Cached per class.
 
-        Accepted keys: the python name, its aliases, and its camelCase form.
-        """
-        return _field_names_by_key(cls.model_fields)
-
-
-# ---------------------------------------------------------------------------
-# Annotation introspection
-# ---------------------------------------------------------------------------
-
-_UNION_ORIGINS = (Union, types.UnionType)  # pyright: ignore[reportDeprecated]
-
-
-def _unwrap_annotated(tp: object) -> object:
-    """Strip ``Annotated[...]`` wrappers, returning the underlying type."""
-    while get_origin(tp) is Annotated:
-        tp = get_args(tp)[0]
-    return tp
-
-
-def _held_type(fi: FieldInfo) -> object:
-    """The type a field holds: its annotation, or the type inside its kind.
-
-    The kind is the one ``field_kind`` finds.
-
-    ``FieldInfo.annotation`` of a converted field is the carrier, so every
-    reader of a field's type reads it here.
-    """
-    return field_kind(fi).inner_type
-
-
-def _field_names_by_key(fields: Mapping[str, FieldInfo]) -> dict[str, str]:
-    """Map each input key that names one of *fields* to its python name.
-
-    The keys: the python name, its aliases, and its camelCase form.
-    """
-    names: dict[str, str] = {}
-    for python_name, fi in fields.items():
-        names[python_name] = python_name
-        if fi.serialization_alias:
-            names[fi.serialization_alias] = python_name
-        if isinstance(fi.validation_alias, str):
-            names[fi.validation_alias] = python_name
-        names[to_camel(python_name)] = python_name
-    return names
-
-
-def wire_name(model: type[VcoModelBase], name: str) -> str:
+def wire_name(model: type[VcoModel], name: str) -> str:
     """The JSON key field *name* of *model* is written under.
 
     Raises ``ValueError`` if *model* has no field of that name.
@@ -202,38 +135,6 @@ def wire_name(model: type[VcoModelBase], name: str) -> str:
     if field_info is None:
         raise ValueError(f"{model.__name__} has no field '{name}'")
     return _field_alias(field_info, name)
-
-
-def python_name(model: type[VcoModelBase], key: str) -> str | None:
-    """The python name of the field of *model* that *key* names, or None.
-
-    *key* is any key a model accepts for a field: its python name, an alias,
-    or its camelCase form. This is the mapping *model* has (``_alias_map``).
-    """
-    return model._alias_map().get(key)  # pyright: ignore[reportPrivateUsage]
-
-
-def field_models(field_info: FieldInfo) -> tuple[type[VcoModelBase], ...]:
-    """Every ``VcoModel`` class the value of a field can hold, in the order written.
-
-    The field's own class, the classes of the items of a list, the classes of
-    the values of a map and the variants of a union, each once. ``MISSING``,
-    ``None`` and plain types add nothing, so a field of plain values gives an
-    empty tuple.
-    """
-    found: dict[type[VcoModelBase], None] = {}
-    _collect_models(_held_type(field_info), found)
-    return tuple(found)
-
-
-def _collect_models(annotation: object, found: dict[type[VcoModelBase], None]) -> None:
-    """Add to *found* the ``VcoModel`` classes *annotation* is made of, in order."""
-    annotation = _unwrap_annotated(annotation)
-    if _is_vco_model_type(annotation):
-        _ = found.setdefault(annotation)
-    elif get_origin(annotation) in (*_UNION_ORIGINS, list, dict, tuple):
-        for member in get_args(annotation):
-            _collect_models(member, found)
 
 
 # ---------------------------------------------------------------------------
@@ -286,39 +187,3 @@ value_or = missing_or
 def missing_if_none[T](value: T | None) -> T | MISSING:  # ty: ignore[invalid-type-form]
     """Return *value* unless it is None, in which case return MISSING."""
     return MISSING if value is None else value
-
-
-@functools.cache
-def models_below(model_cls: type[VcoModelBase]) -> tuple[type[VcoModelBase], ...]:
-    """*model_cls* and every model class a model of it can hold, at any depth.
-
-    *model_cls* comes first, and each class once. The classes are read from
-    the declared field types (``field_models``: through ``Annotated``, unions,
-    ``list``, ``dict`` and ``tuple``), so a subclass that adds a field below a
-    field declared with a class that has none is not found. Computed once per
-    class.
-    """
-    found: dict[type[VcoModelBase], None] = {}
-    pending = [model_cls]
-    while pending:
-        current = pending.pop()
-        if current in found:
-            continue
-        found[current] = None
-        for field_info in current.model_fields.values():
-            pending.extend(field_models(field_info))
-    return tuple(found)
-
-
-def can_hold_field(
-    model_cls: type[VcoModelBase], marked: Callable[[FieldInfo], bool]
-) -> bool:
-    """Whether a model of *model_cls*, or one below it, has a field *marked* accepts.
-
-    The model below may be at any depth.
-    """
-    return any(
-        marked(field_info)
-        for below in models_below(model_cls)
-        for field_info in below.model_fields.values()
-    )

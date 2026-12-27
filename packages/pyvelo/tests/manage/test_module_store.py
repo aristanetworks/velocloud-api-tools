@@ -10,27 +10,19 @@ from typing import Any, cast
 import httpx2
 import pytest
 from fake_vco import UPDATE
-from manage_testing import MockVcoClient, MockVcoClientFactory, make_module_json
+from manage_testing import MockVcoClientFactory, make_module_json
 from manage_testing.answers import RpcError
-from manage_testing.module_store import (
-    ModuleStore,
-    as_stored,
-    module_row,
-    store_of,
-)
+from manage_testing.module_store import ModuleStore
 from pydantic import MISSING
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.exceptions import PRECONDITION_FAILED, ConfigConflictError
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     DeleteConfigurationModule,
-    FirewallConfigurationModule,
-    QosConfigurationModule,
     UpdateConfigurationModule,
 )
 from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
-from pyvelo.core import RowsModifiedConfirmation, unwrap
-from pyvelo.core.field_kind import Edge
+from pyvelo.core import RowsModifiedConfirmation
 
 INSERT = "configuration/insertConfigurationModule"
 DELETE = "configuration/deleteConfigurationModule"
@@ -399,51 +391,6 @@ async def test_a_delete_of_an_id_the_store_lacks_is_answered_with_no_row(
 
     assert result == RowsModifiedConfirmation(rows=0)
     assert list(store.rows) == [1]
-
-
-async def test_the_mock_client_records_a_delete() -> None:
-    client = MockVcoClient()
-    request = DeleteConfigurationModule(id_=1)
-
-    result = await client.configuration.delete_configuration_module.send(request)
-
-    assert result == RowsModifiedConfirmation(rows=0)
-    assert client.calls == [("delete_configuration_module", request)]
-    assert client.delete_requests == [request]
-
-
-def test_store_of_holds_the_rows_and_their_configurations() -> None:
-    m1 = FirewallConfigurationModule[Edge].model_validate(
-        make_module_json("firewall", RAW, module_id=1, configuration_id=10)
-    )
-    m2 = QosConfigurationModule[Edge].model_validate(
-        make_module_json(
-            "QOS", {"segments": []}, module_id=2, configuration_id=20, refs=REFS
-        )
-    )
-    store = store_of(m1, m2, conditional_check=True)
-    assert set(store.rows) == {1, 2}
-    assert (store.rows[1]["name"], store.rows[1]["data"]) == ("firewall", RAW)
-    assert "refs" not in store.rows[1]
-    assert (store.rows[2]["name"], store.rows[2]["refs"]) == ("QOS", REFS)
-    assert store.rows[1] == module_row(m1)
-    assert set(store.configurations) == {10, 20}
-    assert store.conditional_check is True
-    assert store.return_data is True
-
-
-def test_as_stored_is_the_module_validated_from_json() -> None:
-    module = FirewallConfigurationModule[Edge].model_validate(
-        make_module_json("firewall", copy.deepcopy(RAW), module_id=1, version="v1")
-    )
-    data: dict[str, Any] = {**EDITED, "vendorKey": 1}
-    stored = as_stored(module, data)
-    assert type(stored) is FirewallConfigurationModule[Edge]
-    assert stored.raw_mode == "json"
-    assert stored.raw_data == data
-    assert stored.version == "v2"
-    assert (module.version, module.raw_data) == ("v1", RAW)
-    assert unwrap(module.data.firewall_enabled) is True
 
 
 def test_a_store_of_one_enterprise_refuses_a_request_that_does_not_name_it() -> None:
@@ -1036,19 +983,21 @@ async def test_the_client_reads_the_composed_modules_and_the_store_records_the_r
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     store = ModuleStore()
-    store.composed[42] = {"firewall": copy.deepcopy(RULES)}
+    store.composed[42] = {"firewall": copy.deepcopy(RULES), "QOS": None}
     client = await mock_vco_client(store)
     result = await client.edge.get_edge_configuration_modules.send(
         GetEdgeConfigurationModules(
-            edge_id=42, modules=[ConfigurationModuleName.FIREWALL], encrypt_keys=True
+            edge_id=42,
+            modules=[ConfigurationModuleName.FIREWALL, ConfigurationModuleName.QOS],
+            encrypt_keys=True,
         )
     )
-    assert result.firewall is not None
-    assert result.firewall is not MISSING
-    assert result.firewall.raw_data == RULES
+    assert result["QOS"] is None
+    assert result["firewall"] is not None
+    assert result["firewall"]["data"] == RULES
     ((method, params),) = store.requests
     assert method == COMPOSED
-    assert params == {"edgeId": 42, "modules": ["firewall"], "encryptKeys": True}
+    assert params == {"edgeId": 42, "modules": ["firewall", "QOS"], "encryptKeys": True}
 
 
 def edge620_profile_store() -> ModuleStore:

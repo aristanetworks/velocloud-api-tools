@@ -14,7 +14,6 @@ The canonical entry points are re-exported here for convenience:
 
 from pyvelo.client import (
     ConfigConflictError,
-    LayerUnknownError,
     VcoApiError,
     VcoAuth,
     VcoClient,
@@ -58,7 +57,6 @@ __all__ = [
     "BaseResolver",
     "ConfigConflictError",
     "EdgeResolver",
-    "LayerUnknownError",
     "LicenseResolver",
     "LinkResolver",
     "ProfileResolver",

@@ -1,4 +1,4 @@
-"""A stale module version, as the VCO answers it, and the module row it returns.
+"""A stale module version, as the VCO answers it.
 
 A VCO with its conditional check on refuses an update carrying a version other
 than the module's current one before it writes anything, with the JSON-RPC
@@ -8,17 +8,14 @@ an ordinary result, ``{"rows": 0}``, and no error; nothing is written. The
 current version answers ``{"rows": 1}`` (also when the data is unchanged) and a
 request without a version writes unconditionally. No other JSON-RPC error is a
 stale version: an unknown module is a ``validationError`` with another code.
-With ``returnData`` the answer is the module row as stored.
 """
 
 import copy
-from collections.abc import Awaitable, Callable
 
 import httpx2
 import pytest
 from manage_testing import ModuleStore
-from pydantic import MISSING, ValidationError
-from pyvelo.client import VcoClient
+from pydantic import MISSING
 from pyvelo.client.exceptions import (
     PRECONDITION_FAILED,
     ConfigConflictError,
@@ -26,17 +23,12 @@ from pyvelo.client.exceptions import (
     VcoOperationError,
     is_version_conflict,
 )
-from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
-    FirewallConfigurationModule,
     InsertConfigurationModuleResult,
-    InsertFirewallConfigurationModule,
     InsertQosConfigurationModule,
-    QosConfigurationModule,
     UpdateConfigurationModule,
 )
-from pyvelo.core import ConfigContext, Edge
 from pyvelo.testing import MockVcoClientFactory, make_jsonrpc_response, make_module_json
 
 from ._type_support import JsonObject
@@ -57,32 +49,26 @@ UNKNOWN_MODULE_ERROR: JsonObject = {
     },
 }
 
-RAW: JsonObject = {"segments": [], "firewall_enabled": True, "future": 1}
-"""Module 7 as stored; ``future`` is a key the models do not know."""
-EDITED: JsonObject = {"segments": [], "firewall_enabled": False, "future": 1}
+RAW: JsonObject = {"segments": [], "firewall_enabled": True}
+"""Module 7 as stored."""
 
 
 def req(
-    version: str | None,
-    *,
-    return_data: bool = False,
-    data: JsonObject | None = None,
+    version: str | None, *, return_data: bool | MISSING = MISSING
 ) -> UpdateConfigurationModule:
     return UpdateConfigurationModule(
         configuration_module_id=7,
         version=version or MISSING,
-        return_data=True if return_data else MISSING,
-        update=ConfigurationModuleUpdate(
-            data=copy.deepcopy(data) if data is not None else {"segments": []}
-        ),
+        return_data=return_data,
+        update=ConfigurationModuleUpdate(data={"segments": []}),
     )
 
 
-def qos_insert(*, return_data: bool = False) -> InsertQosConfigurationModule:
+def qos_insert(
+    *, return_data: bool | MISSING = MISSING
+) -> InsertQosConfigurationModule:
     return InsertQosConfigurationModule(
-        configuration_id=10,
-        data={"segments": []},
-        return_data=True if return_data else MISSING,
+        configuration_id=10, data={"segments": []}, return_data=return_data
     )
 
 
@@ -121,28 +107,6 @@ def test_is_version_conflict(
     error: str | None, rows: int | None, *, expected: bool
 ) -> None:
     assert is_version_conflict(error=error, rows=rows) is expected
-
-
-def test_return_data_is_sent_as_returnData() -> None:  # noqa: N802 (the VCO key is the point of the test)
-    assert req("1700", return_data=True).model_dump(by_alias=True)["returnData"] is True
-    assert "returnData" not in req("1700").model_dump(by_alias=True)
-    assert qos_insert(return_data=True).model_dump(by_alias=True)["returnData"] is True
-    assert "returnData" not in qos_insert().model_dump(by_alias=True)
-
-
-async def test_returned_row_is_a_module_with_its_raw_data_and_layer(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    store = firewall_store()
-    client = await mock_vco_client(store)
-    module = await client.configuration.update_configuration_module(
-        req("1700", return_data=True, data=EDITED), level=ConfigContext.EDGE
-    )
-    assert isinstance(module, FirewallConfigurationModule)
-    assert module.raw_data == store.rows[7]["data"] == EDITED
-    assert module.raw_mode == "json"
-    assert type(module.data) is FirewallData[Edge]
-    assert module.version == store.rows[7]["version"] != "1700"
 
 
 @pytest.mark.parametrize("return_data", [True, False])
@@ -197,8 +161,9 @@ async def test_one_row_is_a_write(
     assert await client.configuration.update_configuration_module(req(version)) is None
 
 
+@pytest.mark.parametrize("return_data", [True, False])
 async def test_result_error_stays_an_operation_error(
-    mock_vco_client: MockVcoClientFactory,
+    mock_vco_client: MockVcoClientFactory, *, return_data: bool
 ) -> None:
     client = await mock_vco_client(
         lambda _: httpx2.Response(
@@ -206,7 +171,9 @@ async def test_result_error_stays_an_operation_error(
         )
     )
     with pytest.raises(VcoOperationError):
-        _ = await client.configuration.update_configuration_module(req("1700"))
+        _ = await client.configuration.update_configuration_module(
+            req("1700", return_data=return_data)
+        )
 
 
 async def test_result_error_with_zero_rows_is_not_a_conflict(
@@ -256,104 +223,6 @@ async def test_error_response_mentioning_version_is_not_a_conflict(
     assert not isinstance(exc.value, ConfigConflictError)
 
 
-async def test_asked_for_data_and_got_a_row_count(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    """A VCO that ignores ``returnData`` answers with a row count.
-
-    The count is handled as without it.
-    """
-    store = firewall_store(return_data=False)
-    client = await mock_vco_client(store)
-    fresh = await client.configuration.update_configuration_module(
-        req("1700", return_data=True)
-    )
-    assert fresh is None
-    with pytest.raises(ConfigConflictError) as stale:
-        _ = await client.configuration.update_configuration_module(
-            req("1700", return_data=True)
-        )
-    assert stale.value.detail == "no rows were modified"
-
-
-@pytest.mark.parametrize(
-    ("return_data", "answer"),
-    [
-        (True, {"name": "imageUpdate", "id": 1}),
-        (True, {"name": [], "id": 1}),  # a name that is not text is no module's
-        (False, {}),
-    ],
-)
-async def test_a_result_that_is_neither_raises(
-    mock_vco_client: MockVcoClientFactory,
-    *,
-    return_data: bool,
-    answer: JsonObject,
-) -> None:
-    client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=make_jsonrpc_response(answer))
-    )
-    with pytest.raises(VcoOperationError, match="neither"):
-        _ = await client.configuration.update_configuration_module(
-            req("1700", return_data=return_data)
-        )
-
-
-async def send_update(client: VcoClient) -> object:
-    return await client.configuration.update_configuration_module(
-        req("1700", return_data=True), level=ConfigContext.EDGE
-    )
-
-
-async def send_insert(client: VcoClient) -> object:
-    return await client.configuration.insert_configuration_module(
-        InsertFirewallConfigurationModule(
-            configuration_id=10, data={"segments": []}, return_data=True
-        ),
-        level=ConfigContext.EDGE,
-    )
-
-
-@pytest.mark.parametrize("send", [send_update, send_insert])
-async def test_a_known_module_row_that_fails_validation_raises_its_error(
-    mock_vco_client: MockVcoClientFactory,
-    send: Callable[[VcoClient], Awaitable[object]],
-) -> None:
-    """A row the models know by name is validated as a module, as on any read."""
-    row = make_module_json(
-        "firewall", {"segments": "not a list"}, module_id=7, configuration_id=10
-    )
-    client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=make_jsonrpc_response(row))
-    )
-    with pytest.raises(ValidationError) as exc:
-        _ = await send(client)
-    assert [error["loc"][-2:] for error in exc.value.errors()] == [("data", "segments")]
-
-
-async def test_insert_with_return_data_returns_the_module(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    store = firewall_store()
-    client = await mock_vco_client(store)
-    module = await client.configuration.insert_configuration_module(
-        qos_insert(return_data=True), level=ConfigContext.EDGE
-    )
-    assert isinstance(module, QosConfigurationModule)
-    assert module.id_ == 8
-    assert store.rows[8]["name"] == "QOS"
-
-
-async def test_insert_without_it_returns_the_id_as_today(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    store = firewall_store()
-    client = await mock_vco_client(store)
-    result = await client.configuration.insert_configuration_module(qos_insert())
-    assert isinstance(result, InsertConfigurationModuleResult)
-    assert result.id_ == 8
-
-
 PRECONDITION_ERROR: JsonObject = {
     "code": -32003,
     "message": "validationError",
@@ -383,9 +252,7 @@ async def test_precondition_failure_in_an_http_error_is_a_conflict(
         )
     )
     with pytest.raises(ConfigConflictError) as exc:
-        _ = await client.configuration.update_configuration_module(
-            req("1700", return_data=True)
-        )
+        _ = await client.configuration.update_configuration_module(req("1700"))
     assert (exc.value.module_id, exc.value.version) == (7, "1700")
     assert exc.value.detail == "the VCO refused the version"
     cause = exc.value.__cause__
@@ -407,6 +274,91 @@ async def test_any_other_http_error_of_an_update_is_an_http_error(
         client = await mock_vco_client(lambda _, answer=answer: answer)
         with pytest.raises(VcoHttpError):
             _ = await client.configuration.update_configuration_module(req("1700"))
+
+
+@pytest.mark.parametrize("return_data", [True, False])
+async def test_a_result_that_is_neither_a_row_nor_a_count_raises(
+    mock_vco_client: MockVcoClientFactory, *, return_data: bool
+) -> None:
+    client = await mock_vco_client(
+        lambda _: httpx2.Response(200, json=make_jsonrpc_response({}))
+    )
+    with pytest.raises(VcoOperationError, match="neither"):
+        _ = await client.configuration.update_configuration_module(
+            req("1700", return_data=return_data)
+        )
+
+
+async def test_an_update_with_return_data_returns_the_row_as_stored(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    store = firewall_store()
+    client = await mock_vco_client(store)
+    row = await client.configuration.update_configuration_module(
+        req("1700", return_data=True)
+    )
+    assert row == store.rows[7]
+    assert store.rows[7]["data"] == {"segments": []}
+    assert store.requests[0][1]["returnData"] is True
+
+
+async def test_a_returned_row_of_any_module_is_returned(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    row = make_module_json("imageUpdate", {"version": "1"}, module_id=7)
+    client = await mock_vco_client(
+        lambda _: httpx2.Response(200, json=make_jsonrpc_response(row))
+    )
+    update = client.configuration.update_configuration_module
+    assert await update(req("1700", return_data=True)) == row
+
+
+async def test_an_update_that_asked_for_data_and_got_a_row_count(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(firewall_store(return_data=False))
+    update = client.configuration.update_configuration_module
+    assert await update(req("1700", return_data=True)) is None
+    with pytest.raises(ConfigConflictError) as stale:
+        _ = await update(req("1700", return_data=True))
+    assert stale.value.detail == "no rows were modified"
+
+
+async def test_an_insert_with_return_data_returns_the_row_as_stored(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    store = firewall_store()
+    client = await mock_vco_client(store)
+    row = await client.configuration.insert_configuration_module(
+        qos_insert(return_data=True)
+    )
+    assert row == store.rows[8]
+    assert store.rows[8]["name"] == "QOS"
+
+
+@pytest.mark.parametrize("return_data", [True, MISSING])
+async def test_an_insert_answered_with_an_id_returns_it(
+    mock_vco_client: MockVcoClientFactory, *, return_data: bool | MISSING
+) -> None:
+    client = await mock_vco_client(firewall_store(return_data=False))
+    result = await client.configuration.insert_configuration_module(
+        qos_insert(return_data=return_data)
+    )
+    assert isinstance(result, InsertConfigurationModuleResult)
+    assert result.id_ == 8
+
+
+async def test_an_insert_answered_with_an_error_raises(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(
+        lambda _: httpx2.Response(
+            200,
+            json=make_jsonrpc_response({"id": 0, "error": "duplicate", "rows": 0}),
+        )
+    )
+    with pytest.raises(VcoOperationError, match="insert configuration module"):
+        _ = await client.configuration.insert_configuration_module(qos_insert())
 
 
 async def test_the_same_body_from_another_operation_is_an_http_error(
