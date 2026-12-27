@@ -25,7 +25,6 @@ class TestCoreReexports:
             "Key": path,
             "key_text": path,
             "is_positional": fields,
-            "get_name_of": fields,
         }
         for name, home in homes.items():
             assert getattr(pyvelo.core, name) is getattr(home, name), name

@@ -24,7 +24,6 @@ from pyvelo.core import (
     MemberOf,
     OwnedGroup,
     ProfileOnly,
-    ServerOwned,
     Unconverted,
     VcoModel,
     kind_default,
@@ -58,7 +57,7 @@ class Reset(VcoModel):
 class Rule(VcoModel):
     name: str
     action: str = "allow"
-    rule_logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING
+    rule_logical_id: str | MISSING = MISSING
 
 
 class Seg(Layered[L]):

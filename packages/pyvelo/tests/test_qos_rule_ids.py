@@ -2,7 +2,6 @@
 
 from pydantic import MISSING
 from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.core import is_server_owned
 
 RULE = {
     "name": "R",
@@ -18,11 +17,7 @@ VCO_ID = "AbCdEfGhIjKlMnOpQrStUv"
 """A rule ID as the VCO makes one: 22 characters of base64, not a UUID."""
 
 
-def test_the_rule_id_is_server_owned_and_unset_by_default() -> None:
-    info = QosRule.model_fields["rule_logical_id"]
-    assert is_server_owned(info)
-    assert info.default is MISSING
-    assert info.default_factory is None
+def test_a_rule_read_without_an_id_has_none() -> None:
     assert QosRule.model_validate(RULE).rule_logical_id is MISSING
 
 

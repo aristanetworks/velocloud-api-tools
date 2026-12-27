@@ -20,7 +20,6 @@ from pyvelo.client.models.configuration.common import OverlayAddressPreferenceTy
 from pyvelo.core import (
     Alias,
     ContextDefault,
-    EdgeLocal,
     EdgeOnly,
     KeyField,
     NoneIsFalse,
@@ -32,7 +31,7 @@ from pyvelo.core import (
     Secret,
     VcoModel,
 )
-from pyvelo.core.fields import Lenient, RefersTo
+from pyvelo.core.fields import Lenient
 from pyvelo.core.identity import SegmentIdentity
 
 from .common import (
@@ -55,10 +54,10 @@ class RoutedInterfaceAddressing(VcoModel):
     type_: Annotated[IPv4AddressingType, Alias("type")] = "DHCP"
     username: str | None | MISSING = MISSING
     password: Annotated[str | None | MISSING, Secret()] = MISSING
-    cidr_ip: Annotated[str | None, EdgeLocal] = None
-    cidr_prefix: Annotated[Literal[""] | int | None, EdgeLocal] = None
-    netmask: Annotated[str | None, EdgeLocal] = None
-    gateway: Annotated[str | None, EdgeLocal] = None
+    cidr_ip: str | None = None
+    cidr_prefix: Literal[""] | int | None = None
+    netmask: str | None = None
+    gateway: str | None = None
 
     @model_validator(mode="after")
     def _strip_non_pppoe_credentials(self) -> Self:
@@ -166,7 +165,7 @@ class RoutedInterfaceV6Detail(VcoModel):
     client_prefix_delegation: RoutedInterfaceClientPrefixDelegation = Field(
         default_factory=RoutedInterfaceClientPrefixDelegation
     )
-    dhcp_server: Annotated[RoutedInterfaceDhcpServerV6, EdgeOnly, EdgeLocal] = Field(
+    dhcp_server: Annotated[RoutedInterfaceDhcpServerV6, EdgeOnly] = Field(
         default_factory=RoutedInterfaceDhcpServerV6
     )
     wan_overlay: WanOverlay | None = "AUTO_DISCOVERED"
@@ -292,7 +291,6 @@ class RoutedInterfaceBase(VcoModel):
     segment_id: Annotated[
         int,
         Resolvable(SegmentIdentity, lambda i: i.segment_id),
-        RefersTo("segment", none=(-1,)),
     ] = -1
     v6_detail: RoutedInterfaceV6Detail = Field(default_factory=RoutedInterfaceV6Detail)
     multicast: MulticastConfiguration = Field(default_factory=MulticastConfiguration)
@@ -301,9 +299,8 @@ class RoutedInterfaceBase(VcoModel):
         RoutedInterfaceDhcpServer | MISSING,
         Lenient(_none_is_missing_dhcp_server),
         EdgeOnly,
-        EdgeLocal,
     ] = MISSING
-    description: Annotated[str | MISSING, EdgeOnly, EdgeLocal] = MISSING
+    description: Annotated[str | MISSING, EdgeOnly] = MISSING
     dns_proxy: bool = False
     edge_to_edge_encryption: bool = True
 

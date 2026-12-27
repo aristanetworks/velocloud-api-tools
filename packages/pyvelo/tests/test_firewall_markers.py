@@ -1,4 +1,4 @@
-"""Tests for firewall module markers (KeyField) and the absence of an override flag."""
+"""Tests for firewall module markers (KeyField)."""
 
 import pytest
 from pyvelo.client.enums.enterprise import NetworkSegmentType
@@ -8,7 +8,7 @@ from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleM
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.core import ConfigContext, KeySpec
 from pyvelo.core.field_kind import Edge
-from pyvelo.core.fields import get_key_spec, has_override_flag
+from pyvelo.core.fields import get_key_spec
 
 
 def _make_segment(
@@ -44,14 +44,6 @@ class TestKeyFieldMarkers:
 
 class TestNoOverrideFlag:
     """A firewall segment has no outbound override flag: the VCO has none."""
-
-    def test_firewall_segment_declares_no_override_flag(self) -> None:
-        flagged = [
-            name
-            for name, fi in FirewallSegment.model_fields.items()
-            if has_override_flag(fi)
-        ]
-        assert flagged == []
 
     def test_firewall_segment_has_no_outbound_override_field(self) -> None:
         assert "outbound_override" not in FirewallSegment.model_fields

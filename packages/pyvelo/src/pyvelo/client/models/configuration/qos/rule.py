@@ -16,9 +16,9 @@ from pyvelo.client.models.configuration.common import (
     ServiceGroupRef,
     VlanType,
 )
-from pyvelo.core import Alias, NameOf, Normalizer, ServerOwned, VcoModel
-from pyvelo.core.fields import KeyField, OwnsRef, RefersTo, Resolvable
-from pyvelo.core.identity import ApplicationIdentity, HubIdentity, HubService
+from pyvelo.core import Alias, Normalizer, VcoModel
+from pyvelo.core.fields import KeyField, Resolvable
+from pyvelo.core.identity import ApplicationIdentity, HubIdentity
 
 from .common import (
     BackhaulEdgeType,
@@ -130,25 +130,15 @@ class BackhaulEdge(VcoModel):
     type_: Annotated[
         BackhaulEdgeType, Alias("type"), Resolvable(HubIdentity, lambda i: i.type_)
     ] = "edgeHub"
-    logical_id: Annotated[
-        uuid.UUID | MISSING,
-        OwnsRef(
-            "deviceSettings:backHaulEdge",
-            HubService,
-            by=lambda i: i.logical_id,
-            row="logicalId",
-            per_segment=True,
-        ),
-    ] = MISSING
+    logical_id: uuid.UUID | MISSING = MISSING
     edge_logical_id: Annotated[
         uuid.UUID | MISSING,
         Resolvable(HubIdentity, lambda i: i.logical_id),
-        RefersTo("backhaul_hub", per_segment=True),
     ] = MISSING
     edge_id: Annotated[
         int | None | MISSING, Resolvable(HubIdentity, lambda i: i.edge_id)
     ] = MISSING
-    edge_name: Annotated[str | MISSING, Alias("name"), NameOf(HubIdentity)] = MISSING
+    edge_name: Annotated[str | MISSING, Alias("name")] = MISSING
 
 
 class RouteConfig(VcoModel):
@@ -158,7 +148,7 @@ class RouteConfig(VcoModel):
     bypass_gateway: bool = False
     backhaul_edges: Annotated[
         list[BackhaulEdge] | MISSING,
-        KeyField("edge_logical_id", alt="logical_id", label="edge_name"),
+        KeyField("edge_logical_id", alt="logical_id"),
     ] = MISSING
     backhaul_edges_auto_selection: bool = False
 
@@ -225,4 +215,4 @@ class QosRule(VcoModel):
     name: str
     match: QosRuleMatch
     action: QosRuleAction
-    rule_logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING
+    rule_logical_id: str | MISSING = MISSING

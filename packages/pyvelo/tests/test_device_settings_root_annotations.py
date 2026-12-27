@@ -5,10 +5,9 @@ from pyvelo.client.models.configuration.device_settings.root import (
     ModelInterfaces,
     ModelLanInterfaces,
     Ntp,
-    NtpServer,
 )
 from pyvelo.core import KeySpec
-from pyvelo.core.fields import get_key_spec, has_override_flag
+from pyvelo.core.fields import get_key_spec
 
 
 class TestDeviceSettingsKeyFields:
@@ -33,11 +32,3 @@ class TestDeviceSettingsKeyFields:
             ModelLanInterfaces.model_fields["interfaces"],
         ):
             assert get_key_spec(field) == KeySpec(("name",))
-
-
-class TestDeviceSettingsOverrideFlags:
-    def test_ntp_override(self) -> None:
-        assert has_override_flag(Ntp.model_fields["override"])
-
-    def test_ntp_server_override(self) -> None:
-        assert has_override_flag(NtpServer.model_fields["override"])

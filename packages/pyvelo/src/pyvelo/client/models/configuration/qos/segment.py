@@ -17,7 +17,7 @@ from pyvelo.core import (
     kind_default,
 )
 from pyvelo.core.field_kind import L
-from pyvelo.core.fields import FixedList, KeyField
+from pyvelo.core.fields import KeyField
 
 from .common import CosMappingInputType
 from .rule import QosRule
@@ -82,7 +82,6 @@ class QosSegment(Layered[L]):
     defaults: Annotated[
         ProfileOnly[list[QosRule] | MISSING],
         KeyField("name", alt="rule_logical_id"),
-        FixedList(editable=("action",)),
     ] = kind_default(MISSING)
     cos_mapping: Annotated[
         Inheritable[CosMapping],

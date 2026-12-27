@@ -2,9 +2,9 @@
 
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.qos.rule import QosRuleMatch
-from pyvelo.client.models.configuration.qos.segment import CosMapping, QosSegment
+from pyvelo.client.models.configuration.qos.segment import QosSegment
 from pyvelo.core import ByFlag, Edge, KeySpec, field_kind
-from pyvelo.core.fields import get_key_spec, get_resolvable, has_override_flag
+from pyvelo.core.fields import get_key_spec, get_resolvable
 
 
 class TestQosKeyFields:
@@ -26,11 +26,6 @@ class TestQosKeyFields:
 
 class TestQosCosMappingFlag:
     def test_cos_mapping_override_is_the_flag_of_its_encoding(self) -> None:
-        """CosMapping.override is a plain field.
-
-        The segment's cos_mapping is ByFlag on it.
-        """
-        assert not has_override_flag(CosMapping.model_fields["override"])
         found = field_kind(QosSegment[Edge].model_fields["cos_mapping"])
         assert found.encoding == ByFlag("override", presence_wins=True)
 

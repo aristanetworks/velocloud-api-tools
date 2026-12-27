@@ -147,7 +147,7 @@ def test_undeclared_lists_are_the_recorded_set() -> None:
 
 def test_every_key_path_names_a_field() -> None:
     for name, spec, item in keyed_fields(ROOTS):
-        for path in (*spec.paths, spec.alt, spec.label):
+        for path in (*spec.paths, spec.alt):
             if path is not None:
                 assert resolves(item, path), f"{name}: {path}"
 

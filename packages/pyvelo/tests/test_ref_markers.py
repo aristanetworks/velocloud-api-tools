@@ -1,30 +1,16 @@
-"""``OwnsRef`` and ``RefOnly``.
-
-The markers of the data fields that a ref row goes with.
-"""
+"""``RefOnly``, the marker of a field that stands for a ref row."""
 
 import copy
 import json
 import uuid
-from collections.abc import Callable
-from typing import Annotated, Any, ClassVar, Literal, cast
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
-import pytest
 from pydantic import MISSING, ConfigDict, Field
-from pyvelo.client.models.configuration.device_settings.segment import (
-    CssProviderRef,
-    DeviceSegment,
-)
-from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
 from pyvelo.core import (
     ConfigContext,
-    NetworkServiceIdentity,
-    OwnsRef,
     RefOnly,
-    SegmentIdentity,
     VcoModel,
-    get_owns_ref,
     get_ref_only,
 )
 from pyvelo.core.base import (
@@ -245,181 +231,11 @@ def test_a_class_with_no_ref_only_field_keeps_the_plain_hooks() -> None:
     assert Stub.model_post_init in _REF_FILLING_HOOKS
 
 
-def test_the_markers_are_found_on_the_field() -> None:
+def test_the_marker_is_found_on_the_field() -> None:
     assert get_ref_only(Stub.model_fields["service"]) == RefOnly(
         default="deviceSettings:authentication"
     )
     assert get_ref_only(Stub.model_fields["note"]) is None
-    assert get_owns_ref(Stub.model_fields["service"]) is None
-
-
-class WithOwnsRef(VcoModel):
-    logical_id: Annotated[
-        uuid.UUID | Literal[""],
-        OwnsRef(
-            "deviceSettings:css:provider",
-            NetworkServiceIdentity,
-            by=lambda i: i.logical_id,
-            row="logicalId",
-            per_segment=True,
-        ),
-    ] = ""
-
-
-def test_owns_ref_keeps_its_declaration() -> None:
-    owns = get_owns_ref(WithOwnsRef.model_fields["logical_id"])
-    assert owns == OwnsRef(
-        "deviceSettings:css:provider",
-        NetworkServiceIdentity,
-        by=lambda i: i.logical_id,
-        row="logicalId",
-        per_segment=True,
-    )
-    assert owns is not None
-    assert owns.value is None
-    assert owns.level is None
-    assert get_ref_only(WithOwnsRef.model_fields["logical_id"]) is None
-
-
-def test_owns_ref_does_not_change_how_the_field_validates_or_dumps() -> None:
-    model = WithOwnsRef.model_validate({"logicalId": DNS_A})
-    assert model.logical_id == UUID(DNS_A)
-    assert dump(model) == {"logicalId": DNS_A}
-
-
-def test_owns_ref_takes_a_path_and_a_level() -> None:
-    owns = OwnsRef(
-        "deviceSettings:segment",
-        SegmentIdentity,
-        by=lambda i: i.segment_id,
-        value="segment_id",
-        row="data.segmentId",
-        level=ConfigContext.PROFILE,
-    )
-    assert owns.value == "segment_id"
-    assert owns.level is ConfigContext.PROFILE
-    assert owns.per_segment is False
-
-
-def test_owns_ref_reads_its_identity_through_an_accessor() -> None:
-    owns = OwnsRef(
-        "x", SegmentIdentity, by=lambda i: i.segment_id, row="data.segmentId"
-    )
-
-    assert owns.attribute == "segment_id"
-    assert owns == OwnsRef(
-        "x", SegmentIdentity, by=lambda i: i.segment_id, row="data.segmentId"
-    )
-    assert hash(owns) == hash(
-        OwnsRef("x", SegmentIdentity, by=lambda i: i.segment_id, row="data.segmentId")
-    )
-    assert owns != OwnsRef(
-        "x", SegmentIdentity, by=lambda i: i.object_id, row="data.segmentId"
-    )
-
-
-@pytest.mark.parametrize(
-    "by",
-    ["segment_id", lambda i: i.nope, lambda i: i.segment_id + 1, lambda i: i.name or 0],  # pyright: ignore[reportUnknownLambdaType, reportUnknownMemberType]  # what a wrong accessor looks like
-)
-def test_owns_ref_refuses_an_accessor_that_is_not_one_plain_read(by: object) -> None:
-    with pytest.raises(TypeError) as refused:
-        _ = OwnsRef("x", SegmentIdentity, by=cast("Any", by), row="logicalId")
-
-    assert str(refused.value).startswith(
-        "OwnsRef(..., SegmentIdentity, by=accessor, ...) needs an accessor that "
-        "reads one field of SegmentIdentity and returns it."
-    )
-    assert "by=lambda i: i." in str(refused.value)
-
-
-def test_an_owns_ref_the_field_cannot_hold_is_refused_at_class_creation() -> None:
-    with pytest.raises(
-        TypeError, match=r"its OwnsRef reads SegmentIdentity\.logical_id"
-    ):
-
-        class Wrong(VcoModel):  # pyright: ignore[reportUnusedClass]  # a class made only to be refused at creation
-            segment_id: Annotated[
-                int,
-                OwnsRef(
-                    "x", SegmentIdentity, by=lambda i: i.logical_id, row="logicalId"
-                ),
-            ]
-
-
-def test_an_owns_ref_on_an_object_is_checked_at_the_field_its_value_names() -> None:
-    class Inner(VcoModel):
-        segment_id: int = 0
-
-    def marked(by: Callable[[SegmentIdentity], object], value: str) -> type[VcoModel]:
-        class Outer(VcoModel):
-            inner: Annotated[
-                Inner,
-                OwnsRef("x", SegmentIdentity, by=by, value=value, row="data.segmentId"),
-            ]
-
-        return Outer
-
-    with pytest.raises(
-        TypeError,
-        match=(
-            r"^Outer\.inner\.segment_id holds int, but its OwnsRef reads "
-            r"SegmentIdentity\.logical_id"
-        ),
-    ):
-        _ = marked(lambda i: i.logical_id, "segment_id")
-    with pytest.raises(TypeError, match="is no path to a field"):
-        _ = marked(lambda i: i.segment_id, "nope")
-    right = marked(lambda i: i.segment_id, "segment_id")
-    owns = get_owns_ref(right.model_fields["inner"])
-    assert owns is not None
-    assert owns.attribute == "segment_id"
-
-
-def test_an_owns_ref_value_path_follows_an_optional_model_but_not_a_list() -> None:
-    class Inner(VcoModel):
-        segment_id: int = 0
-
-    class Optional(VcoModel):
-        inner: Annotated[
-            Inner | None,
-            OwnsRef(
-                "x",
-                SegmentIdentity,
-                by=lambda i: i.segment_id,
-                value="segment_id",
-                row="data.segmentId",
-            ),
-        ] = None
-
-    owns = get_owns_ref(Optional.model_fields["inner"])
-    assert owns is not None
-    assert owns.attribute == "segment_id"
-    with pytest.raises(TypeError, match="is no path to a field"):
-
-        class Listed(VcoModel):  # pyright: ignore[reportUnusedClass]  # a class made only to be refused at creation
-            inners: Annotated[
-                list[Inner],
-                OwnsRef(
-                    "x",
-                    SegmentIdentity,
-                    by=lambda i: i.segment_id,
-                    value="segment_id",
-                    row="data.segmentId",
-                ),
-            ]
-
-
-def test_the_owns_ref_sites_of_pyvelo_read_these_fields() -> None:
-    sites: list[tuple[type[VcoModel], str, str]] = [
-        (CssProviderRef, "logical_id", "logical_id"),
-        (DeviceSegment, "segment", "segment_id"),
-        (BackhaulEdge, "logical_id", "logical_id"),
-    ]
-    for model, name, attribute in sites:
-        owns = get_owns_ref(model.model_fields[name])
-        assert owns is not None, (model.__name__, name)
-        assert owns.attribute == attribute
 
 
 def test_a_subclass_validated_from_data_does_not_read_a_ref_only_key() -> None:
