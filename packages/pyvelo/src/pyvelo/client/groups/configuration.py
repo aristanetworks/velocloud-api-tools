@@ -39,19 +39,10 @@ from pyvelo.client.schemas.profiles import (
     CreateProfile,
     CreateProfileResult,
 )
-from pyvelo.core import RowsModifiedConfirmation, VcoModel
+from pyvelo.core import RowsModifiedConfirmation
 
 if TYPE_CHECKING:
     from pyvelo.core.errors import VcoError
-
-
-class _ConfigurationRows(VcoModel):
-    """A configuration read with its modules.
-
-    Each module row is left as the JSON object it came as.
-    """
-
-    modules: list[dict[str, Any]] | MISSING = MISSING
 
 
 _MODULES: Final = "configuration/getConfigurationModules"
@@ -111,41 +102,23 @@ def _written(
 class ConfigurationGroup(Group):
     """The VCO's ``configuration/`` methods."""
 
-    _module_rows = Call(
-        method="configuration/getConfiguration",
-        request=GetConfiguration,
-        result=_ConfigurationRows,
-        attributes=read("configuration"),
-    )
-
-    _configuration = RootCall(
+    get_configuration = RootCall(
         method="configuration/getConfiguration",
         request=GetConfiguration,
         result=RootModel[dict[str, Any]],
         attributes=read("configuration"),
     )
+    """Read a profile or an Edge's configuration by its ID, as the VCO sent it.
 
-    @helper(_configuration.attributes)
-    async def get_configuration(self, request: GetConfiguration) -> dict[str, Any]:
-        """Read a profile or an Edge's configuration by its ID, as the VCO sent it.
+    Include GetConfigurationWith.MODULES in with_ to have its modules."""
 
-        Include GetConfigurationWith.MODULES in with_ to have its modules.
-        """
-        return await self._configuration.send(request)
-
-    _configuration_modules = RootCall(
+    get_configuration_modules = RootCall(
         attributes=read("configuration"),
         method=_MODULES,
         request=GetConfigurationModules,
         result=RootModel[list[dict[str, Any]]],
     )
-
-    @helper(_configuration_modules.attributes)
-    async def get_configuration_modules(
-        self, request: GetConfigurationModules
-    ) -> list[dict[str, Any]]:
-        """Read the module rows of a profile or an Edge's configuration as stored."""
-        return await self._configuration_modules.send(request)
+    """Read the module rows of a profile or an Edge's configuration as stored."""
 
     get_configuration_module_versions = ListCall(
         attributes=read("configuration"),
@@ -246,21 +219,6 @@ class ConfigurationGroup(Group):
         attributes=OperationAttributes(kind="configuration", effect="create"),
     )
     """Create a new enterprise configuration profile."""
-
-    @helper(_module_rows.attributes)
-    async def get_configuration_rows(
-        self, request: GetConfiguration
-    ) -> list[dict[str, Any]]:
-        """Read raw JSON module rows in one configuration request.
-
-        Include GetConfigurationWith.MODULES in with_ to request them. A
-        configuration without modules yields an empty list.
-
-        The configuration must validate. Individual rows stay unparsed so an
-        unrelated malformed module cannot block the read.
-        """
-        config = await self._module_rows.send(request)
-        return config.modules if config.modules is not MISSING else []
 
     delete_enterprise_profile = Call(
         method="configuration/deleteConfiguration",

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, final
 
 from pydantic import RootModel
 
-from pyvelo.client.attributes import OperationAttributes, helper, read
+from pyvelo.client.attributes import OperationAttributes, read
 from pyvelo.client.endpoints import (
     Call,
     Group,
@@ -56,10 +56,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-class _RawStack(RootModel[list[dict[str, Any]]]):
-    """A configuration stack as the JSON it came as."""
-
-
 def _confirmation(operation: str) -> Callable[[RowsModifiedConfirmation], None]:
     def check(answer: RowsModifiedConfirmation) -> None:
         if answer.error:
@@ -93,37 +89,13 @@ class EdgeGroup(Group):
     )
     """Delete an edge from the enterprise."""
 
-    _edge_configuration_stack = RootCall(
+    get_edge_configuration_stack = RootCall(
         method="edge/getEdgeConfigurationStack",
         request=GetEdgeConfigurationStack,
         attributes=read("configuration"),
         result=RootModel[tuple[dict[str, Any], dict[str, Any]]],
     )
-
-    @helper(_edge_configuration_stack.attributes)
-    async def get_edge_configuration_stack(
-        self, request: GetEdgeConfigurationStack
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Read the Edge's own configuration and its profile's, with their modules."""
-        return await self._edge_configuration_stack.send(request)
-
-    _edge_configuration_stack_rows = Call(
-        method="edge/getEdgeConfigurationStack",
-        request=GetEdgeConfigurationStack,
-        attributes=read("configuration"),
-        result=_RawStack,
-    )
-
-    @helper(_edge_configuration_stack_rows.attributes)
-    async def get_edge_configuration_stack_rows(
-        self, request: GetEdgeConfigurationStack
-    ) -> list[dict[str, Any]]:
-        """The edge's configuration stack, each configuration as the JSON it came as.
-
-        The edge's own configuration comes first, then its profile's, each with
-        its module rows.
-        """
-        return (await self._edge_configuration_stack_rows.send(request)).root
+    """Read the Edge's own configuration and its profile's, with their modules."""
 
     update_edge_attributes = Call(
         method="edge/updateEdgeAttributes",

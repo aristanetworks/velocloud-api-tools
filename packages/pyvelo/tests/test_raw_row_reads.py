@@ -6,7 +6,6 @@ import pytest
 from pydantic import MISSING
 from pyvelo.client import VcoClient
 from pyvelo.client.enums.enterprise import ObjectGroupType
-from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseEdges,
@@ -88,14 +87,6 @@ READS: list[ReadCase] = [
             "_filterSpec": True,
             "filters": {"field": "edgeState", "operator": "is", "value": "CONNECTED"},
         },
-    ),
-    ReadCase(
-        "edge/getEdgeConfigurationStack",
-        ROWS,
-        lambda c, enterprise_id: c.edge.get_edge_configuration_stack_rows(
-            GetEdgeConfigurationStack(edge_id=7, enterprise_id=enterprise_id)
-        ),
-        {"edgeId": 7, "enterpriseId": 1},
     ),
 ]
 

@@ -107,6 +107,8 @@ and `tuple`: pyvelo has no models of what a module holds.
 | `edge.get_edge_configuration_stack` | The edge's own configuration and its profile's, a `tuple` of two |
 | `edge.get_edge_configuration_modules` | What the VCO composes for the edge, a `dict` by module name |
 | `configuration.insert_configuration_module`, `update_configuration_module` | With `return_data`, the module row as stored |
+| `enterprise.get_enterprise_configurations` | The profiles, each a model; its `modules` are the module rows, a `list` |
+| `enterprise.get_enterprise_edge_list` | The edges, each a model; its `wan_links`, where the VCO sends them, are a `dict` |
 
 To read what a tenant's edges are configured to do, use `pyvelo.view`. To change a
 configuration, use `pyvelo.manage`.
