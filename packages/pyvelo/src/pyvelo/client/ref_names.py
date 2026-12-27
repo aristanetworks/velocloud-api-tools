@@ -26,7 +26,8 @@ PROCESSOR_REF_NAMES: Final = frozenset(
 )
 """Ref names the VCO's inline processors manage.
 
-``deviceSettings:vnfs:edge`` is also append-only, and that wins.
+``deviceSettings:vnfs:edge`` is also append-only, so
+``REBUILT_REF_NAMES`` leaves it out.
 """
 
 REBUILDING_MODULES: Final = frozenset({"deviceSettings", "QOS"})

@@ -55,14 +55,6 @@ class Reset(VcoModel):
     affinity: list[str] = Field(default_factory=list)
 
 
-class PairLocal(VcoModel):
-    """What the group ``pair`` stores when it is local: every member, all required."""
-
-    pair_a: Settings
-    pair_b: Settings
-    pair_on: bool
-
-
 class Rule(VcoModel):
     name: str
     action: str = "allow"
@@ -104,10 +96,10 @@ class Mod(Layered[L]):
     pair_on: Annotated[
         Inheritable[bool], ByPresence(), MemberOf("pair"), Default(False)
     ] = Field(default=...)
-    pair: ClassVar[OwnedGroup] = OwnedGroup("pair", anchor="pair_a", bundle=PairLocal)
+    pair: ClassVar[OwnedGroup] = OwnedGroup("pair", anchor="pair_a")
     affinity: Annotated[
         Inheritable[Reset],
-        ByFlag("override", inherit_as=lambda: Reset(override=False)),
+        ByFlag("override"),
         Default(factory=Reset),
     ] = Field(default=...)
     edge_note: EdgeOnly[str] = kind_default("")

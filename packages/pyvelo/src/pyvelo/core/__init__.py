@@ -5,12 +5,10 @@ This package is split into these submodules:
   walk_fields, the walk over the fields of a model and the models below it;
   models_below, can_hold and can_hold_field, what a model class can hold; and
   fill_new_item_ids, which gives a new item the IDs its ``NewItemId`` fields call for
-- model: VcoModel and Layered, the classes every model derives from: the base
-  classes with merge_patch and the named documents
+- model: VcoModel and Layered, the classes every model derives from
 - envelopes: the models API calls share: the JSON-RPC envelope, pages,
   confirmations and filter trees
-- errors: VcoError, the root error, and UnboundError, GroupOwnershipError and
-  DetachedObjectError
+- errors: VcoError, the root error
 - path: Path and Key, the parts of a path into a configuration document, and its
   text form
 - narrowing: the checks that narrow an untyped value to a list, a dict, a mapping,
@@ -21,36 +19,14 @@ This package is split into these submodules:
 - field_kind: the layers (Edge, Profile, Effective, Composed), Kind, FieldKind and
   field_kind, the kind of a field of a layered model
 - identity: NewType ID aliases and identity dataclasses
-- patch: the patch helpers (add, delete, move, at) and PatchError
-- merge: applying a patch to a model, and selecting items of a list
-- validation: how a patched value is validated, and where a validation error is in
-  python names
-- changes: patch_of, the patch that makes a list of changes
-- names: a path and a value as pyvelo shows them: fields by attribute name, each item
-  by the text that names it alone
-- documents: NamedDocumentError, the refusal of a document in attribute names
-- rebase: the three-way JSON engine, which applies the change between two dumps of
-  a model to the document as it was read
-- fixed_list: where a payload changes the fixed part of a FixedList
-- response_check: the comparison of what the VCO stored with what a write meant to
-  change
-- show: how a plan line and a write error show a value
-- owned: Owned, the value an inheritable field holds on the edge layer, its encodings,
-  the ownership intents, and Owner, what an Owned asks of the model that holds it
-- layers: LayeredBase, the carriers of the field kinds, Default, the coupled groups of
-  Owned fields and the binding of an edge layer to its profile layer
+- owned: Owned, the value an inheritable field holds on the edge layer, and its
+  encodings
+- layers: LayeredBase, the carriers of the field kinds, Default, and the coupled
+  groups of Owned fields
 - resolved: Origin and Resolved, a value of the effective view with where it comes from
 - effective: effective_view and effective_dump, which compute and write the view
-- kinds: common_base and shared_fields, what two kinds of an item (members of a union
-  of models) share through their class hierarchy, and changed_kind, an item made
-  another kind with what the two share
-- references: the values that name a member of a set the configuration provides, the
-  check of them, and the patch that takes one out of its list
-- secrets: hide_secrets, which shows a value without its secrets, and restore_secrets,
-  which puts them back where a document holds the mask
+- secrets: hide_secrets, which shows a value without its secrets
 - filters: the common filter and sort form, its builders and parsers
-- mending: the patches that mend an error, as data, and the one that makes a hub a
-  backhaul hub
 - times: whole seconds, hours and days, a time moved to a grid, the current UTC time
   and the refusal of a time with no time zone
 - versions: VcoVersion, the version a VCO reports; FeatureRelease; and Availability,
@@ -68,7 +44,6 @@ from .base import (
     ListKind,
     Tinyint,
     VcoTimestamp,
-    can_hold,
     can_hold_field,
     check_time_is_never,
     field_models,
@@ -82,7 +57,6 @@ from .base import (
     walk_fields,
     wire_name,
 )
-from .documents import NamedDocumentError, NamedDocumentKind
 from .effective import effective_dump, effective_view
 from .envelopes import (
     ApiFilterTree,
@@ -194,7 +168,6 @@ from .identity import (
     HubLogicalId,
     HubName,
     HubService,
-    HubServiceNotFoundError,
     IdentityKey,
     LicenseId,
     LicenseIdentity,
@@ -223,7 +196,6 @@ from .identity import (
     ServiceGroupLogicalId,
     ServiceGroupName,
 )
-from .kinds import changed_kind, common_base, shared_fields
 from .layers import (
     Additive,
     Authority,
@@ -235,43 +207,14 @@ from .layers import (
     OwnedGroup,
     ProfileOnly,
     Unconverted,
-    bind_layers,
     kind_default,
-    layer_for,
     unwrap,
 )
-from .mending import MendingKind, MendingPatch, backhaul_hub_mending
-from .merge import address_path, item_selector, nest_patch, select_items
 from .model import Layered, VcoModel
-from .names import item_part, named_path, named_value, shown_value, vco_keys
 from .owned import ByFlag, ByPresence, Encoding, MemberOf, Owned
-from .patch import (
-    PatchError,
-    PatchErrorKind,
-    add,
-    at,
-    delete,
-    key_selector,
-    move,
-    patch_key,
-    position_of,
-    selector_of,
-)
 from .path import Key, Path, key_text
-from .rebase import item_key_text
-from .references import (
-    Reference,
-    ReferenceFindings,
-    Sets,
-    check_references,
-    provided,
-    reference_text,
-    references,
-    removal_patch,
-    union,
-)
 from .resolved import Origin, Resolved
-from .secrets import HIDDEN, hide_secrets, restore_secrets
+from .secrets import HIDDEN, hide_secrets
 from .times import DAY, HOUR, SECOND, as_utc, ceil_to, floor_to, utc_now
 from .versions import (
     EVERY_VERSION,
@@ -350,7 +293,6 @@ __all__ = [
     "HubName",
     "HubRole",
     "HubService",
-    "HubServiceNotFoundError",
     "IdentityKey",
     "IdentityLookup",
     "Inheritable",
@@ -376,11 +318,7 @@ __all__ = [
     "LinkName",
     "ListKind",
     "MemberOf",
-    "MendingKind",
-    "MendingPatch",
     "NameOf",
-    "NamedDocumentError",
-    "NamedDocumentKind",
     "NetworkServiceIdentity",
     "NetworkServiceLogicalId",
     "NetworkServiceName",
@@ -400,8 +338,6 @@ __all__ = [
     "PaginatedResult",
     "PaginatedVcoModel",
     "PaginationMetadata",
-    "PatchError",
-    "PatchErrorKind",
     "Path",
     "Positional",
     "Profile",
@@ -411,8 +347,6 @@ __all__ = [
     "ProfileOnly",
     "Provides",
     "RefOnly",
-    "Reference",
-    "ReferenceFindings",
     "RefersTo",
     "Resolvable",
     "Resolved",
@@ -430,7 +364,6 @@ __all__ = [
     "ServiceGroupIdentity",
     "ServiceGroupLogicalId",
     "ServiceGroupName",
-    "Sets",
     "Sort",
     "SortKey",
     "SortRef",
@@ -440,20 +373,10 @@ __all__ = [
     "VcoTimestamp",
     "VcoVersion",
     "VcoVersionError",
-    "add",
-    "address_path",
     "as_utc",
-    "at",
-    "backhaul_hub_mending",
-    "bind_layers",
-    "can_hold",
     "can_hold_field",
     "ceil_to",
-    "changed_kind",
-    "check_references",
     "check_time_is_never",
-    "common_base",
-    "delete",
     "effective_dump",
     "effective_view",
     "field_kind",
@@ -477,41 +400,19 @@ __all__ = [
     "is_positional",
     "is_secret",
     "is_server_owned",
-    "item_key_text",
-    "item_part",
-    "item_selector",
     "iter_conditions",
-    "key_selector",
     "key_text",
     "kind_default",
-    "layer_for",
     "list_kind",
     "missing_if_none",
     "missing_or",
     "models_below",
-    "move",
-    "named_path",
-    "named_value",
-    "nest_patch",
     "parse_filter",
     "parse_sort",
-    "patch_key",
-    "position_of",
-    "provided",
     "python_name",
-    "reference_text",
-    "references",
-    "removal_patch",
-    "restore_secrets",
-    "select_items",
-    "selector_of",
-    "shared_fields",
-    "shown_value",
-    "union",
     "unwrap",
     "utc_now",
     "value_or",
-    "vco_keys",
     "walk_fields",
     "wire_name",
 ]

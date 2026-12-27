@@ -49,7 +49,7 @@ def whole(value: object) -> int | None:
 
 
 def same_json(a: object, b: object) -> bool:
-    """Whether *a* and *b* are the same JSON value: how a save compares two values.
+    """Whether *a* and *b* are the same JSON value.
 
     A boolean is the same only as an equal boolean: ``false`` is not ``0`` and
     ``true`` is not ``1``, as for the VCO, which converts neither into the

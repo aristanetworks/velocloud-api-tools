@@ -14,10 +14,7 @@ The canonical entry points are re-exported here for convenience:
 
 from pyvelo.client import (
     ConfigConflictError,
-    DetachedObjectError,
-    GroupOwnershipError,
     LayerUnknownError,
-    UnboundError,
     VcoApiError,
     VcoAuth,
     VcoClient,
@@ -60,9 +57,7 @@ __all__ = [
     # Resolver framework
     "BaseResolver",
     "ConfigConflictError",
-    "DetachedObjectError",
     "EdgeResolver",
-    "GroupOwnershipError",
     "LayerUnknownError",
     "LicenseResolver",
     "LinkResolver",
@@ -74,7 +69,6 @@ __all__ = [
     "SegmentResolver",
     "ServiceGroupResolver",
     # Client
-    "UnboundError",
     "VcoApiError",
     "VcoAuth",
     "VcoClient",

@@ -19,7 +19,7 @@ from pyvelo.core.base import ListKind, list_kind
 from pyvelo.core.field_kind import Edge
 from pyvelo.core.fields import get_key_spec
 
-from .patch_models import Root
+from .list_models import Root
 
 ROOTS = (
     FirewallData[Edge],
@@ -29,9 +29,8 @@ ROOTS = (
     ControlPlaneData,
 )
 
-# Lists of models with neither a KeyField nor Positional(): a patch names their
-# items by position, at(n), and adds under "+". Declaring one (or adding a new
-# list) means changing this set.
+# Lists of models with neither a KeyField nor Positional(). Declaring one (or adding a
+# new list) means changing this set.
 UNDECLARED: frozenset[str] = frozenset(
     {
         "LanNetwork.secondary_ips",

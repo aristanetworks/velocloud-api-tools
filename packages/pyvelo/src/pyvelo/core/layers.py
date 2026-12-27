@@ -1,11 +1,10 @@
 """The carriers of the field kinds, display defaults, and ``LayeredBase``.
 
-Here too are the coupled groups of ``Owned`` fields and the binding of an edge
-layer to its profile layer. Models derive from ``model.Layered``, which is
-``LayeredBase`` as a ``VcoModel``.
+Here too are the coupled groups of ``Owned`` fields. Models derive from
+``model.Layered``, which is ``LayeredBase`` as a ``VcoModel``.
 
 A configuration model has four faces, one per layer: ``Edge`` and ``Profile``
-(what each stores, and the only ones a caller writes), ``Effective`` (what an
+(what each stores), ``Effective`` (what an
 edge shows once its profile is applied; computed) and ``Composed`` (what the
 server returns for an edge; read only). One declaration gives all four::
 
@@ -46,10 +45,8 @@ from typing import (
     Final,
     Generic,
     NamedTuple,
-    Never,
     Self,
     Union,  # pyright: ignore[reportDeprecated]  # the origin of ``T | MISSING``, below
-    cast,
     final,
     get_args,
     get_origin,
@@ -60,27 +57,18 @@ from typing import (
 from pydantic import (
     MISSING,
     AfterValidator,
-    BaseModel,
-    BeforeValidator,
-    Discriminator,
     Field,
     GetCoreSchemaHandler,
     ModelWrapValidatorHandler,
     PlainValidator,
-    PrivateAttr,
-    PydanticUserError,
-    TypeAdapter,
     WrapValidator,
     model_validator,
 )
 from pydantic_core import CoreSchema, core_schema
 
-from pyvelo.core.errors import GroupOwnershipError
-
 from .base import (
     JsonObject,
     VcoModelBase,
-    field_models,
     note_read_copy,
     same_state,
     wire_name,
@@ -98,16 +86,12 @@ from .field_kind import (
     carrier_layer,
     field_kind,
 )
-from .fields import ConfigContext, LevelMarker, get_key_spec, is_server_owned
-from .narrowing import is_dict, is_list
-from .owned import ByFlag, ByPresence, Encoding, MemberOf, Owned, unbound_error
+from .fields import ConfigContext, LevelMarker
+from .owned import ByFlag, ByPresence, Encoding, MemberOf, Owned
 from .owned import unwrap as unwrap  # noqa: PLC0414 (re-exported: it is defined beside Owned, which base imports)
-from .patch import PatchError
-from .path import Path
-from .validation import validate_patched_value
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Mapping
+    from collections.abc import Callable, Mapping
 
     from pydantic.fields import FieldInfo
 
@@ -117,11 +101,6 @@ if TYPE_CHECKING:
 type Layer = type[Edge | Profile | Effective | Composed]
 
 _LAYERS: tuple[type, ...] = (Edge, Profile, Effective, Composed)
-
-
-def layer_for(level: ConfigContext) -> type[Edge | Profile]:
-    """The stored layer a config level reads and writes."""
-    return Edge if level is ConfigContext.EDGE else Profile
 
 
 def _is_layer(value: object) -> bool:
@@ -691,269 +670,15 @@ def profile_stores(model: LayeredBase[Profile], name: str) -> bool:
     return _is_stored(model, name, default)
 
 
-_FIELD_VALIDATOR_MARKERS = {
-    "before": BeforeValidator,
-    "after": AfterValidator,
-    "wrap": WrapValidator,
-    "plain": PlainValidator,
-}
-
-
-@functools.cache
-def inner_adapter(model_cls: type[VcoModelBase], name: str) -> TypeAdapter[object]:
-    """A validator for the value of field *name* of *model_cls*.
-
-    The value is validated as pydantic validates it on parse.
-
-    It validates the type the field holds (``field_kind(...).inner_type``: the
-    field's annotation for a plain field, the type inside its kind for a
-    carrier) with every marker of the field, so value validators
-    (``DefaultingScalar``) and constraints apply to the value itself, with the
-    discriminator of a union, the class's ``@field_validator``s for the field
-    (``"*"`` ones too) applied after the metadata in the order defined, as
-    pydantic does, and the class's config (``use_enum_values`` and the
-    rest). Model validators are not field validation and do not run here. When
-    a model instance is the value, as the merge gives one, the class's
-    ``after`` and ``wrap`` model validators do run on it.
-
-    It reads a value and gives a value: on the edge layer the ``Owned`` around
-    it is not made. Use it with the context ``{"patch": True}``, which stops a
-    defaulting validator from turning a bad value into the default.
-    ``merge_patch`` and ``Owned.set_local`` validate with it, so a patch and
-    ``set_local`` take the same values.
-    """
-    field_info = model_cls.model_fields[name]
-    found = field_kind(field_info)
-    metadata: list[object] = list(found.metadata)
-    if isinstance(field_info.discriminator, str):
-        metadata.append(Discriminator(field_info.discriminator))
-    elif field_info.discriminator is not None:
-        metadata.append(field_info.discriminator)
-    for decorator in model_cls.__pydantic_decorators__.field_validators.values():
-        info = decorator.info
-        if name in info.fields or "*" in info.fields:
-            metadata.append(_FIELD_VALIDATOR_MARKERS[info.mode](decorator.func))
-    annotation: object = (
-        Annotated[found.inner_type, *metadata] if metadata else found.inner_type
-    )
-    try:
-        return TypeAdapter[object](annotation, config=model_cls.model_config)  # pyright: ignore[reportArgumentType]
-    except PydanticUserError as exc:
-        # A model type has its own config, and TypeAdapter refuses another.
-        if exc.code != "type-adapter-config-unused":
-            raise
-        return TypeAdapter[object](annotation)  # pyright: ignore[reportArgumentType]
-
-
-class Binding:
-    """The profile-layer model an edge-layer model inherits from, or ``None``.
-
-    ``None`` when it has no counterpart.
-
-    ``bind_layers`` sets one on each model it reaches. A deep copy keeps it
-    and shares the profile: the copy inherits from the same profile.
-    """
-
-    __slots__: ClassVar[tuple[str, ...]] = ("parent",)
-    parent: LayeredBase[Profile] | None
-
-    def __init__(self, parent: LayeredBase[Profile] | None) -> None:
-        """*parent* is the profile-layer model, or ``None`` when there is none."""
-        self.parent = parent
-
-    def __deepcopy__(self, memo: dict[int, Any]) -> Self:
-        """The binding itself: a deep copy inherits from the same profile."""
-        return self
-
-    def __copy__(self) -> Self:
-        """The binding itself, as a deep copy keeps it."""
-        return self
-
-
-def as_stored(value: object) -> object:
-    """*value* as a stored one: a model has every field set, recursively.
-
-    It has them set as a model read from its own JSON has.
-
-    A display default is built from the model's defaults, so most of its
-    fields are not *set*, and a dump that leaves out what was never set would
-    write ``{}``. Once the edge stores the value, each of its fields is the
-    edge's. A value that is not a model is returned as it is.
-    """
-    if isinstance(value, BaseModel):
-        dumped = TypeAdapter(object).dump_python(value, mode="json", by_alias=True)
-        return type(value).model_validate(dumped)
-    return value
-
-
-def _stored_default(value: object) -> object:
-    """A copy of *value*, a display default, as the edge stores it once it is local."""
-    return clear_server_owned(as_stored(copy.deepcopy(value)))
-
-
-def clear_server_owned(value: object) -> object:
-    """*value*, a copy the caller owns, with every ``ServerOwned`` field cleared.
-
-    That is every such field of every model inside it.
-
-    A field the VCO assigns (a rule's ``ruleLogicalId``) holds an ID that
-    belongs to the profile's object, not to the copy the edge makes of it, so
-    the copy carries none: the field becomes ``MISSING`` where its type
-    accepts that, else its default. The type is the one the field's kind holds
-    (``field_kind.field_kind``), not the carrier. Models, list items, dict values
-    and what an ``Owned`` stores are walked; *value* is changed in place and
-    returned.
-    """
-    if isinstance(value, BaseModel):
-        cls = type(value)
-        for name, info in cls.model_fields.items():
-            if is_server_owned(info):
-                if MISSING in get_args(field_kind(info).inner_type):
-                    cleared: object = MISSING
-                else:
-                    cleared = info.get_default(call_default_factory=True)
-                object.__setattr__(value, name, cleared)
-                value.__pydantic_fields_set__.discard(name)
-            else:
-                _ = clear_server_owned(unwrap(getattr(value, name, None)))
-    elif isinstance(value, list):
-        for item in cast("list[object]", value):
-            _ = clear_server_owned(item)
-    elif isinstance(value, dict):
-        for item in cast("dict[object, object]", value).values():
-            _ = clear_server_owned(item)
-    return value
-
-
-def _key(owner: LayeredBase[Edge], field: str) -> str:
-
-    return wire_name(type(owner), field)
-
-
-def _null_is_inherit(owner: LayeredBase[Edge], field: str) -> PatchError:
-    key = _key(owner, field)
-    return PatchError(
-        f"null is not a local value of {key}: a null at this key means the edge "
-        f"inherits it, so nothing would be overridden; call .{field}.inherit() "
-        f'or send {{"{key}": null}} to inherit, or give a value',
-        Path((field,)),
-        "null",
-    )
-
-
-def _validate_inner(owner: LayeredBase[Edge], field: str, value: object) -> object:
-    """*value* validated as the inner type of *field* of *owner*.
-
-    It is validated as ``merge_patch`` validates a patched value.
-
-    ``validate_patched_value`` does it, so a refusal is the one a patch of the
-    field gives: the same ``PatchError``, at the python name of the field.
-    """
-    cls = type(owner)
-    return validate_patched_value(
-        inner_adapter(cls, field),
-        value,
-        field_models(cls.model_fields[field]),
-        Path((field,)),
-    )
-
-
-def _group_name(owner: LayeredBase[Edge], field: str) -> str | None:
-
-    info = type(owner).model_fields[field]
-    return next(
-        (m.group for m in field_kind(info).metadata if isinstance(m, MemberOf)), None
-    )
-
-
-def group_of(owner: LayeredBase[Edge], field: str) -> OwnedGroup | None:
-    """The coupled group that field *field* of *owner* is a member of, or ``None``."""
-    return groups_of(type(owner)).get(_group_name(owner, field) or "")
-
-
-def _refuse_member(
-    owner: LayeredBase[Edge], field: str, group: OwnedGroup, intent: str
-) -> None:
-    cls = type(owner)
-    handle = f"{group.attribute}"
-    anchor_key = _key(owner, group.anchor)
-    where = f"{cls.__name__}.{field}"
-    if intent == "inherit":
-        message = (
-            f'{where} is a member of the group "{group.name}", whose members '
-            "change ownership together: a group with some members inherited "
-            "and others local is a state the VCO UI does not recognize. "
-            f"Inherit the whole group with .{handle}.inherit(), or in a patch "
-            f'send {{"{anchor_key}": null}}'
-        )
-    else:
-        member_key = _key(owner, field)
-        message = (
-            f'{where} is a member of the group "{group.name}", which the edge '
-            "inherits, and a group with some members inherited and others "
-            "local is a state the VCO UI does not recognize, so "
-        )
-        if intent == "set_local":
-            message += (
-                "setting one member would leave the others behind. Make the "
-                f"group local first, with .{handle}.set_local(bundle) or "
-                f".{handle}.localize(), or in a patch send the member "
-                f'alone, {{"{member_key}": <value>}}, which copies the '
-                "group from the profile and then sets that member"
-            )
-        else:
-            message += (
-                "localizing one member would leave the others behind. "
-                f"Localize the whole group with .{handle}.localize(), or in a "
-                f'patch send the member alone, {{"{member_key}": <value>}}, '
-                "which copies the group from the profile and then sets "
-                "that member"
-            )
-    raise GroupOwnershipError(message, group=group.name, field=field)
-
-
-def _refuse_null_member(
-    owner: LayeredBase[Edge], field: str, group: OwnedGroup
-) -> Never:
-    where = f"{type(owner).__name__}.{field}"
-    message = (
-        f'{where} is a member of the group "{group.name}", and neither the profile '
-        "nor the field's default gives it a value. A null cannot be the edge's own "
-        "value, so this member cannot be copied in as local, and a group with some "
-        "members inherited and others local is a state the VCO UI does not "
-        "recognize. Nothing was changed. Give the profile a value first, with a "
-        f'patch to the profile\'s module, {{"{_key(owner, field)}": <value>}}, and '
-        "make the group local then"
-    )
-    if field == group.anchor:
-        # The group is local when its anchor is, so no edge patch can give the
-        # anchor a value while the group is inherited.
-        message += (
-            "; this member is the group's anchor, so a patch to the edge cannot "
-            "give it a value while the group is inherited"
-        )
-    else:
-        members = ", ".join(
-            f'"{_key(owner, name)}": ...' for name in group.members(type(owner))
-        )
-        message += (
-            "; or send one patch that gives every member of the group a value: "
-            f"{{{members}}}"
-        )
-    raise GroupOwnershipError(message, group=group.name, field=field)
-
-
 class OwnedGroup:
     """Declares a coupled group on a ``Layered`` class.
 
     The members of a group change ownership together.
 
     A class variable: ``stateful: ClassVar[OwnedGroup] = OwnedGroup("stateful",
-    anchor="stateful_firewall_settings", bundle=StatefulLocal)``. Its members
+    anchor="stateful_firewall_settings")``. Its members
     are the ``Inheritable`` fields marked ``MemberOf("stateful")``, ``anchor``
-    among them: the group is local when the anchor is. *bundle* is a model
-    with a required field for each member (and no other), what ``set_local``
-    of the group takes.
+    among them: the group is local when the anchor is.
 
     On an edge-layer instance the attribute is the group's handle
     (``GroupHandle``); on any other layer it does not exist, as the members
@@ -961,15 +686,14 @@ class OwnedGroup:
     created.
     """
 
-    def __init__(self, name: str, *, anchor: str, bundle: type[VcoModelBase]) -> None:
-        """The group *name*, its *anchor* member and its *bundle* model."""
+    def __init__(self, name: str, *, anchor: str) -> None:
+        """The group *name* and its *anchor* member."""
         self.name: str = name
         self.anchor: str = anchor
-        self.bundle: type[VcoModelBase] = bundle
         self.attribute: str = name
 
     def __set_name__(self, owner: type, name: str) -> None:
-        """Keep the class attribute's name, which the handle's messages use."""
+        """Keep the class attribute's name, which a refusal names."""
         self.attribute = name
 
     @overload
@@ -1045,7 +769,7 @@ def check_groups(cls: type[LayeredBase[Any]]) -> None:
                     f"{cls.__name__}.{name}: MemberOf({marker.group!r}) names a "
                     "group the class does not declare; declare it with "
                     f"{marker.group}: ClassVar[OwnedGroup] = "
-                    f'OwnedGroup("{marker.group}", anchor=..., bundle=...)'
+                    f'OwnedGroup("{marker.group}", anchor=...)'
                 )
             members[marker.group].append(name)
     for group in groups.values():
@@ -1057,224 +781,21 @@ def check_groups(cls: type[LayeredBase[Any]]) -> None:
                 f"{group.name!r} is not an Inheritable field marked "
                 f"MemberOf({group.name!r}); the anchor is one of the members"
             )
-        bundle_fields = set(group.bundle.model_fields)
-        if bundle_fields != set(named):
-            missing = sorted(set(named) - bundle_fields)
-            extra = sorted(bundle_fields - set(named))
-            raise TypeError(
-                f"{cls.__name__}: the bundle {group.bundle.__name__} of the group "
-                f"{group.name!r} has the fields of its members and no others"
-                + (f"; it lacks {missing}" if missing else "")
-                + (f"; it has {extra} too" if extra else "")
-            )
 
 
 class GroupHandle:
-    """The coupled group *group* of one edge-layer model.
-
-    It has ``is_local``, ``inherit``, ``set_local`` and ``localize`` for every member at
-    once.
-    """
+    """The coupled group *group* of one edge-layer model: whether it is local."""
 
     def __init__(self, group: OwnedGroup, owner: LayeredBase[Edge]) -> None:
         """The handle of *group* on the edge-layer model *owner*."""
         self._group: OwnedGroup = group
         self._owner: LayeredBase[Edge] = owner
 
-    def _members(self) -> list[Owned[Any]]:
-        names = self._group.members(type(self._owner))
-        return [getattr(self._owner, name) for name in names]
-
-    def _check(self, intent: str) -> None:
-        self._owner.check_not_detached(f"{self._group.attribute}.{intent}()")
-
     @property
     def is_local(self) -> bool:
         """Whether the group is local: its anchor member is."""
         anchor: Owned[Any] = getattr(self._owner, self._group.anchor)
         return anchor.is_local
-
-    def inherit(self) -> None:
-        """Inherit every member: the edge stores none of them."""
-        self._check("inherit")
-        for owned in self._members():
-            owned._inherit()  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
-
-    def set_local(self, bundle: VcoModelBase) -> None:
-        """Make every member local, each from the field of *bundle* that has its name.
-
-        *bundle* is an instance of the group's bundle model.
-
-        Every member is validated before any is changed.
-        """
-        self._check("set_local")
-        if not isinstance(bundle, self._group.bundle):
-            raise TypeError(
-                f"{self._group.attribute}.set_local takes a "
-                f"{self._group.bundle.__name__} with every member of the group, "
-                f"not a {type(bundle).__name__}; "
-                "a text-driven caller sends every member in a patch: "
-                "{"
-                + ", ".join(
-                    f'"{_key(self._owner, name)}": ...'
-                    for name in self._group.members(type(self._owner))
-                )
-                + "}"
-            )
-        members = self._group.members(type(self._owner))
-        values = {
-            name: getattr(self._owner, name)._local_value(getattr(bundle, name))
-            for name in members
-        }
-        for name, value in values.items():
-            getattr(self._owner, name).stored = value
-
-    def localize(self, *, given: Collection[str] = ()) -> None:
-        """Make every member local, copied from the profile.
-
-        One that is local already is kept, and so is a ``presence_wins`` object the edge
-        stores with its flag off (``Owned.localize``). A member the profile holds
-        ``null`` for starts from the field's display default, as one the profile does
-        not store does.
-
-        The members are edited through their own ``Owned``
-        (``fw.stateful_firewall_settings.local.udp_flow_timeout = 600``). It
-        raises ``UnboundError`` when a member has to be copied from the profile
-        and the object did not come from a loaded state, and
-        ``GroupOwnershipError`` when a member gets ``null`` from the profile and
-        from its default, as a ``null`` cannot be local; no member is changed
-        then.
-
-        *given* names the members (python names) the caller sets next: one of them
-        that has no value is left inherited for the caller to set, not refused. A
-        patch that gives every member a value passes them, so it makes such a group
-        local on the edge alone. The anchor is refused all the same: left inherited,
-        it would keep the group inherited, and then the patch could not set it.
-        """
-        self._check("localize")
-        owned = self._members()
-        values = [
-            None if o.is_local else self._localize_value(o, given=given) for o in owned
-        ]
-        for member, value in zip(owned, values, strict=True):
-            if value is not None:
-                member._store_copy(value)  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
-
-    def _localize_value(self, owned: Owned[Any], *, given: Collection[str]) -> object:
-        """What ``localize`` stores for the member *owned*, which is not local.
-
-        That is its ``_localize_source``, else the field's display default. When both
-        are ``null`` it is ``None`` for a member in *given* that is not the anchor, and
-        raises ``GroupOwnershipError`` for any other.
-        """
-        value = owned._localize_source()  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
-        if value is not None:
-            return value
-        field = owned._field  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
-        value = _stored_default(display_default(type(self._owner).model_fields[field]))
-        if value is None and (field not in given or field == self._group.anchor):
-            _refuse_null_member(self._owner, field, self._group)
-        return value
-
-
-def bind_layers(edge: LayeredBase[Edge], profile: LayeredBase[Profile] | None) -> None:
-    """Link an edge-layer model to the profile-layer model it inherits from.
-
-    The models below each are linked to theirs.
-
-    ``Owned.localize`` and a group's ``localize`` copy from the profile, which
-    they find through this. The roots are bound to each other. Below them, a
-    ``Layered`` field is bound to the profile's field of that name, and the
-    items of a keyed list of ``Layered`` models to the profile's item with the
-    same alt key (the stable ID of a segment, ``segment.segment_id``), or the
-    same key where the list has no alt key. A model with no counterpart is
-    bound to no profile, and ``localize`` gives it the display default. A list
-    without a ``KeyField`` is not bound. An item added to a keyed list after
-    binding is bound by ``bind_new_item`` (``get_or_create_segment(owner=)``,
-    which a module's ``segment()`` calls, does so for the placeholder it adds);
-    one added any other way is not bound until this runs again.
-
-    *profile* is ``None`` for an edge with no profile: every model is bound to
-    nothing.
-    """
-    if type(edge).layer() is not Edge:
-        raise TypeError(
-            "bind_layers links an edge layer, Data[Edge], to its profile layer, "
-            f"Data[Profile]; got {type(edge).__name__}"
-        )
-    edge._binding = Binding(profile)  # pyright: ignore[reportPrivateUsage]  # the binding is set and read here for Layered
-    for name, info in type(edge).model_fields.items():
-        if field_kind(info).kind is not Kind.STRUCTURAL:
-            continue
-        value: object = getattr(edge, name)
-        other: object = getattr(profile, name, None) if profile is not None else None
-        if isinstance(value, LayeredBase):
-            bind_layers(
-                cast("LayeredBase[Edge]", value),
-                next(iter(_profile_models(other)), None),
-            )
-        elif isinstance(value, list):
-            items = [
-                cast("LayeredBase[Edge]", item)
-                for item in cast("list[object]", value)
-                if isinstance(item, LayeredBase)
-            ]
-            spec = get_key_spec(info)
-            if not items or spec is None:
-                continue
-            counterparts = {
-                item_identity(model, spec.paths, spec.alt): model
-                for model in _profile_models(other)
-            }
-            for item in items:
-                bind_layers(
-                    item, counterparts.get(item_identity(item, spec.paths, spec.alt))
-                )
-
-
-def bind_new_item(
-    owner: LayeredBase[Edge], field: str, item: LayeredBase[Edge]
-) -> None:
-    """Bind *item* to the profile's entry with the same identity.
-
-    *item* is an entry just added to *owner*'s keyed list *field*.
-
-    ``bind_layers`` binds the entries a list holds when it runs; an entry added
-    after that is bound here, so ``localize`` in it copies from the profile's
-    entry (matched as ``bind_layers`` matches: the alt key, else the key), or
-    gives the display default when the profile has none. When *owner* is not
-    bound, nothing is done: *item* is as unbound as *owner*, and ``localize``
-    in it raises ``UnboundError``.
-    """
-    binding = owner._binding  # pyright: ignore[reportPrivateUsage]  # the binding is set and read here for Layered
-    if binding is None:
-        return
-    spec = get_key_spec(type(owner).model_fields[field])
-    counterpart: LayeredBase[Profile] | None = None
-    if spec is not None and binding.parent is not None:
-        identity = item_identity(item, spec.paths, spec.alt)
-        counterpart = next(
-            (
-                model
-                for model in _profile_models(getattr(binding.parent, field, None))
-                if item_identity(model, spec.paths, spec.alt) == identity
-            ),
-            None,
-        )
-    bind_layers(item, counterpart)
-
-
-def _profile_models(value: object) -> list[LayeredBase[Profile]]:
-    """The ``Layered`` models in *value*.
-
-    That is the model itself, or those among the items of a list.
-    """
-    items = cast("list[object]", value) if isinstance(value, list) else [value]
-    return [
-        cast("LayeredBase[Profile]", item)
-        for item in items
-        if isinstance(item, LayeredBase)
-    ]
 
 
 def item_identity(
@@ -1299,108 +820,13 @@ def item_value_at(item: object, path: str) -> object:
     return value
 
 
-@dataclass(frozen=True)
-class UnflaggedInUse:
-    """An object stored at a ``presence_wins`` field with its flag off.
-
-    ``unflagged_in_use_at`` returns these.
-    """
-
-    steps: tuple[tuple[str, str | None], ...]
-    """The route to the field in wire keys: each step is a key and, when it
-    names a keyed list, the key of the item the route goes into."""
-    flag: str
-    """The wire key of the flag inside the object."""
-
-
-def _wire_value(model: type[VcoModelBase], item: object, path: str) -> object:
-    """The value at the python-name *path* below *item*; None when a step is absent.
-
-    *item* is a raw dict of *model*, read under wire keys.
-    """
-    value: object = item
-    current: type[VcoModelBase] | None = model
-    for name in path.split("."):
-        if current is None or not is_dict(value) or name not in current.model_fields:
-            return None
-        value = value.get(wire_name(current, name))
-        found = field_models(current.model_fields[name])
-        current = found[0] if found else None
-    return value
-
-
-def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
-    model: type[LayeredBase[Any]], data: Mapping[str, object]
-) -> list[UnflaggedInUse]:
-    """Every object in raw *data* that the backend uses although its flag is off.
-
-    *data* is read as *model*'s wire keys. A field declared
-    ``ByFlag(..., presence_wins=True)`` is read by the backend composer
-    whenever the edge stores the object, so an object that is present, not
-    ``null``, and has its flag absent or false, is the one the edge runs with
-    although ``is_local`` reads False. It walks structural ``Layered`` fields
-    and keyed lists of ``Layered`` items, an item by its key or else its alt
-    key; an item with neither is not walked. The plan names each place found
-    in its ``flag_off_in_use`` warning.
-    """
-    found: list[UnflaggedInUse] = []
-
-    def walk(  # noqa: C901, PLR0912 (existing: split it when it next changes)
-        cls: type[LayeredBase[Any]],
-        raw: Mapping[object, object],
-        above: tuple[tuple[str, str | None], ...],
-    ) -> None:
-        for name, info in cls.model_fields.items():
-            kind = field_kind(info)
-            key = wire_name(cls, name)
-            value = raw.get(key)
-            if value is None:
-                continue
-            if kind.kind is Kind.INHERITABLE:
-                encoding = kind.encoding
-                if not (isinstance(encoding, ByFlag) and encoding.presence_wins):
-                    continue
-                if not is_dict(value):
-                    continue
-                inner = kind.inner_type
-                flag = (
-                    wire_name(inner, encoding.flag)
-                    if isinstance(inner, type) and hasattr(inner, "model_fields")
-                    else encoding.flag
-                )
-                if not value.get(flag):
-                    found.append(UnflaggedInUse((*above, (key, None)), flag))
-            elif kind.kind is Kind.STRUCTURAL:
-                nested = [m for m in field_models(info) if issubclass(m, LayeredBase)]
-                if not nested:
-                    continue
-                if is_dict(value):
-                    walk(nested[0], value, (*above, (key, None)))
-                elif is_list(value):
-                    spec = get_key_spec(info)
-                    if spec is None:
-                        continue
-                    for entry in value:
-                        if not is_dict(entry):
-                            continue
-                        identity = _wire_value(nested[0], entry, spec.paths[0])
-                        if identity is None and spec.alt is not None:
-                            identity = _wire_value(nested[0], entry, spec.alt)
-                        if identity is None:
-                            continue
-                        walk(nested[0], entry, (*above, (key, str(identity))))
-
-    walk(model, cast("Mapping[object, object]", data), ())
-    return found
-
-
 # ---------------------------------------------------------------------------
 # LayeredBase
 # ---------------------------------------------------------------------------
 
 _READ_ONLY_MESSAGE = (
     "{model}.{name}: this is the {layer} layer, which is computed or read from the "
-    "server and not edited; edit state.edge or state.profile"
+    "server and not edited"
 )
 
 
@@ -1423,7 +849,7 @@ def _refuse_validators_after_the_kind(cls: type[VcoModelBase], name: str) -> Non
     field's own ``Annotated`` (``AfterValidator``, ``WrapValidator``,
     ``PlainValidator``), outside the field's type, so on an edge parse one of
     those would be given the ``Owned`` and everywhere else (profile, composed,
-    ``set_local``, a patch) the value. A ``before`` one, ``BeforeValidator``
+    effective) the value. A ``before`` one, ``BeforeValidator``
     included, runs ahead of the kind on the raw value on every path, and is
     allowed.
     """
@@ -1470,12 +896,6 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
     on the value; a ``before`` validator is allowed.
     """
 
-    _binding: Binding | None = PrivateAttr(default=None)
-    """The profile layer this edge-layer model inherits from; ``None`` until bound.
-
-    ``bind_layers`` sets it.
-    """
-
     @classmethod
     @functools.cache
     def layer(cls) -> Layer:
@@ -1515,8 +935,8 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
             raise TypeError(
                 f"{cls.__name__}: the effective view is computed from an edge layer "
                 "and a profile layer, not validated from data: validate "
-                f"{base.__name__}[Edge] or {base.__name__}[Profile], and read "
-                "state.effective for the view"
+                f"{base.__name__}[Edge] and {base.__name__}[Profile], and compute the "
+                "view with effective_view"
             )
         model = handler(data)
         # A field of the other layer holds MISSING, whatever its default says.
@@ -1527,51 +947,14 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
         return model
 
     def _attach_owned(self) -> None:
-        """Tell each ``Owned`` this edge-layer model holds where it belongs.
-
-        Each is made to know the model and the field it belongs to.
-        """
+        """Tell each ``Owned`` this edge-layer model holds its field and encoding."""
         cls = type(self)
         if cls.layer() is not Edge:
             return
         for name, encoding in cls._owned_encodings().items():
             owned: object = self.__dict__.get(name)
             if isinstance(owned, Owned):
-                owned._attach(self, name, encoding)  # pyright: ignore[reportArgumentType, reportPrivateUsage]
-
-    def _refuse_intent(self: LayeredBase[Edge], field: str, intent: str) -> None:
-        """Raise if *intent* on *field* would leave its coupled group half inherited."""
-        found = group_of(self, field)
-        if found is None:
-            return
-        if intent == "inherit" or not found.handle(self).is_local:
-            _refuse_member(self, field, found, intent)
-
-    def _validated_local(self: LayeredBase[Edge], field: str, value: object) -> object:
-        """*value* validated as the type of *field*; ``PatchError`` for ``None``."""
-        if value is None:
-            raise _null_is_inherit(self, field)
-        return _validate_inner(self, field, value)
-
-    def _parent_value(self: LayeredBase[Edge], field: str) -> object:
-        """A deep copy of what the profile gives *field*, or the display default.
-
-        ``UnboundError`` if unbound.
-        """
-        binding = self._binding
-        if binding is None:
-            raise unbound_error(f"{type(self).__name__}.{field}", _key(self, field))
-        info = type(self).model_fields[field]
-        parent = binding.parent
-        if parent is None or not profile_stores(parent, field):
-            # What the profile does not store is its display default, built
-            # from the model's defaults with most fields unset; once the edge
-            # stores it, each of them is the edge's.
-            value: object = (
-                display_default(info) if parent is None else getattr(parent, field)
-            )
-            return _stored_default(value)
-        return clear_server_owned(copy.deepcopy(getattr(parent, field)))
+                owned._attach(name, encoding)  # pyright: ignore[reportArgumentType, reportPrivateUsage]
 
     @classmethod
     @override
@@ -1598,9 +981,7 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
     def __copy__(self) -> Self:
         # model_copy() (with or without update=) and copy.copy come here. The
         # copy gets an Owned of its own for each field, holding the same stored
-        # object, so an intent on the copy leaves the original as it was. Written
-        # past __setattr__: an assignment would be refused on a detached copy,
-        # and pydantic's would validate. The binding is private, so it is copied.
+        # object. Written past __setattr__, which refuses an assignment.
         copied = super().__copy__()
         for name in type(self)._owned_encodings():
             owned: object = copied.__dict__.get(name)
@@ -1611,8 +992,7 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
 
     @override
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
-        # The copy's Owned values are copies without an owner (the binding is
-        # shared, not copied); the copy attaches them to itself.
+        # The copy's Owned values belong to no model until it attaches them.
         copied = super().__deepcopy__(memo)
         copied._attach_owned()
         return copied
@@ -1701,14 +1081,10 @@ class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrai
                 )
             )
         if layer is Edge and name in cls._owned_fields():
-            key = wire_name(cls, name)
             raise TypeError(
                 f"{cls.__name__}.{name}: the edge layer holds who owns this "
-                "value, and assigning a plain value would lose that. Use "
-                f".{name}.set_local(value) to override the profile, "
-                f".{name}.inherit() to inherit it, .{name}.localize() to "
-                "copy the profile's value in and edit it; in a patch, "
-                f'{{"{key}": <value>}} overrides and {{"{key}": null}} inherits'
+                "value, and assigning a plain value would lose that. To change "
+                "a configuration, use pyvelo.manage"
             )
 
     @override

@@ -9,22 +9,18 @@ for an entity, using plain int/uuid.UUID types.
 """
 
 import difflib
-import json
 import re
 import types
 import typing
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
-    Final,
     Literal,
     NewType,
-    Self,
     cast,
     override,
 )
@@ -32,10 +28,6 @@ from typing import (
 from pydantic import BeforeValidator, PlainSerializer
 
 from pyvelo.core.enums import ModelNumber, NetworkSegmentType
-from pyvelo.core.mending import backhaul_hub_mending
-
-if TYPE_CHECKING:
-    from pyvelo.core.path import Path
 
 
 class ResolutionError(KeyError):
@@ -44,9 +36,7 @@ class ResolutionError(KeyError):
     It is a ``KeyError``, so a caller that catches a missing key catches it.
     *identity_type* is the identity class looked up. *candidates* holds the
     names the message lists: the close matches, or, when none is close, the
-    available names (at most 20). *path* is the field the lookup was for, when
-    it was for a field of a patch or a plan, else ``None``; *wanted* is the type
-    of service a provider field takes, else ``None``.
+    available names (at most 20).
 
     Like the client errors, it is pickled and copied from its class, its
     ``args`` and its attributes (notes included), not by calling the
@@ -54,51 +44,19 @@ class ResolutionError(KeyError):
     ``__context__`` and the traceback are not carried.
     """
 
-    def __init__(  # noqa: PLR0913 (each is an attribute of the error, by keyword)
+    def __init__(
         self,
         *,
         name: str,
         identity_type: type,
         candidates: list[str],
         message: str | None = None,
-        path: "Path | None" = None,
-        wanted: str | None = None,
     ) -> None:
         """*message* replaces the default, which names *name* and lists *candidates*."""
         self.name: str = name
         self.identity_type: type = identity_type
         self.candidates: list[str] = candidates
-        self.path: Path | None = path
-        self.wanted: str | None = wanted
         super().__init__(message or self._default_message())
-
-    def locate(self, path: "Path") -> None:
-        """Set *path* as the field the lookup was for, and put it before the message.
-
-        An error that has a path already keeps it and its message.
-        """
-        if self.path is not None:
-            return
-        self.path = path
-        self.args: tuple[Any, ...] = (f"{path}: {self.args[0]}", *self.args[1:])
-
-    def under(self, parent: "Path") -> Self:
-        """Put *parent* before the path of an error that has one, and return it.
-
-        The path becomes *parent* joined with the path it had, and a message that
-        starts with the old path starts with the full one instead. An error with
-        no path is left as it is: it was not raised for a field.
-        """
-        if self.path is None:
-            return self
-        old = self.path
-        full = type(old)((*parent.parts, *old.parts))
-        self.path = full
-        message = str(self.args[0])
-        if message.startswith(old):
-            message = f"{full}{message.removeprefix(old)}"
-        self.args = (message, *self.args[1:])
-        return self
 
     @override
     def __reduce__(self) -> tuple[Any, ...]:
@@ -138,12 +96,11 @@ _MAX_AVAILABLE_SHOWN = 20
 """How many of the available names an unknown-name error lists, at most."""
 
 
-def resolution_error(  # noqa: PLR0913 (the matching knobs are keyword-only)
+def resolution_error(
     identity_type: type,
     name: str,
     available: Iterable[str],
     *,
-    wanted: str | None = None,
     n: int = 5,
     cutoff: float = 0.6,
 ) -> ResolutionError:
@@ -152,8 +109,7 @@ def resolution_error(  # noqa: PLR0913 (the matching knobs are keyword-only)
     Its message suggests the close matches of *available* (by
     ``difflib.get_close_matches``, ignoring case), else lists the available
     names, the first 20 of them in order; ``candidates`` holds the names it
-    shows. With *wanted*, the field takes a service of that type, *available*
-    holds the names of that type, and the message says so.
+    shows.
     """
     available_list = sorted(available)
     label = entity_label(identity_type)
@@ -165,30 +121,22 @@ def resolution_error(  # noqa: PLR0913 (the matching knobs are keyword-only)
     )
     close = [lower_map[s] for s in suggestions]
     listed = available_list[:_MAX_AVAILABLE_SHOWN]
-    heading = "Available" if wanted is None else "Of that type"
-
-    if wanted is None:
-        parts = [f"Unknown {label}: {name!r}."]
-    else:
-        parts = [f"Unknown {label} of type {wanted!r}: {name!r}."]
+    parts = [f"Unknown {label}: {name!r}."]
     if close:
         formatted = "\n".join(f"  - {s}" for s in close)
         parts.append(f"Did you mean:\n{formatted}")
-    elif wanted is not None and not available_list:
-        parts.append(f"The enterprise has no {label} of type {wanted!r}.")
     elif len(available_list) > _MAX_AVAILABLE_SHOWN:
         parts.append(
-            f"{heading} ({len(available_list)} total, "
+            f"Available ({len(available_list)} total, "
             f"showing first {_MAX_AVAILABLE_SHOWN}): {', '.join(listed)}"
         )
     else:
-        parts.append(f"{heading}: {', '.join(listed)}")
+        parts.append(f"Available: {', '.join(listed)}")
     return ResolutionError(
         name=name,
         identity_type=identity_type,
         candidates=close or listed,
         message="\n".join(parts),
-        wanted=wanted,
     )
 
 
@@ -676,20 +624,6 @@ class NetworkServiceIdentity:
     type_: str
 
 
-SERVICE_TYPES: Final[Mapping[str, str]] = {
-    "deviceSettings:dns:primaryProvider": "dns",
-    "deviceSettings:dns:backupProvider": "dns",
-    "deviceSettings:authentication": "authentication",
-    "deviceSettings:css:provider": "cloudSecurityService",
-}
-"""The type of network service each provider ref names, a tag of
-``EnterpriseServiceType``.
-
-A new row of one of these names whose service is of another type is refused:
-the VCO would store a row that names a service the field cannot use.
-"""
-
-
 @dataclass(frozen=True)
 class NetworkServiceName(IdentityKey[NetworkServiceIdentity]):
     """The key of a network service by its name."""
@@ -765,55 +699,3 @@ class HubService:
     segment_object_id: int | None
     kind: Literal["edge", "cluster"]
     name: str
-
-
-class HubServiceNotFoundError(ResolutionError):
-    """A QoS rule names a hub that has no service for its profile and segment.
-
-    The row that goes with the rule's hub points at the hub's service for the
-    profile and segment, and only a role call makes one (a save of the
-    profile's device settings that adds the hub to the segment's lists does).
-    *hub* is the hub's name, else its logical ID; *segment* the segment's name
-    and *path* the entry of the rule. It is a ``ResolutionError`` and pickles
-    and copies as one does, with its three attributes.
-    """
-
-    def __init__(
-        self, *, hub: str, segment: str, path: "Path", message: str | None = None
-    ) -> None:
-        """*message* replaces the default.
-
-        The default says to save the hub first and gives the patch that adds it to the
-        segment's Branch-to-Hub list.
-        """
-        self.hub: str = hub
-        self.segment: str = segment
-        super().__init__(
-            name=hub,
-            identity_type=HubService,
-            candidates=[],
-            message=message or self._service_message(path),
-            path=path,
-        )
-
-    def _service_message(self, path: "Path") -> str:
-        # *hub* is the hub's name, else its logical ID.
-        try:
-            _ = uuid.UUID(self.hub)
-            by_logical_id = True
-        except ValueError:
-            by_logical_id = False
-        patch = backhaul_hub_mending(
-            self.segment, self.hub, by_logical_id=by_logical_id
-        ).patch
-        return (
-            f"{path} names the hub {self.hub!r}, which has no service for "
-            f"this profile in the segment {self.segment!r}, so the row that "
-            "goes with the rule cannot be added: the VCO would store a row "
-            "that points at nothing. A hub gets its service when a save of "
-            "the profile's device settings adds it to the segment's "
-            "Branch-to-Hub list, and a rule's hub is in the segment's backhaul "
-            "list too, so save the hub first and the rule after. If the hub is "
-            f"in neither list yet, send the patch {json.dumps(patch)} to the "
-            "profile's device settings, and save."
-        )

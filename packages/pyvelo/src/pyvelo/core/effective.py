@@ -25,13 +25,13 @@ from typing import Any, cast
 from pydantic import MISSING, TypeAdapter
 from pydantic_core import PydanticUndefined
 
-from .base import JsonObject, wire_name
+from .base import JsonObject, item_key, wire_name
 from .field_kind import Edge, Effective, Kind, Profile, field_kind
 from .fields import KeySpec, get_key_spec
 from .layers import Authority, display_default, item_identity, profile_stores
 from .model import Layered
 from .owned import ByFlag, Owned
-from .rebase import item_key_text
+from .path import key_text
 from .resolved import Origin, Resolved
 
 __all__ = ["Authority", "effective_dump", "effective_view"]
@@ -419,13 +419,16 @@ def _dump_list(
 def _identity_text(item: object, spec: KeySpec) -> str | None:
     """The text of *item*'s identity in its list.
 
-    It is the alt key's value, else the key as ``item_key_text`` writes it; ``None`` for
-    an item with neither.
+    It is the alt key's value, else the key as text (a composite key as ``key_text``
+    writes it); ``None`` for an item with neither.
     """
     kind, found = item_identity(item, spec.paths, spec.alt)
     if kind == "alt":
         return str(found)
-    return item_key_text(item, spec.paths)
+    key = item_key(item, spec.paths)
+    if key is None:
+        return None
+    return key_text(key) if isinstance(key, tuple) else str(key)
 
 
 _ANY: TypeAdapter[object] = TypeAdapter(object)

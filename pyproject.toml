@@ -71,7 +71,7 @@ ignore = [
     "D1",      # a test's name says what it checks
     "PLR2004", # expected values are written inline
     "INP001",  # tests are not a package; pytest puts tests/support on the path
-    "S104",    # 0.0.0.0 is address data in patches; no test binds a socket
+    "S104",    # 0.0.0.0 is address data in configuration; no test binds a socket
     "S105",    # names and values of test data, not credentials
     "S301",    # tests pickle objects they made, to check that they copy
     "S311",    # seeded random drives the property tests

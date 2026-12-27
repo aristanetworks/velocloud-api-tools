@@ -76,7 +76,7 @@ PROSE = frozenset({"QoS", "list", "type", "id"})
 
 ``QoS`` is the Orchestrator's word for the business policy ("the Edges'
 QoS"), and a rule's action writes its ``qos`` field under it; ``list``,
-``type`` and ``id`` are English. Each is still found where a path or a patch
+``type`` and ``id`` are English. Each is still found where a path
 writes it: only as a word of a sentence is it let be.
 """
 
@@ -274,7 +274,7 @@ def test_no_message_literal_holds_a_vco_module_name_or_a_wire_key() -> None:
     forbidden = forbidden_names()
     read = modules()
     assert len(read) > 100
-    assert SOURCE / "core" / "merge.py" in read
+    assert SOURCE / "core" / "layers.py" in read
 
     found: dict[str, list[str]] = {}
     used: set[tuple[str, str]] = set()

@@ -1,9 +1,7 @@
 """``VcoModelBase``, the helpers that read a model's fields, and utility types.
 
 Provides:
-- ``VcoModelBase`` with compact and context-aware serialization; ``model.VcoModel``
-  adds ``merge_patch`` and the named documents
-- ``VcoModelBase.mark_detached``: a model a write replaced refuses edits
+- ``VcoModelBase`` with compact and context-aware serialization
 - ``walk_fields``: the one walk over the fields of a model and the models below it.
   It goes through sub-models, lists of models (an item of a keyed list is named by
   its ``Key``, any other by its position) and maps of models (by key). The fields
@@ -23,10 +21,6 @@ config level
 compact form
     A dump (``model_dump(context={"compact": True})``) that leaves out fields
     that are MISSING, absent at the config level, or equal to their default.
-
-patch
-    A JSON-like ``dict[str, object]`` merged into a model by ``merge_patch``.
-    Keys that start with ``_`` are merge directives (e.g. ``_position``).
 """
 
 from __future__ import annotations
@@ -40,11 +34,9 @@ import uuid
 from collections.abc import (
     Callable,
     Collection,
-    Hashable,
     Iterable,
     Iterator,
     Mapping,
-    Sequence,
 )
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -56,7 +48,6 @@ from typing import (
     ClassVar,
     Final,
     Literal,
-    Never,
     Protocol,
     Self,
     TypeIs,
@@ -73,20 +64,13 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
-    Discriminator,
     PrivateAttr,
     SerializationInfo,
     SerializerFunctionWrapHandler,
-    Tag,
-    TypeAdapter,
-    ValidationError,
     model_serializer,
 )
 from pydantic.alias_generators import to_camel
-from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
-
-from pyvelo.core.errors import DetachedObjectError
 
 from .field_kind import field_kind
 from .fields import (
@@ -102,7 +86,6 @@ from .fields import (
     ref_only_defaults,
     resolve_ctx_default,
 )
-from .json import same_json
 from .narrowing import is_dict, is_list, is_mapping
 from .owned import Owned, unwrap
 from .path import (
@@ -113,9 +96,7 @@ from .path import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        Sequence,
-    )
+    from pydantic.fields import FieldInfo
 
 
 _HEX_OCTET: Final = "[0-9A-Fa-f]{2}"
@@ -125,36 +106,11 @@ HEX_OCTETS: Final = re.compile(rf"{_HEX_OCTET}(:{_HEX_OCTET})*")
 """One or more colon-separated hex octets, such as 0a:0b:0c."""
 
 type JsonObject = dict[str, object]
-"""A JSON object: a merge patch, a compact dump, a pydantic context, ..."""
-
-
-class IdentityResolver(Protocol):
-    """What ``merge_patch`` needs to turn names into IDs.
-
-    Satisfied by ``pyvelo.resolvers.base.ResolverRegistry``.
-    """
-
-    def lookup[T](self, key: type[T], name: str, /) -> T:
-        """The loaded identity of type *key* named *name*."""
-        ...
-
-    def lookup_by[T](
-        self, identity_type: type[T], accessor: Callable[[T], object], value: object, /
-    ) -> T:
-        """The first loaded *identity_type* whose *accessor* gives *value*."""
-        ...
-
-    def resolver_for(self, identity_type: type[object], /) -> object | None:
-        """The resolver registered for *identity_type*, or None when there is none."""
-        ...
-
-    def identities[T](self, identity_type: type[T], /) -> Collection[T]:
-        """The loaded identities of *identity_type*; empty when none are loaded."""
-        ...
+"""A JSON object: a dump, a pydantic context, ..."""
 
 
 class IdentityLookup(Protocol):
-    """What a derived ref needs to find a loaded identity by one of its IDs.
+    """What finds a loaded identity by one of its IDs.
 
     Satisfied by ``pyvelo.resolvers.base.ResolverRegistry``.
     """
@@ -179,68 +135,6 @@ def aware_time(value: object) -> dt.datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else None
-
-
-_NOT_JSON: Final = (
-    "a named document is JSON (an object, a list, text, a number, true, false or "
-    "null), and this holds a {what} of type {type}. Only JSON is read: an "
-    "attribute name or a mask inside anything else would not be found, and would "
-    "reach the VCO as it is given. Write the value as JSON has it: a UUID or a "
-    "date as its text, a model as its named_dump(), the key of an object as text. "
-    "A document that went through json.loads(json.dumps(...)) is plain JSON."
-)
-"""What refuses a named document that holds what JSON does not have."""
-
-
-def _not_json(what: str, value: object, parts: tuple[str | int, ...]) -> TypeError:
-    """The refusal of *value*, a *what* (key or value) at *parts* of a document.
-
-    It names the place and the type, and quotes no value.
-    """
-    message = _NOT_JSON.format(what=what, type=type(value).__name__)
-    return TypeError(f"{Path(parts)}: {message}" if parts else message)
-
-
-def plain_json(
-    value: object,
-    parts: tuple[str | int, ...] = (),
-    *,
-    loaded: Callable[[object], TypeError] | None = None,
-) -> object:
-    """*value*, a named document or what it holds at *parts*, as plain JSON.
-
-    The one check of what JSON has. A mapping becomes a ``dict`` and a list or
-    a tuple a ``list``, at every depth, so the containers of the result are
-    those ``json.loads`` gives, and none is shared with *value*. ``TypeError``
-    for a key that is no text and for a value JSON does not have (a set, a
-    UUID, a model, ``MISSING``).
-
-    *loaded* is for a value that must be what ``json.loads`` gives already
-    (``restore_secrets`` takes one): nothing is then read as something else.
-    A tuple and a mapping that is no ``dict`` are refused as any other value
-    JSON does not have is, with the error *loaded* makes of the value, and
-    the keys of a ``dict`` are kept as they are.
-    """
-    exact = loaded is not None
-    if is_dict(value) or (not exact and is_mapping(value)):
-        plain: dict[object, object] = {}
-        for key, item in value.items():
-            if isinstance(key, str):
-                below = (*parts, key)
-            elif exact:
-                below = parts
-            else:
-                raise _not_json("key", key, parts)
-            plain[key] = plain_json(item, below, loaded=loaded)
-        return plain
-    if isinstance(value, list) or (not exact and isinstance(value, tuple)):
-        items = cast("list[object] | tuple[object, ...]", value)
-        return [
-            plain_json(item, (*parts, n), loaded=loaded) for n, item in enumerate(items)
-        ]
-    if value is None or isinstance(value, (str, int, float)):
-        return value
-    raise _not_json("value", value, parts) if loaded is None else loaded(value)
 
 
 def _is_vco_model_type(tp: object) -> TypeIs[type[VcoModelBase]]:
@@ -474,38 +368,6 @@ def same_state(a: object, b: object) -> bool:
     )
 
 
-def same_held(a: object, b: object) -> bool:
-    """Whether *a* and *b*, values models hold, are the same as a save compares them.
-
-    That is ``same_json`` of what they hold, whatever a dump leaves out. Two
-    models are the same when they are of one class and each field holds the
-    same, a field the config level or the layer leaves out of a dump
-    included; their private state and ``model_fields_set`` are not compared.
-    An ``Owned`` is what it stores, and a tuple is a list, as JSON has them.
-    """
-    a, b = unwrap(a), unwrap(b)
-    if a is b:
-        return True
-    if isinstance(a, VcoModelBase) and isinstance(b, VcoModelBase):
-        return (
-            type(a) is type(b)
-            and same_held(a.model_extra or {}, b.model_extra or {})
-            and all(
-                same_held(_field_value(a, name), _field_value(b, name))
-                for name in type(a).model_fields
-            )
-        )
-    if isinstance(a, list | tuple) and isinstance(b, list | tuple):
-        a_items = cast("Sequence[object]", a)
-        b_items = cast("Sequence[object]", b)
-        return len(a_items) == len(b_items) and all(
-            same_held(x, y) for x, y in zip(a_items, b_items, strict=True)
-        )
-    if is_dict(a) and is_dict(b):
-        return a.keys() == b.keys() and all(same_held(a[k], b[k]) for k in a)
-    return same_json(a, b)
-
-
 def _propagate_context(value: object, level: ConfigContext) -> None:
     """Set the config level on every VcoModel inside *value*, at any depth."""
     if isinstance(value, VcoModelBase):
@@ -520,79 +382,18 @@ def _propagate_context(value: object, level: ConfigContext) -> None:
             _propagate_context(item, level)
 
 
-type _Place = tuple[str | int, ...]
-"""Where a model is from another: dump keys (``str``) and list positions (``int``)."""
-
-
-def models_inside(value: object, place: _Place) -> Iterator[tuple[_Place, BaseModel]]:
-    """Every pydantic model in *value*, at any depth, with its place.
-
-    *value* is at *place*.
-
-    Walks as ``_propagate_context`` does: fields, extra values, lists and
-    dicts. A model comes before the models inside it. A field is named by its
-    dump key (its alias), a dict entry by its key as text, as in a JSON dump.
-    A pydantic model that is not a ``VcoModel`` is yielded and not entered.
-    """
-    if isinstance(value, BaseModel) and not isinstance(value, VcoModelBase):
-        yield place, value
-    elif isinstance(value, VcoModelBase):
-        yield place, value
-        for name, field_info in type(value).model_fields.items():
-            key = _field_alias(field_info, name)
-            yield from models_inside(_field_value(value, name), (*place, key))
-        extra: Mapping[str, object] = value.model_extra or {}
-        for key, item in extra.items():
-            yield from models_inside(item, (*place, key))
-    elif isinstance(value, Owned):
-        yield from models_inside(value.stored, place)  # pyright: ignore[reportUnknownMemberType]
-    elif is_list(value):
-        for index, item in enumerate(value):
-            yield from models_inside(item, (*place, index))
-    elif is_dict(value):
-        for key, item in value.items():
-            text = key if isinstance(key, str) else str(key)
-            yield from models_inside(item, (*place, text))
-
-
-_ADDED = "__pyvelo_added__"
-"""The ``__dict__`` entry of a model an ``add`` built (``VcoModel.mark_added``).
-
-No field or alias is named so.
-"""
-
-
-def raise_detached(model: VcoModelBase, name: str) -> Never:
-    """Raise ``DetachedObjectError`` for an edit of *name* through *model*."""
-    raise DetachedObjectError(
-        f"{type(model).__name__}.{name}: this object was replaced by a write "
-        "or a revert; take it again from the module the state holds now "
-        "(after a save or a revert: state.edge.<module> or state.profile.<module>; "
-        "after update_module: the module it returned, "
-        "or error.module after a write error), "
-        "or put a deep copy of it there (copy.deepcopy)"
-    )
-
-
 # ---------------------------------------------------------------------------
 # RefOnly fields
 # ---------------------------------------------------------------------------
+
+_REF_FIELD: Final = "ref"
+"""The field that holds the ref name of its model's ``RefOnly`` field."""
 
 _REF_FILLING_HOOKS: set[Callable[..., object]] = set()
 """The hooks ``_install_ref_filling`` put on classes.
 
 They are kept to tell them from a class's own.
 """
-
-
-def ref_only_fields(model_cls: type[VcoModelBase]) -> Mapping[str, str | None]:
-    """The ``RefOnly`` fields of *model_cls*.
-
-    Each comes with the default ref name of its marker.
-
-    Computed once, when the class is complete. Empty for a class with none.
-    """
-    return model_cls._ref_only_fields  # pyright: ignore[reportPrivateUsage]
 
 
 def _fill_ref(model: VcoModelBase, name: str) -> None:
@@ -605,24 +406,25 @@ def _fill_ref(model: VcoModelBase, name: str) -> None:
     have nothing to fill.
     """
     default = type(model)._ref_only_fields[name]  # pyright: ignore[reportPrivateUsage]
-    if default is None or "ref" not in type(model).model_fields:
+    if default is None or _REF_FIELD not in type(model).model_fields:
         return
     value = _field_value(model, name)
-    if value is None or value is MISSING or _field_value(model, "ref") is not MISSING:
+    if (
+        value is None
+        or value is MISSING
+        or _field_value(model, _REF_FIELD) is not MISSING
+    ):
         return
-    model.ref = default
+    setattr(model, _REF_FIELD, default)
 
 
 def _install_ref_filling(cls: type[VcoModelBase]) -> None:  # noqa: C901 (existing: split it when it next changes)
     """Make the ways to set a ``RefOnly`` field fill the ``ref``.
 
-    Assignment, a constructor keyword and a patch each set the field and fill the
-    ``ref``.
+    Assignment and a constructor keyword each set the field and fill the ``ref``.
 
-    Each is a hook put on *cls* itself, and only on a class that has such a
-    field: the base class pays nothing, for the instances of every other
-    class. A patch sets the field through attribute assignment or builds a
-    model from it, which ``model_post_init`` sees. A keyword of the
+    Each is a hook put on *cls* itself, and only on a class that has such a field: the
+    base class pays nothing, for the instances of every other class. A keyword of the
     constructor (``__init__``) sets it as an assignment does; validated input
     (``model_validate``, a parent's validation of its data) does not read it.
     """
@@ -640,22 +442,16 @@ def _install_ref_filling(cls: type[VcoModelBase]) -> None:  # noqa: C901 (existi
     previous_post_init = cls.model_post_init
     if previous_post_init not in _REF_FILLING_HOOKS:
 
-        def post_init_filling_ref(
+        def post_init_unsetting_ref_only(
             self: VcoModelBase, validation_context: object, /
         ) -> None:
             previous_post_init(self, validation_context)
-            in_patch = is_mapping(validation_context) and bool(
-                validation_context.get("patch")
-            )
             for name in type(self)._ref_only_fields:  # pyright: ignore[reportPrivateUsage]
-                if in_patch:
-                    _fill_ref(self, name)
-                else:
-                    # The key was not read, so it did not set the field.
-                    self.__pydantic_fields_set__.discard(name)
+                # The key was not read, so it did not set the field.
+                self.__pydantic_fields_set__.discard(name)
 
-        _REF_FILLING_HOOKS.add(post_init_filling_ref)
-        cls.model_post_init = post_init_filling_ref
+        _REF_FILLING_HOOKS.add(post_init_unsetting_ref_only)
+        cls.model_post_init = post_init_unsetting_ref_only
 
     previous_init = cls.__init__
     if previous_init not in _REF_FILLING_HOOKS:
@@ -738,10 +534,7 @@ class VcoModelBase(BaseModel):
     fields absent at the config level (the pydantic context's ``config_level``, or
     the model's own from ``for_context``), and a compact dump
     (``context={"compact": True}``) leaves out MISSING and default values too.
-    A model a write replaced (``mark_detached``) refuses edits. ``model.VcoModel``
-    is this class with the operations built on it (``merge_patch``, the named
-    documents): models derive from that one, and the modules those operations
-    are made of work on this one.
+    Models derive from ``model.VcoModel``.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(
@@ -754,7 +547,6 @@ class VcoModelBase(BaseModel):
     )
 
     _config_context: ConfigContext | None = PrivateAttr(default=None)
-    _detached: bool = PrivateAttr(default=False)
     _ref_only_fields: ClassVar[Mapping[str, str | None]] = types.MappingProxyType({})
     _ref_only_keys: ClassVar[Mapping[str, str]] = types.MappingProxyType({})
     """The keys that name a ``RefOnly`` field, each with the field.
@@ -791,94 +583,6 @@ class VcoModelBase(BaseModel):
         level = _level_from_context(validation_context)
         if level is not None:
             self._config_context = level
-
-    @override
-    def __setattr__(self, name: str, value: object) -> None:
-        # Every assignment to every model runs through here, also while it is
-        # built: one read of the private attributes, which may not be set yet.
-        if not name.startswith("_") and self.is_detached:
-            raise_detached(self, name)
-        super().__setattr__(name, value)
-
-    @override
-    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
-        # A deep copy shares nothing with the module a write replaced, so it is
-        # a new object. Each nested model is copied through here too.
-        copied = super().__deepcopy__(memo)
-        if copied.is_detached:
-            copied._detached = False
-        return copied
-
-    @property
-    def is_detached(self) -> bool:
-        """Whether a write replaced this object (``mark_detached``).
-
-        An object a write replaced takes no edit.
-
-        A save marks the modules it replaces, and so does ``update_module``.
-        """
-        try:
-            private = self.__pydantic_private__
-        except AttributeError:  # not set yet: in __new__, or while unpickling
-            return False
-        return private is not None and private.get("_detached") is True
-
-    def check_not_detached(self, name: str) -> None:
-        """Raise ``DetachedObjectError`` naming *name* if a write replaced this object.
-
-        That is what ``is_detached`` says.
-
-        For an edit that is not an assignment to a field of this model, such
-        as an ``Owned`` intent, which has to refuse as an assignment does.
-        """
-        if self.is_detached:
-            raise_detached(self, name)
-
-    def mark_detached(self) -> list[tuple[tuple[str | int, ...], BaseModel]]:
-        """Mark this model and every VcoModel inside it as replaced by a write.
-
-        Returns each of them with where it is from here: the dump key of each
-        field on the way, and the position of each list item. It also returns
-        each pydantic model inside that is not a ``VcoModel`` (a segment's
-        ``vrrp``), without marking it: it has no guard, so an assignment to it
-        does not raise, and a change through it is found by comparing dumps.
-
-        A marked model raises ``DetachedObjectError`` on assignment to an
-        attribute whose name does not start with ``_``, and on
-        ``merge_patch``; reading it is fine. A change in place of a plain
-        ``list`` or ``dict`` it holds passes no attribute guard: such changes
-        are found by comparing dumps, at the places returned. A deep copy of a
-        marked model is not marked: it shares nothing with the module that was
-        replaced. A shallow copy is, because it holds the same lists and nested
-        models. A marked model put back as it is into a model that is not
-        marked makes that model refuse ``merge_patch`` the same way, whole,
-        before anything changes (``check_nothing_detached``).
-        """
-        marked = list(models_inside(self, ()))
-        for _, model in marked:
-            if isinstance(model, VcoModelBase):
-                model._detached = True
-        return marked
-
-    def mark_added(self) -> None:
-        """Record that an ``add`` built this item.
-
-        A save then treats it as new and pairs it with no item as read of the
-        same key. The mark stays through a deep copy and a later change; it
-        ends when a save puts the stored module in the state. It is kept in the
-        instance ``__dict__`` under a name no field has, not as a private
-        attribute, because it records how the item came to be, not what it
-        holds, so it is kept out of what equality, ``model_dump`` and ``repr``
-        read. A keyed list that holds several kinds of item must dump each item
-        as its own class (``SerializeAsAny`` on its items), so that the entry
-        cannot change which member of the union pydantic dumps a marked item as.
-        """
-        object.__setattr__(self, _ADDED, True)
-
-    @property
-    def is_added(self) -> bool:
-        """Whether an ``add`` built this item (``mark_added``)."""
-        return vars(self).get(_ADDED) is True
 
     @override
     @classmethod
@@ -1048,342 +752,11 @@ def _field_names_by_key(fields: Mapping[str, FieldInfo]) -> dict[str, str]:
     return names
 
 
-def _field_accepts_missing(fi: FieldInfo) -> bool:  # pyright: ignore[reportUnusedFunction]  # imported by core.changes and core.merge
-    """Check if a field's type annotation includes MISSING."""
-    return MISSING in _union_members(_held_type(fi))
-
-
-def _field_accepts_none(fi: FieldInfo) -> bool:  # pyright: ignore[reportUnusedFunction]  # imported by core.changes and core.merge
-    """Check if a field's type annotation includes None."""
-    return type(None) in _union_members(_held_type(fi))
-
-
-def _held_members(fi: FieldInfo) -> list[object]:
-    """The union members of the type field *fi* holds, without ``Annotated``."""
-    return [
-        _unwrap_annotated(m) for m in _union_members(_unwrap_annotated(_held_type(fi)))
-    ]
-
-
-def _is_empty_text_literal(tp: object) -> bool:
-    return get_origin(tp) is Literal and get_args(tp) == ("",)
-
-
-def _holds_empty_text(fi: FieldInfo) -> bool:  # pyright: ignore[reportUnusedFunction]  # imported by core.merge
-    """True if a member of the type field *fi* holds is exactly ``Literal[""]``."""
-    return any(_is_empty_text_literal(m) for m in _held_members(fi))
-
-
-def _id_type(fi: FieldInfo) -> object | None:  # pyright: ignore[reportUnusedFunction]  # imported by core.merge
-    """The ID type of a Resolvable field.
-
-    It is the field's annotation without ``MISSING``, ``None``, ``Annotated``
-    and the empty-text literal, which is the field's value for no identity.
-
-    None unless exactly one type is left.
-    """
-    kept = [
-        m
-        for m in _held_members(fi)
-        if m is not MISSING and m is not type(None) and not _is_empty_text_literal(m)
-    ]
-    return kept[0] if len(kept) == 1 else None
-
-
-@functools.cache
-def _id_adapter(id_type: object) -> TypeAdapter[object]:
-    return TypeAdapter[object](id_type)  # pyright: ignore[reportArgumentType]
-
-
-def _field_model_type(fi: FieldInfo) -> type[VcoModelBase] | None:  # pyright: ignore[reportUnusedFunction]  # imported by core.merge and core.rebase
-    """Get the VcoModel class from an annotation.
-
-    The annotation is like ``T`` or ``T | MISSING | None``.
-    """
-    return next(
-        (m for m in _union_members(_held_type(fi)) if _is_vco_model_type(m)), None
-    )
-
-
-def _field_model_types(fi: FieldInfo) -> tuple[type[VcoModelBase], ...]:  # pyright: ignore[reportUnusedFunction]  # imported by core.changes and core.merge
-    """Every VcoModel class a field's value can be, in the order written.
-
-    Handles ``T | MISSING | None`` and (discriminated) unions of models, also
-    inside ``Annotated``: ``Annotated[A | B, Discriminator(...)] | None``.
-    """
-    found: list[type[VcoModelBase]] = []
-    for member in _union_members(_held_type(fi)):
-        for inner in _union_members(_unwrap_annotated(member)):
-            model = _unwrap_annotated(inner)
-            if _is_vco_model_type(model) and model not in found:
-                found.append(model)
-    return tuple(found)
-
-
-def _merged_fields(variants: Iterable[type[VcoModelBase]]) -> dict[str, FieldInfo]:
-    """The fields of every one of *variants*; for a name two have, the first's."""
-    fields: dict[str, FieldInfo] = {}
-    for variant in variants:
-        for name, fi in variant.model_fields.items():
-            _ = fields.setdefault(name, fi)
-    return fields
-
-
-def _variant_names(variants: Iterable[type[VcoModelBase]]) -> str:
-    """The class names of *variants*, joined with `` | ``."""
-    return " | ".join(variant.__name__ for variant in variants)
-
-
-def _discriminator_of(annotation: object) -> object | None:
-    """The discriminator of the union *annotation* is, or None if it has none.
-
-    It is read from the ``Annotated`` layers around the union: a
-    ``Discriminator``'s, or a ``Field(discriminator=...)``'s. It is a callable
-    or the name of a field.
-    """
-    while get_origin(annotation) is Annotated:
-        args = get_args(annotation)
-        for meta in args[1:]:
-            found = (
-                meta.discriminator
-                if isinstance(meta, (Discriminator, FieldInfo))
-                else None
-            )
-            if isinstance(found, Discriminator):
-                found = found.discriminator
-            if found is not None:
-                return found
-        annotation = args[0]
-    return None
-
-
-def _literal_values(annotation: object) -> tuple[object, ...]:
-    """The values of the ``Literal`` members of *annotation*."""
-    return tuple(
-        value
-        for member in _union_members(_unwrap_annotated(annotation))
-        if get_origin(inner := _unwrap_annotated(member)) is Literal
-        for value in get_args(inner)
-    )
-
-
-type _KindReader = Callable[[object], type[VcoModelBase] | None]
-
-
-def _kind_reader(
-    annotation: object, variants: Sequence[type[VcoModelBase]]
-) -> _KindReader | None:
-    """What gives the variant of a value of the union *annotation*, or None.
-
-    None when the union has no discriminator. A callable discriminator gives
-    a tag, and the variant is the one with that ``Tag``. A discriminator that
-    names a field gives the variant whose ``Literal`` holds the value of that
-    field (``_field_kind_reader``). The reader gives None for a value whose
-    tag no variant has.
-    """
-    discriminator = _discriminator_of(annotation)
-    if isinstance(discriminator, str):
-        return _field_kind_reader(discriminator, variants)
-    if not callable(discriminator):
-        return None
-    by_tag: dict[Hashable, type[VcoModelBase]] = {}
-    for member in _union_members(_unwrap_annotated(annotation)):
-        variant = _unwrap_annotated(member)
-        if get_origin(member) is not Annotated or not _is_vco_model_type(variant):
-            continue
-        for meta in get_args(member)[1:]:
-            if isinstance(meta, Tag):
-                _ = by_tag.setdefault(meta.tag, variant)
-    tagged = cast("Callable[[object], Hashable]", discriminator)
-    return lambda value: by_tag.get(tagged(value))
-
-
-def _field_kind_reader(
-    name: str, variants: Sequence[type[VcoModelBase]]
-) -> _KindReader:
-    """The variant whose ``Literal`` field *name* holds a value's, else None.
-
-    The value of the field is read from an object under the field's key or
-    its python name, and from a model as its attribute.
-    """
-    by_value: dict[object, type[VcoModelBase]] = {}
-    keys: list[str] = []
-    for variant in variants:
-        field_info = variant.model_fields.get(name)
-        if field_info is None:
-            continue
-        keys.append(_field_alias(field_info, name))
-        for value in _literal_values(_held_type(field_info)):
-            _ = by_value.setdefault(value, variant)
-    keys.append(name)
-
-    def read(value: object) -> type[VcoModelBase] | None:
-        if is_dict(value):
-            tag = next((value[k] for k in keys if k in value), None)
-        else:
-            tag = cast("object", getattr(value, name, None))
-        try:
-            return by_value.get(tag)
-        except TypeError:  # a value no Literal holds, and not hashable
-            return None
-
-    return read
-
-
-@dataclass(frozen=True)
-class ListItemType:
-    """The VcoModel element type of a ``list[...]`` field.
-
-    It is either a single model class or a discriminated union of them. In
-    the union case ``validate`` lets pydantic's discriminator pick the
-    variant. ``fields`` are the fields of every variant; where two variants
-    have a field of one name, the first variant's wins. Variants are expected
-    to share the Resolvable / KeyField fields that ``_build_input`` looks at.
-
-    A field that holds one of several models, not in a list, has one too
-    (``field_model_union``).
-    """
-
-    annotation: object
-    """The element annotation as written, kept so the discriminator applies."""
-    variants: tuple[type[VcoModelBase], ...]
-
-    @functools.cached_property
-    def _union_adapter(self) -> TypeAdapter[VcoModelBase]:
-        return TypeAdapter[VcoModelBase](
-            self.annotation,  # pyright: ignore[reportArgumentType]
-            config=ConfigDict(hide_input_in_errors=True),
-        )
-
-    @functools.cached_property
-    def _reader(self) -> _KindReader | None:
-        return (
-            None
-            if len(self.variants) == 1
-            else _kind_reader(self.annotation, self.variants)
-        )
-
-    @property
-    def discriminated(self) -> bool:
-        """Whether a union whose discriminator picks the variant (``kind_of``)."""
-        return self._reader is not None
-
-    def kind_of(self, value: object) -> type[VcoModelBase] | None:
-        """The variant the union's discriminator gives for *value*, JSON or a model.
-
-        It reads only what the discriminator reads, so the rest of *value*
-        need not be valid. None for a union without a discriminator, and for
-        a value whose tag no variant has. The one variant of a single type.
-        """
-        if len(self.variants) == 1:
-            return self.variants[0]
-        reader = self._reader
-        return None if reader is None else reader(value)
-
-    def read_kind(self, value: object) -> type[VcoModelBase] | None:
-        """The variant *value*, a JSON item, is read as; None if none reads it.
-
-        The discriminator's (``kind_of``), or for a union without one the
-        variant validation reads it as.
-        """
-        if self.discriminated or len(self.variants) == 1:
-            return self.kind_of(value)
-        try:
-            read = self._union_adapter.validate_python(value)
-        except ValidationError:
-            return None
-        return type(read)
-
-    def variant_of(self, value: object) -> type[VcoModelBase]:
-        """The variant *value*, a JSON item or a model, is.
-
-        The variant the discriminator gives (``kind_of``); the first variant
-        with one variant, with no discriminator, or for a tag that no variant
-        carries.
-        """
-        return self.kind_of(value) or self.variants[0]
-
-    def validate(
-        self, value: object, *, context: JsonObject | None = None
-    ) -> VcoModelBase:
-        """*value* as the element type; for a union, the discriminator picks one."""
-        if len(self.variants) == 1:
-            return self.variants[0].model_validate(value, context=context)
-        return self._union_adapter.validate_python(value, context=context)
-
-    @property
-    def name(self) -> str:
-        """The class name, or for a union the variants' names joined with `` | ``."""
-        return _variant_names(self.variants)
-
-    @functools.cached_property
-    def fields(self) -> dict[str, FieldInfo]:
-        """The fields of every variant; for a name two variants have, the first's."""
-        return _merged_fields(self.variants)
-
-
-def field_model_union(fi: FieldInfo) -> ListItemType | None:
-    """The union of models a field holds, not in a list; None for any other field.
-
-    ``MISSING`` and ``None`` are set aside. The union is taken as written, with
-    the discriminator of the field (``Field(discriminator=...)`` or a
-    ``Discriminator`` in its markers) or of an ``Annotated`` around it.
-    """
-    variants = _field_model_types(fi)
-    if len(variants) < 2:  # noqa: PLR2004  # a union has two members or more
-        return None
-    members = [
-        member
-        for member in _union_members(_held_type(fi))
-        if _unwrap_annotated(member) is not MISSING
-        and _unwrap_annotated(member) is not type(None)
-    ]
-    annotation: object = (
-        members[0] if len(members) == 1 else Union[tuple(members)]  # pyright: ignore[reportDeprecated]  # noqa: UP007
-    )
-    markers = [m for m in (fi.discriminator, *fi.metadata) if m is not None]
-    found = next((m for m in markers if isinstance(m, (str, Discriminator))), None)
-    if found is not None and _discriminator_of(annotation) is None:
-        annotation = Annotated[
-            annotation,
-            found if isinstance(found, Discriminator) else Discriminator(found),
-        ]
-    return ListItemType(annotation, variants)
-
-
-def list_item_type(fi: FieldInfo) -> ListItemType | None:
-    """Get the VcoModel element type of a ``list[T]`` field, or None.
-
-    Handles plain ``list[Model]`` and
-    ``list[Annotated[A | B, Discriminator(...)]]``.
-    """
-    for member in _union_members(_held_type(fi)):
-        if get_origin(member) is not list or not (args := get_args(member)):
-            continue
-        element: object = args[0]
-        inner = _unwrap_annotated(element)
-        if _is_vco_model_type(inner):
-            return ListItemType(inner, (inner,))
-
-        variants = tuple(
-            v
-            for v in map(_unwrap_annotated, _union_members(inner))
-            if _is_vco_model_type(v)
-        )
-        if len(variants) > 1:
-            return ListItemType(element, variants)
-        if len(variants) == 1:
-            return ListItemType(variants[0], variants)
-    return None
-
-
 type ListKind = Literal["keyed", "value", "positional", "undeclared", "untyped", "map"]
 """How the items of a list field are told apart (``list_kind``).
 
 ``"undeclared"`` is a list of models with neither ``KeyField`` nor
-``Positional()``. A patch names its items as it names those of a
-``"positional"`` list, by position; the value is kept apart so that such
-lists can be counted and declared.
+``Positional()``.
 """
 
 
@@ -1420,7 +793,7 @@ def wire_name(model: type[VcoModelBase], name: str) -> str:
 def python_name(model: type[VcoModelBase], key: str) -> str | None:
     """The python name of the field of *model* that *key* names, or None.
 
-    *key* is any key a patch accepts for a field: its python name, an alias,
+    *key* is any key a model accepts for a field: its python name, an alias,
     or its camelCase form. This is the mapping *model* has (``_alias_map``).
     """
     return model._alias_map().get(key)  # pyright: ignore[reportPrivateUsage]
@@ -1647,11 +1020,6 @@ def models_below(model_cls: type[VcoModelBase]) -> tuple[type[VcoModelBase], ...
         for field_info in current.model_fields.values():
             pending.extend(field_models(field_info))
     return tuple(found)
-
-
-def can_hold(model_cls: type[VcoModelBase], target: type[VcoModelBase]) -> bool:
-    """Whether a model of *model_cls* is a *target* or can hold one, at any depth."""
-    return target in models_below(model_cls)
 
 
 def can_hold_field(

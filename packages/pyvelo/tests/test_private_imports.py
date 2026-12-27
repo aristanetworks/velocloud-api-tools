@@ -1,7 +1,5 @@
 """No source file of the package writes ``from m import _name``.
 
-The exceptions are the engines of ``pyvelo.core``.
-
 It reads each file's imports and so does not see an attribute access such as
 ``module._x``, an ``import module`` followed by a use of its private name, or an
 import made at run time.
@@ -11,9 +9,6 @@ import ast
 import pathlib
 
 import pyvelo
-
-ENGINES = ("merge.py", "validation.py", "rebase.py", "changes.py")
-"""The modules of ``pyvelo.core`` that share helpers with ``base.py`` and each other."""
 
 
 def private_imports(path: pathlib.Path) -> list[str]:
@@ -29,12 +24,7 @@ def private_imports(path: pathlib.Path) -> list[str]:
     return found
 
 
-def test_only_the_engines_of_the_core_import_private_names() -> None:
-    core = pathlib.Path(pyvelo.__file__).parent / "core"
-    files = [
-        path
-        for path in sorted(pathlib.Path(pyvelo.__path__[0]).rglob("*.py"))
-        if path not in [core / name for name in ENGINES]
-    ]
+def test_no_module_imports_a_private_name() -> None:
+    files = sorted(pathlib.Path(pyvelo.__path__[0]).rglob("*.py"))
     assert len(files) > 100
     assert [name for path in files for name in private_imports(path)] == []

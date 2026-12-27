@@ -15,7 +15,6 @@ from pyvelo.core import (
     Path,
     Positional,
     VcoModel,
-    can_hold,
     can_hold_field,
     models_below,
     walk_fields,
@@ -276,17 +275,6 @@ def test_models_below_of_a_class_that_holds_itself_ends() -> None:
 
 def test_models_below_of_a_class_that_holds_no_model_is_the_class_alone() -> None:
     assert models_below(Big) == (Big,)
-
-
-def test_can_hold_is_true_for_the_class_itself_and_for_a_class_below() -> None:
-    assert can_hold(Leaf, Leaf)
-    assert can_hold(Root, Leaf)
-    assert can_hold(Root, Entry)
-
-
-def test_can_hold_is_false_for_a_class_no_field_leads_to() -> None:
-    assert not can_hold(Big, Leaf)
-    assert not can_hold(Leaf, Root)
 
 
 def test_can_hold_field_finds_a_marked_field_below_the_class() -> None:

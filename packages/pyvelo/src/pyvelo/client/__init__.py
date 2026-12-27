@@ -42,23 +42,18 @@ from pyvelo.client.request_observation import RequestObservation, RequestObserve
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.client.websocket import PendingDiagnostic, VcoWebSocket
 from pyvelo.core.errors import (
-    DetachedObjectError,
-    GroupOwnershipError,
-    UnboundError,
     VcoError,
 )
 
 __all__ = [
     "Collected",
     "ConfigConflictError",
-    "DetachedObjectError",
     "EnterpriseEvents",
     "EventBatch",
     "EventRecoveryError",
     "Exchange",
     "ExchangeHook",
     "FilterError",
-    "GroupOwnershipError",
     "LayerUnknownError",
     "PageFault",
     "Paged",
@@ -67,7 +62,6 @@ __all__ = [
     "RequestObservation",
     "RequestObserver",
     "StreamCursorError",
-    "UnboundError",
     "UnresolvedRange",
     "Unverified",
     "VcoApiError",

@@ -390,7 +390,9 @@ class TestCollectEdgesSnapshot:
         _ = await FrameReader(client.protocol, enterprise_id=1).collect_edges(
             filters=F.service_state == "IN_SERVICE", max_items=5
         )
-        assert len(client.captured_requests) == 1
+        assert [r.limit for r in client.captured_requests] == [
+            GetEnterpriseEdges.max_page_size
+        ]
 
     @pytest.mark.anyio
     async def test_a_scan_budget_stop_warns_with_the_budget(
