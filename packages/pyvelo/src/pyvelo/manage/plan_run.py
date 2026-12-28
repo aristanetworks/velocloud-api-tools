@@ -97,6 +97,11 @@ class Planned:
         """The context the scheduled steps run in."""
         return self.prepared.context
 
+    @property
+    def snapshot(self) -> Snapshot:
+        """What the run read from the VCO, by the names the files state."""
+        return self.context.snapshot
+
 
 def unix_ms() -> str:
     """The current time in milliseconds, as a version string."""

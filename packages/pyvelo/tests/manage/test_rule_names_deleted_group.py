@@ -28,7 +28,7 @@ def delete_from_under_its_rule(fake: FakeVco, row: Row) -> str:
     return f"no address group has logicalId {logical_id!r}"
 
 
-class Applied(NamedTuple):
+class RuleWithoutGroup(NamedTuple):
     fake: FakeVco
     folder: Path
     common: list[str]
@@ -36,13 +36,13 @@ class Applied(NamedTuple):
 
 
 @pytest.fixture
-def applied(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Applied:
+def applied(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> RuleWithoutGroup:
     fake, folder = FakeVco(), copy_hub_and_spokes(tmp_path)
     common = [str(folder), "--state", str(tmp_path / "state")]
     assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
     why = delete_from_under_its_rule(fake, module(fake, "ut1-spoke", "firewall"))
     _ = capsys.readouterr()
-    return Applied(fake, folder, common, why)
+    return RuleWithoutGroup(fake, folder, common, why)
 
 
 def drop_group_and_rule(folder: Path) -> None:
@@ -60,7 +60,7 @@ def unread_line(why: str) -> str:
 
 
 def test_drift_names_the_rule_when_the_files_have_neither_it_nor_its_group(
-    applied: Applied, capsys: pytest.CaptureFixture[str]
+    applied: RuleWithoutGroup, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake, folder, common, why = applied
     drop_group_and_rule(folder)
@@ -71,7 +71,7 @@ def test_drift_names_the_rule_when_the_files_have_neither_it_nor_its_group(
 
 
 def test_a_refused_drift_names_the_rule_whose_group_is_gone_too(
-    applied: Applied, capsys: pytest.CaptureFixture[str]
+    applied: RuleWithoutGroup, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake, _, common, why = applied
     assert main(["drift", *common], client=fake.client()) == 3
@@ -81,7 +81,7 @@ def test_a_refused_drift_names_the_rule_whose_group_is_gone_too(
 
 
 def test_an_apply_names_the_rule_whose_group_is_gone_and_does_not_remove_it(
-    applied: Applied, capsys: pytest.CaptureFixture[str]
+    applied: RuleWithoutGroup, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake, folder, common, why = applied
     drop_group_and_rule(folder)

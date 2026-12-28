@@ -270,13 +270,14 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     if planned is None:
         return 1
     lines = [*drift_lines(planned.plan, planned.guarded, documents.files)]
-    snapshot = (
-        planned.context.snapshot if isinstance(planned, Planned) else planned.snapshot
-    )
-    seen = {} if snapshot is None else read_snapshot(snapshot)
+    seen = {} if planned.snapshot is None else read_snapshot(planned.snapshot)
+    files = documents.files
     if isinstance(planned, Planned):
-        lines += role_lines(planned.plan, planned.scheduled, seen, documents.files)
-    unread = [*unread_lines(seen, documents.files)]
+        lines += role_lines(planned.plan, planned.scheduled, seen, files)
+    else:
+        # A run refused before its renames were applied has the objects' old names.
+        files = {r.old: files[r.new] for r in documents.renames()} | dict(files)
+    unread = [*unread_lines(seen, files)]
     status = _NOT_DONE if lines else _HELD if unread else 0
     lines += unread
     if isinstance(planned, Planned):
@@ -290,7 +291,7 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
         status = _REFUSED
     if isinstance(planned, Planned):
         pairs = changed_high_availability(
-            planned.plan, planned.scheduled, planned.context.snapshot
+            planned.plan, planned.scheduled, planned.snapshot
         )
         lines += planned_lines(documents.edges, pairs)
     sys.stdout.write("".join(f"{line}\n" for line in lines))

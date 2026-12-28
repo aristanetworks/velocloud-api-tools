@@ -7,16 +7,19 @@ import pytest
 from draft_helpers import module, stored_object
 from execute_helpers import (
     GROUP_FILE,
+    GROUP_X,
     U1,
     fail_read_after,
     group_folder,
     group_row,
     record_all,
+    rename_group,
     shorten_guest_lease,
     store_text,
     writes,
 )
 from fake_vco import ENABLE_BACKHAUL, UPDATE, FakeVco
+from hub_role_ways import own_backhaul_rule
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
@@ -336,6 +339,46 @@ def test_drift_does_not_list_what_it_cannot_read_of_an_object_no_longer_managed(
         _ = file.write(f"stop_managing:\n  address_groups: [{GROUP.name}]\n")
     assert main(["drift", *common], client=fake.client()) == 0
     assert "unknownSetting" not in capsys.readouterr().out
+
+
+def test_a_drift_that_a_rename_refuses_lists_what_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    stored_object(fake, GROUP.name)["data"][0]["unknownSetting"] = True
+    renamed = f"name: {GROUP_X.name}\nrenamed_from: {GROUP.name}"
+    edit(folder, GROUP_FILE, f"name: {GROUP.name}", renamed)
+    file = GROUP_FILE.replace(GROUP.name, GROUP_X.name)
+    _ = (folder / GROUP_FILE).rename(folder / file)
+    asyncio.run(rename_group(fake, "other"))
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 3
+    told = capsys.readouterr().out.splitlines()
+    assert "renamed to 'other' in the VCO" in told[0]
+    assert told[-1].startswith(f"{file} ")
+    assert "cannot be read: " in told[-1]
+    assert "unknownSetting" in told[-1]
+
+
+def test_a_drift_that_a_hub_in_use_refuses_lists_what_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), copy_hub_and_spokes(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    own_backhaul_rule(fake, "ut1-spoke-1")
+    row = module(fake, SPOKE.name, "firewall")
+    row["data"]["segments"][0]["outbound"][0]["action"]["unknownSetting"] = True
+    edit(folder, SPOKE_FILE, "      backhaul: [ut1-hub-1]\n", "")
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 3
+    told = capsys.readouterr().out
+    assert "is still used by edge ut1-spoke-1's own business policy rule" in told
+    assert (
+        f'{SPOKE_FILE} segments["Global Segment"].firewall (firewall): cannot' in told
+    )
 
 
 def test_drift_names_a_hub_whose_role_differs_from_the_backhaul_list(
