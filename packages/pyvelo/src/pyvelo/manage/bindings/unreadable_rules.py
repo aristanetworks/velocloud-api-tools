@@ -2,10 +2,10 @@
 
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final, override
+from typing import override
 
 from pyvelo.core.json import Json, is_dict, same_json
-from pyvelo.manage.bindings.backhaul_refs import backhaul_refs
+from pyvelo.manage.bindings.backhaul_refs import drop_unused_backhaul_refs
 from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
 from pyvelo.manage.bindings.business_policy_get import policy_rule_reads
 from pyvelo.manage.bindings.desired import PutError
@@ -17,12 +17,9 @@ from pyvelo.manage.bindings.helpers import (
     rows_at,
 )
 from pyvelo.manage.bindings.put_helpers import with_module
-from pyvelo.manage.bindings.rules_get import GROUP_KINDS, SIDE_KEYS
-from pyvelo.manage.bindings.rules_put import drop_unused_group_refs
-from pyvelo.manage.snapshot import ProfileWire, RuleModule
-
-RULE_LISTS: Final[Mapping[RuleModule, str]] = {"firewall": "outbound", "QOS": "rules"}
-"""The key of a segment's rules in each module."""
+from pyvelo.manage.bindings.rules_get import RULE_LISTS, named_groups
+from pyvelo.manage.bindings.rules_put import drop_unused_group_refs, rule_name
+from pyvelo.manage.snapshot import Module, ProfileWire, RuleModule
 
 
 @dataclass(frozen=True)
@@ -39,8 +36,7 @@ class UnreadableRule:
     @property
     def name(self) -> str | None:
         """The rule's name; None when it has none."""
-        name = self.stored.get("name")
-        return name if isinstance(name, str) else None
+        return rule_name(self.stored)
 
     @override
     def __str__(self) -> str:
@@ -78,7 +74,7 @@ def unreadable_rules(wire: ProfileWire, names: Names) -> Iterator[UnreadableRule
                     yield UnreadableRule(module, segment, position, reason, row)
 
 
-def stored_rules(row: Mapping[str, Json], module: RuleModule) -> dict[str, list[Json]]:
+def stored_rules(row: Mapping[str, Json], module: Module) -> dict[str, list[Json]]:
     """The rules in *row*, the stored *module*, by segment name."""
     return {
         name: as_list(entry.get(RULE_LISTS[module]))
@@ -88,7 +84,7 @@ def stored_rules(row: Mapping[str, Json], module: RuleModule) -> dict[str, list[
 
 
 def without_rules(
-    wire: ProfileWire, module: RuleModule, removed: Collection[UnreadableRule]
+    wire: ProfileWire, module: Module, removed: Collection[UnreadableRule]
 ) -> ProfileWire:
     """*wire* less the rules *removed* from *module*, and all others as stored.
 
@@ -104,7 +100,7 @@ def without_rules(
             del held[at]
         drop_unused_group_refs(row)
         if module == "QOS":
-            backhaul_refs(wire, row)
+            drop_unused_backhaul_refs(wire, row)
 
     return with_module(wire, module, remove)
 
@@ -117,9 +113,7 @@ def on_deleted_groups(
         for position, rule in enumerate(rules, 1):
             match = as_object(as_object(rule).get("match"))
             if any(
-                (named := match.get(group.key(keys))) is not None
-                and named not in group.names(names)
-                for group in GROUP_KINDS
-                for keys in SIDE_KEYS.values()
+                logical_id not in group.names(names)
+                for group, logical_id in named_groups(match)
             ):
                 yield segment, position

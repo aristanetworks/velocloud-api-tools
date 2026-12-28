@@ -20,6 +20,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.rules_get import (
     ANY_IPV6,
     RULE_KEYS,
+    RULE_LISTS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
@@ -159,7 +160,9 @@ def firewall_rule_reads(
     return per_segment(
         wire,
         "firewall",
-        lambda _, entry: [read_rule(r, names) for r in as_list(entry.get("outbound"))],
+        lambda _, entry: [
+            read_rule(r, names) for r in as_list(entry.get(RULE_LISTS["firewall"]))
+        ],
     )
 
 

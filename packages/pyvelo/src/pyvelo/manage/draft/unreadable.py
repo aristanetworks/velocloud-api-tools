@@ -1,12 +1,14 @@
 """The rules of a draft that cannot be read: each can only be removed."""
 
 import json
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Final, final, override
 
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.bindings.business_policy_get import BUSINESS_POLICY
+from pyvelo.manage.bindings.firewall_get import FIREWALL
 from pyvelo.manage.bindings.module_writes import module_changed
 from pyvelo.manage.bindings.unreadable_rules import (
     UnreadableRule,
@@ -16,16 +18,25 @@ from pyvelo.manage.bindings.unreadable_rules import (
 from pyvelo.manage.changes import Change
 from pyvelo.manage.draft.fields import DraftError
 from pyvelo.manage.draft.loading import REOPEN, label_of
-from pyvelo.manage.draft.nodes import Items, Section, as_items, items_in
+from pyvelo.manage.draft.nodes import Items, Section, as_items
 from pyvelo.manage.draft.planning import DraftPlan, sent_calls
+from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.manage.snapshot import MODULE_NAMES, ProfileWire, RuleModule, Snapshot
+from pyvelo.manage.snapshot import (
+    MODULE_NAMES,
+    RULE_MODULES,
+    ProfileWire,
+    RuleModule,
+    Snapshot,
+)
 from pyvelo.manage.steps import Write
 
 SETTINGS: Final[Mapping[RuleModule, str]] = {
-    "firewall": "firewall",
-    "QOS": "business_policy",
+    module: binding.field
+    for module in RULE_MODULES
+    for binding in (FIREWALL, BUSINESS_POLICY)
+    if binding.source == module
 }
 """The setting that holds each module's rules."""
 
@@ -97,15 +108,22 @@ class RemovedRule(Change):
 
 def _lists(profile: Section) -> Iterator[tuple[str, RuleModule, Items]]:
     """Each segment's rule lists of *profile*, with the segment and the module."""
-    for segment in items_in(profile.nodes["segments"]):
+    for segment in as_items(profile.nodes["segments"]).held:
         if isinstance(segment, Section):
             for module, setting in SETTINGS.items():
                 yield segment.name, module, as_items(segment.nodes[setting])
 
 
-def note_unreadable(profile: Section, wire: ProfileWire, names: Names) -> None:
-    """Hold in *profile*'s lists the rules of *wire* that cannot be read."""
-    found = list(unreadable_rules(wire, names))
+def note_unreadable(
+    profile: Section, wire: ProfileWire, names: Names, held: Iterable[FieldPath]
+) -> None:
+    """Hold in *profile*'s lists the rules of *wire* that cannot be read.
+
+    *held* is where the reading of *wire* has what could not be read.
+    """
+    settings = set(SETTINGS.values())
+    any_held = any(not settings.isdisjoint(path) for path in held)
+    found = list(unreadable_rules(wire, names)) if any_held else []
     for segment, module, rules in _lists(profile):
         rules.dropped = []
         rules.unreadable = [
@@ -168,9 +186,11 @@ class Removal:
         wire = now.profiles[self.profile.name]
         for at in on_deleted_groups(wire, module, Names.of(now)):
             if at not in removed:
+                here = at[0] == GLOBAL_SEGMENT
                 yield (
                     f"{label}: {self._named(*at)} names a deleted group, and the VCO"
-                    " refuses to save the rules with it; remove it too"
+                    " refuses to save the rules with it;"
+                    f" {'remove it too' if here else 'a draft cannot remove it there'}"
                 )
 
 

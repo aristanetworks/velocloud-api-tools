@@ -97,6 +97,9 @@ def _needs_unread(node: Section, path: FieldPath) -> bool:
 
 
 def _problems(node: Section) -> list[str]:
+    """What the model refuses in *node*; nothing once it is lost, as no edit is let."""
+    if node.lost is not None:
+        return []
     try:
         _ = node.model.model_validate(node.plain())
     except ValidationError as error:

@@ -183,7 +183,7 @@ def put_data(step: Write, fetched: Snapshot, context: Context) -> PutModule | No
 
 def _removal(step: Write, fetched: Snapshot) -> ModuleWrite:
     """The update that takes out the rules *step* removes, and changes no other."""
-    module = step.removes[0].module
+    module = step.source
     read = _wire(fetched, step.resource)
     if not isinstance(read, ProfileWire):
         raise PutError(f"{step.resource.label} has no rules to remove")
@@ -205,7 +205,7 @@ def removal_kept(step: Write, sent: ModuleWrite, after: Snapshot) -> bool:
     """Whether the rules of *step*'s module are those *sent*, if it removes any."""
     if not step.removes:
         return True
-    module = step.removes[0].module
+    module = step.source
     stored = as_object(stored_module(after, step.resource, module))
     return same_json(
         stored_rules(stored, module), stored_rules({"data": sent.data}, module)

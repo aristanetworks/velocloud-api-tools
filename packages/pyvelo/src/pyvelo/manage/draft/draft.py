@@ -405,7 +405,8 @@ class Draft(NewGroups):
         if key.kind == "Profile":
             snapshot = self._enterprise.snapshot()
             wire = snapshot.profiles[key.name]
-            note_unreadable(self._nodes[key], wire, Names.of(snapshot))
+            held = self._read[key].held
+            note_unreadable(self._nodes[key], wire, Names.of(snapshot), held)
 
     def _dropped(self) -> _Dropped:
         profiles = ((k, n) for k, n in self._nodes.items() if k.kind == "Profile")

@@ -1,6 +1,6 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from ipaddress import IPv4Network
 from typing import Final
 
@@ -29,7 +29,7 @@ from pyvelo.manage.model.rule_match import (
 _PREFIX_RULE_TYPE: Final = "prefix"
 
 
-def rule_name(row: dict[str, Json]) -> str | None:
+def rule_name(row: Mapping[str, Json]) -> str | None:
     """The rule row's name, the key its put matches rows by."""
     name = row.get("name")
     return name if isinstance(name, str) else None

@@ -8,7 +8,9 @@ from fake_vco import UPDATE, FakeVco
 from fake_vco_seed import Row
 from pyvelo.core.json import copy_json
 from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
-from pyvelo.manage.bindings.helpers import SEGMENT_REF, module_refs
+from pyvelo.manage.bindings.helpers import SEGMENT_REF, as_object, module_refs
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.draft import ApplyStoppedError, Draft, DraftError, edit
 from pyvelo.manage.draft.handle import RulesHandle
 
@@ -204,23 +206,131 @@ async def test_a_removal_is_refused_with_an_edit_saved_in_the_same_write(
     assert writes(fake) == []
 
 
-async def test_a_removal_drops_the_hub_row_that_only_its_rule_needed(
-    fake: FakeVco,
-) -> None:
-    row = POLICY.row(fake)
-    hub = {"logicalId": "a-hub", "ref": BACKHAUL_REF, "data": {"logicalId": "an-edge"}}
+def hub_row(fake: FakeVco, hub: str) -> Row:
     settings = module(fake, PROFILE, "deviceSettings")
     segment = module_refs(settings, SEGMENT_REF)[0]["logicalId"]
-    row["refs"] = {BACKHAUL_REF: hub | {"segmentLogicalId": segment}}
-    route = {"routeCfg": {"backhaulEdges": [{"edgeLogicalId": "an-edge"}]}}
-    _ = POLICY.add(fake, "by-os", os_version=1)
+    row = {"logicalId": f"service-{hub}", "ref": BACKHAUL_REF}
+    return row | {"segmentLogicalId": segment, "data": {"logicalId": hub}}
+
+
+def add_backhauled(fake: FakeVco, name: str, hub: str) -> None:
+    _ = POLICY.add(fake, name, os_version=1)
+    route = {"routeCfg": {"backhaulEdges": [{"edgeLogicalId": hub}]}}
     POLICY.stored(fake)[0]["action"]["edge2CloudRouteAction"] |= route
+
+
+async def test_a_removal_drops_only_the_hub_row_that_no_other_rule_needs(
+    fake: FakeVco,
+) -> None:
+    kept, gone = hub_row(fake, "hub-1"), hub_row(fake, "hub-2")
+    POLICY.row(fake)["refs"] = {BACKHAUL_REF: [kept, gone]}
+    add_backhauled(fake, "stays", "hub-1")
+    add_backhauled(fake, "goes", "hub-2")
     async with edit(fake.client()) as draft:
         (await POLICY.of(draft)).unreadable[0].remove()
         _ = await draft.plan()
         _ = await draft.apply()
     (update,) = sent(fake)
-    assert BACKHAUL_REF not in update["_update"]["refs"]
+    assert update["_update"]["refs"][BACKHAUL_REF] == kept
+
+
+async def test_a_removal_adds_no_hub_row(fake: FakeVco) -> None:
+    settings = module(fake, PROFILE, "deviceSettings")
+    hub = str(as_object(module_refs(settings, HUB_REF)[0]["data"])["logicalId"])
+    add_backhauled(fake, "stays", hub)
+    _ = POLICY.add(fake, "goes", os_version=1)
+    before = module_refs(POLICY.row(fake), BACKHAUL_REF)
+    async with edit(fake.client()) as draft:
+        (await POLICY.of(draft)).unreadable[0].remove()
+        _ = await draft.plan()
+        _ = await draft.apply()
+    (update,) = sent(fake)
+    assert module_refs(update["_update"], BACKHAUL_REF) == before
+
+
+@both
+async def test_a_removal_drops_only_the_group_row_that_no_other_rule_needs(
+    fake: FakeVco, rules: Rules
+) -> None:
+    group = stored_object(fake, GROUP)["logicalId"]
+    kept, gone = ({"logicalId": n, "ref": ADDRESS_GROUP_REF} for n in (group, "other"))
+    rules.row(fake)["refs"] = {ADDRESS_GROUP_REF: [kept, gone]}
+    _ = rules.add(fake, "stays", dAddressGroup=group)
+    _ = rules.add(fake, "goes", os_version=1, sAddressGroup=group)
+    async with edit(fake.client()) as draft:
+        (await rules.of(draft)).unreadable[0].remove()
+        _ = await draft.plan()
+        _ = await draft.apply()
+    (update,) = sent(fake)
+    assert update["_update"]["refs"][ADDRESS_GROUP_REF] == kept
+
+
+@both
+async def test_a_removal_is_refused_for_a_rule_on_a_deleted_group_elsewhere(
+    fake: FakeVco, rules: Rules
+) -> None:
+    segments = rules.row(fake)["data"]["segments"]
+    rules.add_on_deleted_group(fake, "far")
+    other = copy_json(segments[0])
+    other["segment"]["name"] = "Guest"
+    other[rules.key] = [rules.stored(fake).pop(0)]
+    segments.append(other)
+    _ = rules.add(fake, "by-os", os_version=1)
+    async with edit(fake.client()) as draft:
+        (rule,) = (await rules.of(draft)).unreadable
+        rule.remove()
+        (why,) = (await draft.plan()).refused
+    assert why == (
+        f"profile {PROFILE}: {rules.setting} rule 1 of segment Guest names a deleted"
+        " group, and the VCO refuses to save the rules with it; a draft cannot remove"
+        " it there"
+    )
+
+
+@both
+async def test_a_group_that_is_not_an_id_does_not_fail_the_plan(
+    fake: FakeVco, rules: Rules
+) -> None:
+    _ = rules.add(fake, "odd", dAddressGroup={"a": 1})
+    async with edit(fake.client()) as draft:
+        (await rules.of(draft)).unreadable[0].remove()
+        assert (await draft.plan()).refused == ()
+
+
+async def steer_to_a_missing_port(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        policy = (await draft.profile(PROFILE)).business_policy
+        _ = policy.add_first(
+            "steer", priority="high", steering={"mode": "preferred", "port": "GE4"}
+        )
+        _ = await draft.plan()
+        _ = await draft.apply()
+    rows = POLICY.stored(fake)
+    rows[0] = json.loads(json.dumps(rows[0]).replace("GE4", "GE9"))
+
+
+async def test_an_apply_that_leaves_the_profile_unreadable_does_not_fail(
+    fake: FakeVco,
+) -> None:
+    await steer_to_a_missing_port(fake)
+    _ = FIREWALL.add(fake, "by-os", os_version=1)
+    async with edit(fake.client()) as draft:
+        (await FIREWALL.of(draft)).unreadable[0].remove()
+        _ = await draft.plan()
+        applied = await draft.apply()
+        assert len(applied.changes) == 1
+        assert (await draft.plan()).changes == ()
+    assert FIREWALL.stored(fake)[0]["name"] != "by-os"
+
+
+@both
+async def test_a_segment_without_a_name_does_not_fail_the_opening(
+    fake: FakeVco, rules: Rules
+) -> None:
+    rules.row(fake)["data"]["segments"].append({"segment": {}})
+    async with edit(fake.client()) as draft:
+        _ = await draft.profile(PROFILE)
+        assert (await draft.plan()).changes == ()
 
 
 @both

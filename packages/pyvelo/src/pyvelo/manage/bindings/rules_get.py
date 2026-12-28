@@ -1,6 +1,6 @@
 """Reads shared by the firewall and business policy rules."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from ipaddress import IPv4Network
 from typing import Final, NamedTuple, TypedDict
 
@@ -21,6 +21,7 @@ from pyvelo.manage.model.common import (
 )
 from pyvelo.manage.model.rule_match import PROTOCOL_NUMBERS, Endpoint, GroupRef, Side
 from pyvelo.manage.ownership import ObjectGroupKind
+from pyvelo.manage.snapshot import Module
 
 V6_KEYS: Final = frozenset({"sipV6", "dipV6"})
 ANY_IPV6: Final[Mapping[str, Json]] = dict.fromkeys(sorted(V6_KEYS), "any")
@@ -138,8 +139,18 @@ GROUP_KINDS: Final[tuple[GroupKind, ...]] = (
         lambda desired: desired.service_groups,
     ),
 )
+RULE_LISTS: Final[Mapping[Module, str]] = {"firewall": "outbound", "QOS": "rules"}
+"""The key of a segment's rules in each module that has rules."""
 GROUP_REFS: Final = frozenset(group.ref for group in GROUP_KINDS)
 """The ref names of the groups a rule names."""
+
+
+def named_groups(match: Mapping[str, Json]) -> Iterator[tuple[GroupKind, str]]:
+    """The logical ID of each group that a rule's *match* names, and its kind."""
+    for group in GROUP_KINDS:
+        for keys in SIDE_KEYS.values():
+            if (logical_id := match.get(group.key(keys))) is not None:
+                yield group, str(logical_id)
 
 
 def _any_mask(
