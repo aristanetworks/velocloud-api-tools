@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from pyvelo.manage.bindings.business_policy_get import conditional_backhaul
 from pyvelo.manage.bindings.helpers import as_object, device_segments
 from pyvelo.manage.model import Profile
-from pyvelo.manage.own_rules import own_rules
+from pyvelo.manage.own_rules import own_policy_rules
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire, vco_name
 
 
@@ -34,7 +34,7 @@ def conditional_changes(
 
 
 def _rewritten(edge: EdgeWire, conditional: Mapping[str, bool]) -> bool:
-    for segment, rule in own_rules(edge):
+    for segment, rule in own_policy_rules(edge):
         if (value := conditional.get(segment)) is None:
             continue
         action = as_object(rule.get("action"))

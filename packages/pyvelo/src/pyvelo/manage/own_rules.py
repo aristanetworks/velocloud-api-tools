@@ -19,8 +19,8 @@ def known_policy[T](edge: EdgeWire, found: Read[T]) -> T:
     return found
 
 
-def own_rules(edge: EdgeWire) -> Iterator[tuple[str, dict[str, Json]]]:
-    """Each rule *edge* has of its own, with its segment's name."""
+def own_policy_rules(edge: EdgeWire) -> Iterator[tuple[str, dict[str, Json]]]:
+    """Each business policy rule *edge* has of its own, with its segment's name."""
     if "QOS" not in edge.modules:
         return
     found = per_segment(
