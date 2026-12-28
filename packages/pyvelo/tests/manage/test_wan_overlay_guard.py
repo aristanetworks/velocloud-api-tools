@@ -3,7 +3,11 @@ from pathlib import Path
 from typing import Final
 
 from execute_helpers import (
+    configuration_named,
+    device_settings_row,
     edge_named,
+    make_segments_unreadable,
+    make_vlan_unreadable,
     provision_spoke,
     run,
     stack_reads,
@@ -16,6 +20,7 @@ from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.helpers import as_list, rows_at
 from pyvelo.manage.bindings.wan_links_get import LinkDiscovery
 from pyvelo.manage.plan_run import Planned, plan_unwritten
+from pyvelo.manage.run_report import render_report
 from pyvelo.manage.snapshot import vco_id
 from schedule_edits import add_spoke_b
 from schedule_helpers import copy_hub_and_spokes, edit, load
@@ -469,3 +474,100 @@ async def test_to_auto_detected_counts_a_user_link_the_file_moves_off_the_port(
     assert "edge ut1-spoke-1 is offline and has a user-defined WAN link on GE3;" in (
         message
     )
+
+
+async def test_an_overlay_change_that_the_run_holds_strands_no_link(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await to_user_defined_run(tmp_path)
+    _ = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE3"])
+    make_vlan_unreadable(
+        device_settings_row(fake, configuration_named(fake, "ut1-spoke"))
+    )
+    report = await run(fake, load(files), state)
+    assert report.refused is None
+    assert "? Profile ut1-spoke models.edge6X0.interfaces.GE3" in render_report(report)
+    assert guard_reads(fake) == []
+
+
+async def test_an_override_that_the_run_holds_does_not_protect_its_edge(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    give_links(files, SPOKES[1:])
+    to_user_defined(files)
+    edit(files, SPOKES[0], "  GE3: {}\n", "")
+    with (files / SPOKES[0]).open("a") as file:
+        _ = file.write(f"overrides:\n  interfaces:\n{GE3_AUTO[2:]}")
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
+    make_segments_unreadable(fake, "ut1-spoke-1")
+    message = await refused(fake, files, state)
+    assert "edge ut1-spoke-1 is connected and uses a WAN link on GE3;" in message
+
+
+async def test_a_link_that_the_run_holds_does_not_protect_its_edge(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await to_user_defined_run(tmp_path)
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
+    edge = edge_named(fake, "ut1-spoke-1")
+    with_links(fake, edge, ("USER_DEFINED", "GE4"))
+    message = await refused(fake, files, state)
+    assert "edge ut1-spoke-1 is connected and uses a WAN link on GE3;" in message
+
+
+async def test_an_override_only_in_the_vco_still_protects_its_edge(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await user_defined_applied(tmp_path)
+    to_auto_detected(files)
+    overriding(fake, edge_named(fake, "ut1-spoke-1"), "GE3")
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
+    report = await run(fake, load(files), state)
+    assert report.refused is None
+
+
+async def test_an_override_that_the_run_removes_does_not_protect_its_edge(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await user_defined_applied(tmp_path)
+    own = f"overrides:\n  interfaces:\n{GE3_USER[2:]}"
+    text = (files / SPOKES[0]).read_text()
+    edit(files, SPOKES[0], "  GE3: {}\n", "")
+    with (files / SPOKES[0]).open("a") as file:
+        _ = file.write(own)
+    assert (await run(fake, load(files), state)).ok
+    _ = (files / SPOKES[0]).write_text(text)
+    to_auto_detected(files)
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
+    message = await refused(fake, files, state)
+    assert "edge ut1-spoke-1 is connected and uses a WAN link on GE3;" in message
+
+
+async def test_an_edge_whose_move_off_the_run_holds_is_still_counted(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await user_defined_applied(tmp_path)
+    add_spoke_b(files)
+    to_auto_detected(files)
+    edit(files, SPOKES[0], "profile: ut1-spoke\n", "profile: ut1-spoke-b\n")
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
+    make_segments_unreadable(fake, "ut1-spoke-1")
+    message = await refused(fake, files, state)
+    assert "edge ut1-spoke-1 is connected and uses a WAN link on GE3;" in message
+
+
+async def test_an_edge_whose_move_on_the_run_holds_is_not_counted(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await to_user_defined_run(tmp_path)
+    add_spoke_b(files)
+    edit(files, SPOKES[0], "profile: ut1-spoke\n", "profile: ut1-spoke-b\n")
+    assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKES[0], "profile: ut1-spoke-b\n", "profile: ut1-spoke\n")
+    to_auto_detected(files)
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
+    make_segments_unreadable(fake, "ut1-spoke-1")
+    report = await run(fake, load(files), state)
+    assert report.refused is None

@@ -379,6 +379,11 @@ def make_cloud_security_unreadable(fake: FakeVco, profile: str) -> Json:
     return was
 
 
+def make_segments_unreadable(fake: FakeVco, edge: str) -> None:
+    settings = device_settings_row(fake, edge_configuration_named(fake, edge))
+    del settings["data"]["segments"][0]["segment"]
+
+
 def make_vlan_unreadable(settings: Row) -> None:
     settings["data"]["lan"]["networks"][0]["dhcp"]["leaseTimeSeconds"] = "soon"
 

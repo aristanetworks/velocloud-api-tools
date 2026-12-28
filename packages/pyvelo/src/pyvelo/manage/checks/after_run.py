@@ -4,7 +4,7 @@ Starts from what the VCO holds, not from the files: a difference that the run le
 place stays. A module that the run cannot write stays as stored.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple, Self, final
 
@@ -14,11 +14,18 @@ from pyvelo.manage.bindings.helpers import as_object, named_row, rows_at, stored
 from pyvelo.manage.bindings.interfaces_put import SWITCHED
 from pyvelo.manage.bindings.switched_rows import is_access_row
 from pyvelo.manage.compare import FieldChange, FieldOutcome, same_at
-from pyvelo.manage.flatten import FieldPath, Flat, Leaves, flatten, starts_with
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Flat,
+    Leaves,
+    entry_of,
+    flatten,
+    starts_with,
+)
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import SWITCHED_MODES
-from pyvelo.manage.plan import Plan, applied_changes
+from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen, held_in, observed_flat
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.state import with_changes
@@ -30,6 +37,12 @@ from pyvelo.manage.steps import (
     written_changes,
 )
 from pyvelo.wire.families import ports
+
+
+def ports_overridden(paths: Iterable[FieldPath]) -> frozenset[str]:
+    """The ports whose override *paths* lie in."""
+    ports = (entry_of(path, ("overrides", "interfaces")) for path in paths)
+    return frozenset(port for port in ports if port is not None)
 
 
 class PortRow(NamedTuple):
@@ -160,7 +173,7 @@ class AfterRun:
         }
         moved = frozenset(
             key.name
-            for key, changes in applied_changes(plan).items()
+            for key, changes in written.items()
             if key.kind == "Edge" and any(c.path == ("profile",) for c in changes)
         )
         return cls(snapshot, seen, written, moved)
@@ -194,6 +207,10 @@ class AfterRun:
             if source_of(key.kind, binding_field(change.path)) == source
         )
 
+    def changed_port_overrides(self, edge: ResourceKey) -> frozenset[str]:
+        """The ports of *edge* whose override the run states, changes or removes."""
+        return ports_overridden(change.path for change in self.changes(edge))
+
     def settings(self, key: ResourceKey) -> Flat:
         """What the VCO holds of *key*, with those changes made."""
         if key not in self._settings:
@@ -217,7 +234,7 @@ class AfterRun:
         return self._profiles[name]
 
     def moves(self, edge: str) -> bool:
-        """Whether the plan puts *edge* on another profile, held or not."""
+        """Whether the run puts *edge* on another profile."""
         return edge in self._moved
 
     def writes(self, key: ResourceKey, path: FieldPath) -> bool:
