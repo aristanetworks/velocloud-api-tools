@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -14,12 +15,15 @@ from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.flatten import flatten, starts_with
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Profile
+from pyvelo.manage.model.common import Family
+from pyvelo.manage.model.profile import ModelSettings
+from pyvelo.manage.model.vlan import Vlan
 from pyvelo.manage.plan_run import Planned, plan_unwritten
 from pyvelo.manage.read import Seen, observed_flat, read_snapshot
 from pyvelo.manage.snapshot import Snapshot
 from schedule_documents import with_profile
-from schedule_edits import SPOKE_FILE, add_spoke_b, move_spoke_1
-from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, copy_hub_and_spokes, edit, load
+from schedule_edits import add_spoke_b, make_ge3_access, move_spoke_1
+from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, copy_hub_and_spokes, load
 from state_helpers import stored
 
 GE3: Final = ("models", "edge6X0", "interfaces", "GE3")
@@ -46,15 +50,19 @@ async def read(fake: FakeVco, docs: Documents, root: Path) -> Read:
     return Read(planned, snapshot, read_snapshot(snapshot))
 
 
-def make_ge3_access(files: Path) -> Documents:
-    routed = "GE3: {mode: routed, role: wan, addressing: dhcp}"
-    edit(files, SPOKE_FILE, routed, "GE3: {mode: access, vlan: corp}")
+def with_ge3_access(files: Path) -> Documents:
+    make_ge3_access(files)
     return load(files)
 
 
-def as_read(found: Read, **changed: object) -> Profile:
+def as_read(
+    found: Read,
+    models: Mapping[Family, ModelSettings],
+    vlans: Mapping[str, Vlan] | None = None,
+) -> Profile:
     profile = found.seen[SPOKE].value
     assert isinstance(profile, Profile)
+    changed = {"models": models} | ({} if vlans is None else {"vlans": vlans})
     return profile.model_copy(update=changed)
 
 
@@ -65,7 +73,7 @@ async def test_the_view_leaves_out_a_change_in_a_module_that_the_run_holds(
     make_vlan_unreadable(
         device_settings_row(fake, configuration_named(fake, SPOKE.name))
     )
-    docs = make_ge3_access(copy_hub_and_spokes(tmp_path))
+    docs = with_ge3_access(copy_hub_and_spokes(tmp_path))
     found = await read(fake, docs, root)
     drafted = with_profile(
         docs, as_read(found, models=docs.profiles[SPOKE.name].models)
@@ -82,7 +90,7 @@ async def test_the_view_keeps_what_the_vco_holds_and_the_files_do_not(
 ) -> None:
     fake, root = await u1_applied(tmp_path)
     shorten_guest_lease(fake, configuration_named(fake, SPOKE.name))
-    found = await read(fake, make_ge3_access(copy_hub_and_spokes(tmp_path)), root)
+    found = await read(fake, with_ge3_access(copy_hub_and_spokes(tmp_path)), root)
     leaves = observed_flat(found.seen[SPOKE]).leaves
     assert found.after.settings(SPOKE).leaves == {**leaves, GE3: ACCESS}
     assert found.after.writes(SPOKE, GE4)
@@ -97,7 +105,7 @@ async def test_the_view_of_documents_holds_each_value_that_differs(
     fake, root = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     found = await read(fake, load(files), root)
-    file = make_ge3_access(files).profiles[SPOKE.name]
+    file = with_ge3_access(files).profiles[SPOKE.name]
     vlans = {name: vlan for name, vlan in file.vlans.items() if name != "voice"}
     profile = as_read(found, models=file.models, vlans=vlans)
     docs = with_profile(load(files), profile)

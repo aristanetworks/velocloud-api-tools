@@ -29,7 +29,9 @@ def _profile_problems(run: ProposedRun) -> Iterator[Problem]:
 CHECKS: Final[tuple[Check, ...]] = (
     reads_nothing(lambda run: port_take_over_problems(run.documents, run.snapshot)),
     reads_nothing(_profile_problems),
-    reads_nothing(lambda run: profile_vlan_problems(run.documents, run.snapshot)),
+    reads_nothing(
+        lambda run: profile_vlan_problems(run.documents, run.snapshot, run.after)
+    ),
     lambda run: stranding_problems(
         run.client, run.documents, run.snapshot, run.plan, run.edges
     ),

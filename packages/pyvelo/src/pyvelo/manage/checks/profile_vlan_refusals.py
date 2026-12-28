@@ -18,6 +18,7 @@ from pyvelo.manage.bindings.vlans_get import (
     vlan_id_of,
     vlan_names,
 )
+from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
@@ -47,17 +48,18 @@ def edges_on_their_profile(
 
 
 def profile_vlan_problems(
-    documents: Documents, snapshot: Snapshot
+    documents: Documents, snapshot: Snapshot, after: AfterRun
 ) -> Iterator[Problem]:
     """Each profile VLAN removed, renumbered or added over a managed edge's row."""
+    vlans_after = {name: after.profile(name).vlans() for name in documents.profiles}
     for _, edge, wire in edges_on_their_profile(documents, snapshot):
-        profile = documents.profiles.get(edge.profile)
-        if wire.profile is None or profile is None:
+        vlans = vlans_after.get(edge.profile)
+        if wire.profile is None or vlans is None:
             continue
-        file = documents.files.get(ResourceKey("Profile", profile.name))
+        file = documents.files.get(ResourceKey("Profile", edge.profile))
         had = vlan_names(wire.profile)
-        new = {n: v.vlan_id for n, v in profile.vlans.items() if v.vlan_id not in had}
-        kept = {v.vlan_id for v in profile.vlans.values()}
+        new = {name: number for name, number in vlans.items() if number not in had}
+        kept = set(vlans.values())
         taken_over: set[int] = set()
         for row in override_networks(wire):
             vlan_id = vlan_id_of(row)

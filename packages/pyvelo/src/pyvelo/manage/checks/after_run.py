@@ -18,7 +18,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import SWITCHED_MODES
 from pyvelo.manage.plan import Plan, applied_changes
-from pyvelo.manage.read import Observation, Seen, observed_flat
+from pyvelo.manage.read import Observation, Seen, held_in, observed_flat
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import binding_field, holding, holding_field, written_changes
@@ -50,8 +50,8 @@ class ProfileAfter:
     """The profile as stored; None for one the run creates."""
     before: Leaves
     after: Leaves
-    ports_held: bool
-    """Whether the run leaves the ports as stored."""
+    device_settings_held: bool
+    """Whether the run leaves the device settings as stored: the ports and VLANs."""
     rules_held: bool
     """Whether the run leaves the business policy as stored."""
 
@@ -81,6 +81,19 @@ class ProfileAfter:
         block = {} if self.wire is None else stored_models(self.wire).get(family)
         return is_access_row(named_row(rows_at(block, *SWITCHED), port))
 
+    def vlans(self) -> dict[str, int] | None:
+        """Each VLAN's ID by name after the run; None if it leaves them as stored."""
+        if self.device_settings_held:
+            return None
+        found: dict[str, int] = {}
+        for path, value in self.after.items():
+            match path, value:
+                case ("vlans", name, "vlan_id"), int(vlan_id):
+                    found[name] = vlan_id
+                case _:
+                    pass
+        return found
+
     def _written_mode(self, family: str, port: str) -> Json:
         """The mode the run's settings give *port*, or None without the port."""
         leaf = self.after.get(("models", family, "interfaces", port))
@@ -88,7 +101,7 @@ class ProfileAfter:
 
     def _changes_ports(self, family: str) -> bool:
         """Whether the ports of *family* are read and written, not left as stored."""
-        leaves = () if self.ports_held else (*self.before, *self.after)
+        leaves = () if self.device_settings_held else (*self.before, *self.after)
         return any(starts_with(path, ("models", family)) for path in leaves)
 
 
@@ -141,9 +154,7 @@ class AfterRun:
     def of_plan(cls, plan: Plan, snapshot: Snapshot, seen: Seen) -> Self:
         """The view after a run of *plan*."""
         written = {
-            found.key: written_changes(
-                found, seen[found.key].held if found.key in seen else {}
-            )
+            found.key: written_changes(found, held_in(seen, found.key))
             for found in plan.resources
         }
         moved = frozenset(
@@ -161,7 +172,7 @@ class AfterRun:
         for name, profile in documents.profiles.items():
             key = ResourceKey("Profile", name)
             reading = seen.get(key)
-            held = {} if reading is None else reading.held
+            held = held_in(seen, key)
             wanted, stored = flatten(profile).leaves, _stored(reading)
             written[key] = tuple(
                 change
@@ -190,12 +201,13 @@ class AfterRun:
         if name not in self._profiles:
             key = ResourceKey("Profile", name)
             reading = self._seen.get(key)
-            held = {} if reading is None else reading.held
+            held = held_in(self._seen, key)
             self._profiles[name] = ProfileAfter(
                 self._snapshot.profiles.get(name),
                 _stored(reading).leaves,
                 self.settings(key).leaves,
-                ports_held=holding("Profile", held, "deviceSettings") is not None,
+                device_settings_held=holding("Profile", held, "deviceSettings")
+                is not None,
                 rules_held=holding("Profile", held, "QOS") is not None,
             )
         return self._profiles[name]
@@ -207,7 +219,7 @@ class AfterRun:
     def writes(self, key: ResourceKey, path: FieldPath) -> bool:
         """Whether the run writes the field of *key* that *path* is read with."""
         if self._writes_whole:
-            held = self._seen[key].held if key in self._seen else {}
+            held = held_in(self._seen, key)
             return holding_field(key.kind, path, held) is None
         field = binding_field(path)
         return any(binding_field(c.path) == field for c in self.changes(key))

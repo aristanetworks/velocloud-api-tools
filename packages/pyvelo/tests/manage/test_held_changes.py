@@ -16,7 +16,7 @@ from pyvelo.manage.draft import edit as draft_edit
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.run_report import RunReport
-from schedule_edits import SPOKE_FILE
+from schedule_edits import SPOKE_FILE, make_ge3_access
 from schedule_helpers import SPOKE, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import spoke_profile_family
 
@@ -49,8 +49,7 @@ async def test_a_held_port_change_that_would_delete_subinterfaces_is_not_refused
         {"subinterfaceId": 100, "subinterfaceType": "SUB_INTERFACE"}
     ]
     files = copy_hub_and_spokes(tmp_path)
-    routed = "GE3: {mode: routed, role: wan, addressing: dhcp}"
-    edit(files, SPOKE_FILE, routed, "GE3: {mode: access, vlan: corp}")
+    make_ge3_access(files)
     since = len(fake.calls)
     assert_held(await run(fake, load(files), state), GE3)
     assert writes(fake, since) == []

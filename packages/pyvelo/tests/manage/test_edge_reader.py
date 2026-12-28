@@ -14,12 +14,10 @@ from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.plan_run import Planned, plan_unwritten
 from pyvelo.manage.snapshot import vco_id, vco_name
 from schedule_documents import DOCS
-from schedule_edits import SPOKE_FILE
+from schedule_edits import SPOKE_FILE, make_ge3_access
 from schedule_helpers import HUB, SPOKE, copy_hub_and_spokes, edit, load
 from state_helpers import stored
 
-GE3: Final = "      GE3: {mode: routed, role: wan, addressing: dhcp}\n"
-GE3_ACCESS: Final = "      GE3: {mode: access, vlan: corp}\n"
 VPN: Final = (
     "    vpn:\n      hubs: [ut1-hub-1]\n      backhaul: [ut1-hub-1]\n"
     "      conditional_backhaul: true\n"
@@ -40,7 +38,7 @@ async def test_a_plan_that_two_checks_need_an_edge_for_reads_it_once(
     fake, state = await u1_applied(tmp_path)
     edge = provision_spoke(fake, UNMANAGED)
     files = copy_hub_and_spokes(tmp_path)
-    edit(files, SPOKE_FILE, GE3, GE3_ACCESS)
+    make_ge3_access(files)
     edit(files, SPOKE_FILE, VPN, "")
     _ = await planned(fake, files, state)
     assert stack_reads(fake, edge) == 1

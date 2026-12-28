@@ -1,8 +1,20 @@
+from copy import deepcopy
 from pathlib import Path
 from typing import Final
 
 import pytest
-from execute_helpers import converged, run, u1_applied, writes
+from execute_helpers import (
+    configuration_named,
+    converged,
+    device_settings_row,
+    make_vlan_unreadable,
+    run,
+    u1_applied,
+    writes,
+)
+from fake_vco import FakeVco, held
+from fake_vco_seed import Row
+from fill_helpers import row_named
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
@@ -10,11 +22,12 @@ from schedule_edits import (
     remove_guest_addresses,
     remove_guest_vlan,
 )
-from schedule_helpers import copy_hub_and_spokes, edit, load, spoke_renamed
+from schedule_helpers import SPOKE, copy_hub_and_spokes, edit, load, spoke_renamed
 from vlan_override_helpers import (
     SPOKE_2_FILE,
     spoke_2_networks,
     spoke_2_vlan,
+    spoke_profile_family,
     stated,
     ui_add_edge_only,
 )
@@ -28,6 +41,21 @@ CAMS: Final = (
     "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26,"
     " pool: {start: 10, size: 20}}\n"
 )
+
+
+def spoke_settings(fake: FakeVco) -> Row:
+    return device_settings_row(fake, configuration_named(fake, SPOKE.name))
+
+
+def spoke_networks(fake: FakeVco) -> list[Row]:
+    return spoke_settings(fake)["data"]["lan"]["networks"]
+
+
+async def guest_taken_over(tmp_path: Path) -> tuple[FakeVco, Path, Path]:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    assert (await run(fake, stated(folder, remove=GUEST, add=GUEST_OVERRIDE), state)).ok
+    return fake, state, folder
 
 
 async def test_a_run_that_takes_a_vlan_over_writes_it_whole_and_converges(
@@ -148,3 +176,94 @@ async def test_adding_a_profile_vlan_an_edge_has_locally_is_refused_before_any_c
         f" with the same {same} in the VCO, {outcome}; remove it from the edge first"
     )
     assert len(writes(fake)) == sent
+
+
+async def test_a_held_vlan_id_change_does_not_refuse_the_run(tmp_path: Path) -> None:
+    fake, state, folder = await guest_taken_over(tmp_path)
+    make_vlan_unreadable(spoke_settings(fake))
+    edit(folder, SPOKE_FILE, "vlan_id: 20\n", "vlan_id: 21\n")
+    edit(folder, SPOKE_FILE, "priority: high", "priority: low")
+    since = len(fake.calls)
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    assert report.schedule is not None
+    assert (SPOKE, ("vlans", "guest", "vlan_id")) in {
+        (hold.resource, hold.change.path) for hold in report.schedule.held
+    }
+    assert writes(fake, since) == ["configuration/updateConfigurationModule"]
+    policy = held(fake, configuration_named(fake, SPOKE.name), "QOS")
+    rule = row_named(policy["data"]["segments"][0]["rules"], "critical-app")
+    assert rule["action"]["QoS"]["txScheduler"]["priority"] == "low"
+    assert row_named(spoke_networks(fake), "guest")["vlanId"] == 20
+
+
+def add_outside_vlan(fake: FakeVco, state: Path) -> None:
+    for networks, override in (
+        (spoke_networks(fake), False),
+        (spoke_2_networks(fake, state), True),
+    ):
+        extra = deepcopy(row_named(networks, "guest"))
+        networks.append(extra | {"name": "extra", "vlanId": 77, "override": override})
+
+
+async def test_a_vlan_added_in_the_vco_that_an_edge_takes_over_does_not_refuse_the_run(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    add_outside_vlan(fake, state)
+    since = len(fake.calls)
+    report = await run(fake, load(copy_hub_and_spokes(tmp_path)), state)
+    assert report.refused is None
+    assert not report.ok
+    assert writes(fake, since) == []
+    assert row_named(spoke_networks(fake), "extra")["vlanId"] == 77
+    assert spoke_2_vlan(fake, state, 77)["override"] is True
+
+
+async def test_a_removed_vlan_is_refused_beside_one_added_in_the_vco(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await guest_taken_over(tmp_path)
+    add_outside_vlan(fake, state)
+    edit(folder, SPOKE_2_FILE, GUEST_OVERRIDE, "")
+    remove_guest_vlan(folder)
+    remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
+    since = len(fake.calls)
+    refused = (await run(fake, load(folder), state)).refused or ""
+    assert "removing VLAN guest (VLAN ID 20) is refused" in refused
+    assert "extra" not in refused
+    assert writes(fake, since) == []
+
+
+async def test_removing_an_unreadable_vlan_does_not_refuse_the_run(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await guest_taken_over(tmp_path)
+    make_vlan_unreadable(spoke_settings(fake))
+    edit(folder, SPOKE_2_FILE, GUEST_OVERRIDE, "")
+    remove_guest_vlan(folder)
+    remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
+    since = len(fake.calls)
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    assert report.schedule is not None
+    assert (SPOKE, ("vlans", "guest", "vlan_id")) in {
+        (hold.resource, hold.change.path) for hold in report.schedule.held
+    }
+    assert writes(fake, since) == []
+
+
+async def test_a_vlan_deleted_in_the_vco_does_not_refuse_the_run_over_a_local_vlan(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await guest_taken_over(tmp_path)
+    networks = spoke_networks(fake)
+    networks.remove(row_named(networks, "guest"))
+    for port in spoke_profile_family(fake, state)["lan"]["interfaces"]:
+        port["vlanIds"] = [n for n in port.get("vlanIds") or [] if n != 20]
+    since = len(fake.calls)
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    assert not report.ok
+    assert writes(fake, since) == []
+    assert spoke_2_vlan(fake, state, 20)["override"] is True

@@ -69,6 +69,11 @@ class Observation:
 type Seen = Mapping[ResourceKey, Observation]
 
 
+def held_in(seen: Seen, key: ResourceKey) -> Mapping[FieldPath, str]:
+    """The held fields of *key*, with why; none when it was not read."""
+    return seen[key].held if key in seen else {}
+
+
 @functools.cache
 def field_adapter(kind: type[BaseModel], field: str) -> TypeAdapter[object]:
     """The adapter that validates *kind*'s field *field*."""
