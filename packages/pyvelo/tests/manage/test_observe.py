@@ -5,7 +5,7 @@ from typing import Final, cast
 
 import httpx2
 import pytest
-from fake_vco import FakeVco
+from fake_vco import STACK, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import ENTERPRISE, VERSION_READ, LabVco, catalogue, catalogue_classes
 from manage_testing import make_jsonrpc_response, make_transport
@@ -21,7 +21,6 @@ from pyvelo.manage.read import read_snapshot
 from pyvelo.manage.snapshot import Snapshot
 from schedule_documents import DOCS
 
-STACK: Final = "edge/getEdgeConfigurationStack"
 CATALOGUE: Final = "configuration/getIdentifiableApplications"
 EVERYTHING: Final[Mapping[Kind, frozenset[str]]] = {
     "Profile": frozenset({"ut1-hub", "ut1-spoke"}),

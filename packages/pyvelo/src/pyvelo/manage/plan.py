@@ -17,10 +17,10 @@ from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
+    entry_of,
     flatten,
     render_path,
     render_value,
-    starts_with,
 )
 from pyvelo.manage.life import NOT_YET_RECORDED, Life
 from pyvelo.manage.load import Documents
@@ -57,18 +57,12 @@ def resource_order(key: ResourceKey) -> tuple[int, str]:
     return tuple(RESOURCES).index(key.kind), key.name
 
 
-def _entry(change: FieldChange, path: FieldPath) -> str | None:
-    """The map entry under *path* that *change* is in, if it is under *path*."""
-    inside = starts_with(change.path, path) and len(change.path) > len(path)
-    return change.path[len(path)] if inside else None
-
-
 def _converged_entries(comparison: ResourceComparison, path: FieldPath) -> set[str]:
     return {
         entry
         for c in comparison.changes
         if c.outcome is FieldOutcome.CONVERGED
-        and (entry := _entry(c, path)) is not None
+        and (entry := entry_of(c.path, path)) is not None
     }
 
 
@@ -96,7 +90,7 @@ def _dropped_by_converged(
                 for c in comparison.changes
                 if c.outcome in OUTSIDE
                 and c.observed is ABSENT
-                and _entry(c, path) in converged
+                and entry_of(c.path, path) in converged
             }:
                 found[referrer] = found.get(referrer, set()) | paths
     return found

@@ -9,7 +9,7 @@ from typing import Any, cast
 
 import httpx2
 import pytest
-from fake_vco import UPDATE
+from fake_vco import STACK, UPDATE
 from manage_testing import MockVcoClientFactory, make_module_json
 from manage_testing.answers import RpcError
 from manage_testing.module_store import ModuleStore
@@ -478,9 +478,6 @@ async def test_the_client_tells_a_skipped_write_from_a_refused_one(
     with pytest.raises(ConfigConflictError) as conflict:
         _ = await client.configuration.update_configuration_module(request)
     assert conflict.value.skipped is not conditional_check
-
-
-STACK = "edge/getEdgeConfigurationStack"
 
 
 def rule(name: str, **extra: object) -> dict[str, Any]:

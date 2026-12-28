@@ -29,7 +29,13 @@ from pyvelo.manage.referrers import (
     UnplacedListing,
 )
 from pyvelo.manage.safety_state import State
-from pyvelo.manage.steps import Call, binding_field, holding, render_step, source_of
+from pyvelo.manage.steps import (
+    Call,
+    binding_field,
+    holding_field,
+    render_step,
+    source_of,
+)
 
 
 @dataclass(frozen=True)
@@ -199,8 +205,7 @@ def _model_kinds(model: type[BaseModel]) -> frozenset[Kind]:
 def _held(state: State, key: ResourceKey, at: FieldPath) -> bool:
     if state.field_state(key, at) == "held":
         return True
-    source = source_of(key.kind, at)
-    return holding(key.kind, state.held.get(key, ()), source) is not None
+    return holding_field(key.kind, at, state.held.get(key, ())) is not None
 
 
 def final_problems(

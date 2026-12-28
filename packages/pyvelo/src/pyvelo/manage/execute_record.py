@@ -29,7 +29,7 @@ from pyvelo.manage.plan import resource_order
 from pyvelo.manage.read import Observation, Seen, building_of, observed_flat
 from pyvelo.manage.state import has_line, state_after, taken_at, with_changes
 from pyvelo.manage.state_store import Store
-from pyvelo.manage.steps import Call, Step, Write, binding_field, holding, source_of
+from pyvelo.manage.steps import Call, Step, Write, holding_field
 from pyvelo.manage.store_writes import (
     StepKind,
     StoreWrite,
@@ -50,10 +50,9 @@ def _held(
     for change in comparison.changes if comparison is not None else ():
         if change.outcome in _SETTLED:
             continue
-        source = source_of(key.kind, binding_field(change.path))
         if (
             change.outcome is not FieldOutcome.APPLY
-            or holding(key.kind, holds, source) is not None
+            or holding_field(key.kind, change.path, holds) is not None
         ):
             held.add(change.path)
     return held

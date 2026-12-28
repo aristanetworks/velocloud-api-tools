@@ -17,7 +17,7 @@ from pyvelo.manage.checks.hubs_in_use import HubInUse, LostHub, hubs_in_use
 from pyvelo.manage.checks.profile_refusals import lost_hubs
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.checks.run_checks import check_run
-from pyvelo.manage.compare import FieldOutcome, same_at
+from pyvelo.manage.compare import same_at
 from pyvelo.manage.completion import CompletionError
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
@@ -36,7 +36,7 @@ from pyvelo.manage.observe import (
 )
 from pyvelo.manage.operations.roles import DisableBackhaul
 from pyvelo.manage.pending import Claims, claims
-from pyvelo.manage.plan import Plan
+from pyvelo.manage.plan import Plan, applied_changes
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import (
     Seen,
@@ -167,10 +167,9 @@ def _hubs_to_lose(
     """Each hub that *steps* take off a profile's lists or take backhaul from."""
     found = dict[ResourceKey, set[LostHub]]()
     applied = {
-        (comparison.key, change.path)
-        for comparison in planned.resources
-        for change in comparison.changes
-        if change.outcome is FieldOutcome.APPLY
+        (key, change.path)
+        for key, changes in applied_changes(planned).items()
+        for change in changes
     }
     for key in dict.fromkeys(step.resource for step in steps):
         profile = documents.get(key)
@@ -248,7 +247,7 @@ def _rolled_back(
     for key, paths in chosen.fields.items():
         if (stored := previous.get(key)) is None:
             continue
-        found = observed_flat(seen[key]).leaves if key in seen else {}
+        found = observed_flat(seen.get(key)).leaves
         taken[key] = taken_at(stored, found, paths)
     for key, units in chosen.released.items():
         if (stored := taken.get(key)) is not None:

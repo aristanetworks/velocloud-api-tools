@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from drift_helpers import rolled
 from execute_helpers import (
     configuration_named,
     converged,
@@ -15,6 +16,7 @@ from execute_helpers import (
 from fake_vco import FakeVco, held
 from fake_vco_seed import Row
 from fill_helpers import row_named
+from pyvelo.manage.selection import Named
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
@@ -22,9 +24,18 @@ from schedule_edits import (
     remove_guest_addresses,
     remove_guest_vlan,
 )
-from schedule_helpers import SPOKE, copy_hub_and_spokes, edit, load, spoke_renamed
+from schedule_helpers import (
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+    copy_hub_and_spokes,
+    edit,
+    load,
+    spoke_renamed,
+)
 from vlan_override_helpers import (
     SPOKE_2_FILE,
+    edge_device_settings,
     spoke_2_networks,
     spoke_2_vlan,
     spoke_profile_family,
@@ -218,6 +229,58 @@ async def test_a_vlan_added_in_the_vco_that_an_edge_takes_over_does_not_refuse_t
     assert writes(fake, since) == []
     assert row_named(spoke_networks(fake), "extra")["vlanId"] == 77
     assert spoke_2_vlan(fake, state, 77)["override"] is True
+
+
+async def test_a_vlan_setting_is_written_beside_a_taken_over_vlan_added_in_the_vco(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    add_outside_vlan(fake, state)
+    folder = copy_hub_and_spokes(tmp_path)
+    edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    networks = spoke_networks(fake)
+    assert row_named(networks, "guest")["dhcp"]["leaseTimeSeconds"] == 43200
+    assert row_named(networks, "extra")["vlanId"] == 77
+    assert spoke_2_vlan(fake, state, 77)["override"] is True
+
+
+async def test_a_vlan_is_added_beside_one_changed_in_the_vco(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    for edge in (SPOKE_1, SPOKE_2):
+        lan = edge_device_settings(fake, state, edge)["lan"]
+        row_named(lan["networks"], "guest")["dhcp"]["leaseTimeSeconds"] = 3600
+    row_named(spoke_networks(fake), "guest")["dhcp"]["leaseTimeSeconds"] = 3600
+    folder = copy_hub_and_spokes(tmp_path)
+    add_lab_vlan(folder)
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    networks = spoke_networks(fake)
+    assert row_named(networks, "lab")["vlanId"] == 40
+    assert row_named(networks, "guest")["dhcp"]["leaseTimeSeconds"] == 3600
+    assert spoke_2_vlan(fake, state, 40)["cidrIp"] == "10.2.40.1"
+
+
+async def test_rolling_back_one_field_of_a_vlan_deleted_in_the_vco_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    edges = (edge_device_settings(fake, state, e) for e in (SPOKE_1, SPOKE_2))
+    lans = [edge["lan"]["networks"] for edge in edges]
+    for networks in (spoke_networks(fake), *lans):
+        networks.remove(row_named(networks, "guest"))
+    for port in spoke_profile_family(fake, state)["lan"]["interfaces"]:
+        port["vlanIds"] = [n for n in port.get("vlanIds") or [] if n != 20]
+    named = (
+        Named(SPOKE, ("vlans", "guest", "dhcp")),
+        Named(SPOKE_2, ("vlans", "guest")),
+    )
+    since = len(fake.calls)
+    docs = load(copy_hub_and_spokes(tmp_path))
+    report = await rolled(fake, docs, state, *named)
+    assert "names guest, which Profile ut1-spoke vlans lacks" in (report.refused or "")
+    assert writes(fake, since) == []
 
 
 async def test_a_removed_vlan_is_refused_beside_one_added_in_the_vco(

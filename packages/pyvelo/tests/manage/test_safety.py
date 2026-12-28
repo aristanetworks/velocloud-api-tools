@@ -20,6 +20,7 @@ from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.manage.plan import Plan, plan_offline
 from pyvelo.manage.read import Observation
 from pyvelo.manage.safety import removed_keys
+from pyvelo.manage.safety_state import State
 from pyvelo.manage.steps import (
     Call,
     Step,
@@ -161,6 +162,31 @@ def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None
     outcomes = {c.path[:2]: c.outcome for c in comparison(p, SPOKE).changes}
     assert outcomes[("vlans", "corp")] is FieldOutcome.DRIFT
     assert checked_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen) == ()
+
+
+def test_a_partly_written_map_has_the_written_entries_and_the_vcos_others() -> None:
+    spoke = SEEN[SPOKE].value
+    assert isinstance(spoke, Profile)
+    corp = spoke.vlans["corp"]
+    wanted, stored = (
+        spoke.model_copy(update={"vlans": dict.fromkeys(names, corp)})
+        for names in (
+            ("corp", "added", "partial", "gone"),
+            ("corp", "removed", "extra"),
+        )
+    )
+    state = State({SPOKE: wanted}, {SPOKE: stored}, {}, {SPOKE}, {SPOKE: "observed"})
+    state.set(SPOKE, ("vlans",), "both")
+    state.written[SPOKE] = [
+        FieldChange(("vlans", name, "vlan_id"), FieldOutcome.APPLY, old, new, old)
+        for name, old, new in (
+            ("added", ABSENT, 40),
+            ("partial", ABSENT, 50),
+            ("removed", 20, ABSENT),
+        )
+    ]
+    state.waiting[SPOKE, ("vlans",)] = [("vlans", "partial", "segment")]
+    assert state.map_keys(SPOKE, ("vlans",)) == {"corp", "added", "extra"}
 
 
 def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:

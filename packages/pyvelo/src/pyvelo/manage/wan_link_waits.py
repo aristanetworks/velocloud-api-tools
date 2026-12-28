@@ -14,7 +14,7 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.wan_link import linked_ports
 from pyvelo.manage.read import Observation, Seen
-from pyvelo.manage.steps import holding, source_of
+from pyvelo.manage.steps import holding_field
 
 _LINKS: Final[FieldPath] = ("wan_links",)
 _PORTS: Final[FieldPath] = ("overrides", "interfaces")
@@ -30,7 +30,7 @@ def with_waiting_links(
         reading = seen.get(key)
         if reading is None or not edge.wan_links or _LINKS in reading.held:
             continue
-        held = holding(key.kind, reading.held, source_of(key.kind, _PORTS[:1]))
+        held = holding_field(key.kind, _PORTS, reading.held)
         port = _changed_port(edge, previous.get(key))
         if held is not None and port is not None:
             reason = (

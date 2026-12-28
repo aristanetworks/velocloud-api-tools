@@ -17,8 +17,8 @@ from pyvelo.manage.bindings.helpers import (
 )
 from pyvelo.manage.bindings.hub_use import policy_rows
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
-from pyvelo.manage.checks.after_run import Leaves, PortRow, ProfileAfter
-from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.checks.after_run import PortRow, ProfileAfter
+from pyvelo.manage.flatten import FieldPath, Leaves
 from pyvelo.manage.model.common import names_of
 from pyvelo.manage.model.profile import SWITCHED_MODES
 from pyvelo.manage.snapshot import ProfileWire

@@ -4,10 +4,9 @@ No edge is checked before a profile is saved. The VCO refuses a profile that mak
 pair's port routed, and saves one that disables it or makes it a trunk.
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from typing import Final
 
-from pyvelo.core.json import Json
 from pyvelo.manage.bindings.helpers import is_enabled, module_data, named_row
 from pyvelo.manage.bindings.high_availability_get import (
     other_high_availability,
@@ -21,7 +20,7 @@ from pyvelo.manage.bindings.switched_rows import (
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.profile_refusals import changes_high_availability
 from pyvelo.manage.compare import FieldChange
-from pyvelo.manage.flatten import FieldPath, render_path, starts_with
+from pyvelo.manage.flatten import FieldPath, Leaves, render_path, starts_with
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, ResourceKey
 from pyvelo.manage.model.high_availability import (
@@ -76,8 +75,8 @@ def _pair_port_after(
 def _fits_after(
     port: str,
     edge: EdgeWire | None,
-    before: Mapping[FieldPath, Json],
-    after: Mapping[FieldPath, Json],
+    before: Leaves,
+    after: Leaves,
     *,
     inherited: bool,
 ) -> bool:
@@ -157,7 +156,7 @@ def _unfit_ports(
         if _fits_after(
             port,
             edge,
-            {} if reading is None else observed_flat(reading).leaves,
+            observed_flat(reading).leaves,
             after.settings(key).leaves,
             inherited=after.profile(file.profile).is_access(file.model, port),
         ):

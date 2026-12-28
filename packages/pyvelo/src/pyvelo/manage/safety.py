@@ -8,7 +8,7 @@ from pyvelo.core.json import ABSENT
 from pyvelo.manage import bindings
 from pyvelo.manage import operations as ops
 from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.manage.flatten import FieldPath, starts_with
+from pyvelo.manage.flatten import FieldPath, entry_of
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import keys_of_sites
 from pyvelo.manage.model import Resource, ResourceKey
@@ -94,8 +94,7 @@ def removed_keys(
     removing: set[str] = set()
     removed_paths = {c.path for c in step.changes if c.desired is ABSENT}
     for change in planned.changes if planned is not None else ():
-        if starts_with(change.path, path) and len(change.path) > len(path):
-            entry = change.path[len(path)]
+        if (entry := entry_of(change.path, path)) is not None:
             written = change.path in removed_paths
             if written:
                 removing.add(entry)
@@ -126,13 +125,14 @@ def _apply_write(
         if not any(c in step.changes for c in changes):
             continue
         rest = [
-            c
+            c.path
             for c in changes
             if c not in state.written[key]
             and c.outcome not in {FieldOutcome.CONVERGED, FieldOutcome.RELEASED}
             and not state.covered(key, c)
         ]
         state.set(key, at, "both" if rest else "desired")
+        state.waiting[key, at] = rest
     for site, removed in cascades:
         at = binding_field(site.path)
         referrers = state.referrers.get(key, ())

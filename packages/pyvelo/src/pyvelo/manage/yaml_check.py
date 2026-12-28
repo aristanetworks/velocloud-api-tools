@@ -14,7 +14,7 @@ from pyvelo.core.json import (
     is_list,
     same_json,
 )
-from pyvelo.manage.flatten import FieldPath, starts_with
+from pyvelo.manage.flatten import FieldPath, Leaves, starts_with
 from pyvelo.manage.model_path import (
     PathStep,
     is_order,
@@ -22,8 +22,6 @@ from pyvelo.manage.model_path import (
     item_keys,
     model_steps,
 )
-
-type Leaves = Mapping[FieldPath, Json]
 
 
 def intended(
