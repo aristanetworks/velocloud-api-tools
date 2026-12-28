@@ -18,6 +18,12 @@ from pyvelo.manage.bindings.switched_rows import (
     edge_switched_rows,
     is_access_row,
 )
+from pyvelo.manage.checks.profile_refusals import (
+    applied_changes,
+    changes_high_availability,
+    is_moved,
+)
+from pyvelo.manage.checks.subinterface_refusals import ProfileWrite
 from pyvelo.manage.compare import FieldChange
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, starts_with
 from pyvelo.manage.load import Documents
@@ -28,16 +34,10 @@ from pyvelo.manage.model.high_availability import (
 )
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.profile_refusals import (
-    applied_changes,
-    changes_high_availability,
-    is_moved,
-)
 from pyvelo.manage.read import Observation, Seen, observed_flat
 from pyvelo.manage.snapshot import EdgeWire, Snapshot
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import binding_field, holding, source_of
-from pyvelo.manage.subinterface_refusals import ProfileWrite
 
 _TURN_OFF: Final = f"turn it off ({HIGH_AVAILABILITY_FIELD}.mode: none) and apply"
 

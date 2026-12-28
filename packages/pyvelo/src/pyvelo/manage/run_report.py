@@ -16,6 +16,7 @@ from pyvelo.manage.changes import (
     headed,
     text_lines,
 )
+from pyvelo.manage.checks.hubs_in_use import HubInUse
 from pyvelo.manage.compare import Action, FieldChange, same_value
 from pyvelo.manage.drift_report import drift_lines, drifted
 from pyvelo.manage.execute import Executed
@@ -27,7 +28,6 @@ from pyvelo.manage.high_availability_report import (
     StoredHighAvailability,
     stored_lines,
 )
-from pyvelo.manage.hubs_in_use import HubInUse
 from pyvelo.manage.life import UNDER_CONSTRUCTION, Life
 from pyvelo.manage.lifecycle import Refusal, scheduled_life
 from pyvelo.manage.load import TARGET_FILE
