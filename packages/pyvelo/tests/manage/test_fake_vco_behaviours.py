@@ -846,9 +846,13 @@ def test_a_changed_write_sets_the_group_refs_from_the_rules_sent_as_the_vco_does
     fake = FakeVco("17-spoke-edges")
     row = held(fake, find(fake, name), module)
     group = by_name(fake.store.objects, "ut1-dc-servers")
-    rule = {"name": "x", "match": {"dAddressGroup": group["logicalId"]}, "action": {}}
+    rule: Json = {
+        "name": "x",
+        "match": {"dAddressGroup": group["logicalId"]},
+        "action": {},
+    }
     section = "outbound" if module == "firewall" else "rules"
-    entry = {"segment": {"name": "Global Segment"}, section: [rule]}
+    entry: Json = {"segment": {"name": "Global Segment"}, section: [rule]}
     before = copy.deepcopy(row["data"])
 
     def write(data: Json, sent: Json) -> list[str]:
@@ -857,7 +861,7 @@ def test_a_changed_write_sets_the_group_refs_from_the_rules_sent_as_the_vco_does
         params = {"id": row["id"], "version": version, "_update": update}
         assert rpc(fake, UPDATE, params)["result"] == {"rows": 0 if stale else 1}
         stored = held(fake, find(fake, name), module)
-        return [r["name"] for r in module_refs(stored, ADDRESS_GROUP_REF)]
+        return [str(r["name"]) for r in module_refs(stored, ADDRESS_GROUP_REF)]
 
     assert write({"segments": [entry]}, refs) == ["ut1-dc-servers"]
     assert (held(fake, find(fake, name), module)["data"] == before) is stale

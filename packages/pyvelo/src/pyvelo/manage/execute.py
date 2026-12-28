@@ -34,12 +34,13 @@ from pyvelo.manage.execute_record import (
 )
 from pyvelo.manage.execute_write import ModuleWrite, build_write
 from pyvelo.manage.flatten import FieldPath, Flat, flatten, under
+from pyvelo.manage.group_use import wrong_references_told
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.read import Seen, building_of, read_snapshot
-from pyvelo.manage.snapshot import MODULE_NAMES, Module, Snapshot
+from pyvelo.manage.snapshot import MODULE_NAMES, RULE_MODULES, Module, Snapshot
 from pyvelo.manage.state import Sending, with_changes
 from pyvelo.manage.state_store import Store, refusals_as_failed_saves
 from pyvelo.manage.steps import Call, Step, Write, render_step
@@ -290,17 +291,32 @@ class _Run:
             f"{module} changed outside the run as it was written; the VCO skipped the"
             " data"
         )
-        if built.refs is not None:
+        rules = step.source if step.source in RULE_MODULES else None
+        if rules is not None:
+            told += " but updated its group references from the rules sent"
+        elif built.refs is not None:
             told += " but stored the refs sent"
-        if key.kind != "Profile":
+        is_profile = key.kind == "Profile"
+        if is_profile:
+            told += "; edges on the profile may have changed all the same"
+        elif rules is None:
             return _Stopped(told)
-        told += "; edges on the profile may have changed all the same"
+        correct = (
+            "to correct the group references, save any change to that"
+            f" {MODULE_NAMES[step.source]}, or run again if the files or draft still"
+            " have a change for it"
+        )
         try:
             after = await self._read(sent=True)
         except _Stopped as stopped:
-            return _Stopped(f"{told}; {stopped}")
-        if edges := _edges_changed(fetched, after, key.name):
+            told += f"; {stopped}"
+            if rules is not None:
+                told += f"; its group references could not be checked; {correct}"
+            return _Stopped(told)
+        if is_profile and (edges := _edges_changed(fetched, after, key.name)):
             told += f"; now read differently: {', '.join(edges)}"
+        if rules is not None and (wrong := wrong_references_told(after, key, rules)):
+            told += f"; {wrong}; {correct}"
         return _Stopped(told)
 
     async def _write(self, step: Write, index: int) -> None:

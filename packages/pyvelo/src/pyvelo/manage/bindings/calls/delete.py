@@ -66,10 +66,10 @@ async def send_delete(
                     raise
                 raise OperationError(
                     f"{kind_noun(op.resource.kind)} {op.resource.name} is still"
-                    " in use: a rule that this run does not change uses it, or"
-                    " the firewall or business policy of a profile or edge still"
-                    " refers to it although none of its rules does; remove that use"
-                    " first"
+                    " in use: a rule that this run does not change uses it, or no"
+                    " rule does, but the firewall or business policy of a profile or"
+                    " edge still refers to it; remove the rule, or, if there is none,"
+                    " save any change to that firewall or business policy"
                 ) from error
         case _:
             assert_never(op)

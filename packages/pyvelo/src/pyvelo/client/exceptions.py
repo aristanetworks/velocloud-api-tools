@@ -255,7 +255,9 @@ class ConfigConflictError(VcoError):
     skipped: bool
     """The VCO answered zero rows: it kept its data, but stored the refs sent.
 
-    The version moves too, and a profile's edges get the change all the same.
+    A firewall or business policy gets its address and service group references from
+    the rules sent instead, even with no refs sent. The version moves too, and a
+    profile's edges get the change all the same.
     """
 
     def __init__(

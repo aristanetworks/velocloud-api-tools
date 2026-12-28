@@ -45,6 +45,15 @@ def _rules(
             yield from _rules(item, inside)
 
 
+def _listed(row: Mapping[str, Json]) -> set[str]:
+    """The logical ID of each group that module *row*'s references name."""
+    return {
+        str(ref.get("logicalId"))
+        for group in GROUP_KINDS
+        for ref in module_refs(row, group.ref)
+    }
+
+
 def stored_uses(
     modules: Mapping[str, dict[str, Json]], groups: Collection[str]
 ) -> Iterator[StoredUse]:
@@ -60,7 +69,24 @@ def stored_uses(
             found += (StoredUse(g, module, segment, name) for g in groups if g in named)
         yield from dict.fromkeys(found)
         shown = {use.logical_id for use in found}
-        for group in GROUP_KINDS:
-            listed = {str(ref.get("logicalId")) for ref in module_refs(row, group.ref)}
-            for logical_id in sorted(listed & set(groups) - shown):
-                yield StoredUse(logical_id, module, None, None)
+        for logical_id in sorted(_listed(row) & set(groups) - shown):
+            yield StoredUse(logical_id, module, None, None)
+
+
+class WrongReferences(NamedTuple):
+    """The groups, by logical ID, on which a module's references and rules disagree."""
+
+    stuck: frozenset[str]
+    """Referenced but used by no rule, so the VCO refuses their delete."""
+    unprotected: frozenset[str]
+    """Used by a rule but not referenced, so the module does not stop their delete."""
+
+
+def wrong_references(
+    module: RuleModule, row: dict[str, Json], groups: Collection[str]
+) -> WrongReferences:
+    """Which of *groups* only the references, or only the rules, of *row* name."""
+    uses = list(stored_uses({module: row}, groups))
+    used = frozenset(use.logical_id for use in uses if use.rule is not None)
+    stuck = frozenset(use.logical_id for use in uses if use.rule is None)
+    return WrongReferences(stuck, used - _listed(row))

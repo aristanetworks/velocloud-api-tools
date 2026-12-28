@@ -1,35 +1,52 @@
 import copy
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import pytest
+from draft_helpers import stored_object
 from execute_helpers import (
     LEASE_8,
     READ,
     U1,
+    context_for,
     converged,
     device_settings_row,
     edge_configuration,
+    edge_configuration_named,
     ids_of,
+    record_all,
     record_in,
     run,
     sent_since,
     stopped_while_building_spoke,
 )
 from fake_vco import UPDATE, FakeVco
+from fake_vco_behaviours import group_ids_used
 from fake_vco_seed import Row
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.core.json import Json
+from pyvelo.manage import execute as execute_module
 from pyvelo.manage.bindings.module_writes import refs_to_send
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.manage.execute_write import ModuleWrite
 from pyvelo.manage.load import Documents
-from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.manage.snapshot import Module
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, UserModel
+from pyvelo.manage.snapshot import MODULE_NAMES, Module, RuleModule
+from pyvelo.manage.state import Sending
+from pyvelo.manage.state_store import Store
+from pyvelo.manage.steps import Write
+from rule_match_cases import DC_SERVERS
 from schedule_documents import DOCS, with_edge, with_new_neighbor, with_profile
-from schedule_helpers import HUB_1, SPOKE
+from schedule_helpers import GROUP, HUB_1, SPOKE
 
 SKIPPED: Final = (
     "device settings of Profile ut1-spoke changed outside the run as it was written;"
     " the VCO skipped the data"
+)
+SKIPPED_RULES: Final = (
+    " changed outside the run as it was written; the VCO skipped the data but updated"
+    " its group references from the rules sent"
 )
 EDGES_MAY_DIFFER: Final = "; edges on the profile may have changed all the same"
 REFUSED: Final = (
@@ -38,11 +55,18 @@ REFUSED: Final = (
 )
 
 
-def without_firewall_rules(docs: Documents) -> Documents:
+type Edit = Callable[[Row], None]
+
+
+def with_rules(docs: Documents, **rules: tuple[UserModel, ...]) -> Documents:
     spoke = docs.profiles[SPOKE.name]
-    segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"firewall": ()})
+    segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update=rules)
     segments = {**spoke.segments, GLOBAL_SEGMENT: segment}
     return with_profile(docs, spoke.model_copy(update={"segments": segments}))
+
+
+def without_firewall_rules(docs: Documents) -> Documents:
+    return with_rules(docs, firewall=())
 
 
 async def seeded(root: Path) -> tuple[FakeVco, Row]:
@@ -223,17 +247,160 @@ async def test_a_refused_write_stops_the_run_with_nothing_stored(
     assert await converged_after_one_run(fake, LEASE_8, tmp_path)
 
 
-async def test_a_skipped_write_that_sent_refs_says_they_are_stored(
+def with_action(docs: Documents, action: Literal["allow", "deny"]) -> Documents:
+    first, *rest = docs.profiles[SPOKE.name].segments[GLOBAL_SEGMENT].firewall
+    changed = first.model_copy(update={"action": action})
+    return with_rules(docs, firewall=(changed, *rest))
+
+
+def with_policy_group(docs: Documents) -> Documents:
+    policy = docs.profiles[SPOKE.name].segments[GLOBAL_SEGMENT].business_policy
+    first, *rest = policy
+    match = first.match.model_copy(update={"destination": DC_SERVERS})
+    return with_rules(
+        docs, business_policy=(first.model_copy(update={"match": match}), *rest)
+    )
+
+
+def remove_rules(row: Row) -> None:
+    for entry in row["data"]["segments"]:
+        entry["outbound"] = []
+    del row["refs"][ADDRESS_GROUP_REF]
+
+
+STUCK: Final = (
+    "; named in its group references but used by none of its rules, so the VCO"
+    " refuses to delete: address group ut1-dc-servers"
+)
+UNPROTECTED: Final = (
+    "; used by its rules but missing from its group references, so this module does"
+    " not stop a delete: address group ut1-dc-servers"
+)
+
+
+def corrected_by(module: str) -> str:
+    return (
+        f"; to correct the group references, save any change to that {module}, or run"
+        " again if the files or draft still have a change for it"
+    )
+
+
+async def skipped_reason(
+    fake: FakeVco, docs: Documents, root: Path, module_id: int, edit: Edit
+) -> str:
+    fake.edit_before_next(UPDATE, lambda: fake.store.other_writer(module_id, edit))
+    executed = (await run(fake, docs, root)).executed
+    assert executed is not None
+    assert executed.stop is not None
+    assert executed.sent == 1
+    return executed.stop.reason
+
+
+@pytest.mark.parametrize(
+    ("module", "docs", "edit", "sends_refs", "groups"),
+    [
+        ("firewall", without_firewall_rules(U1), outside_edit, True, UNPROTECTED),
+        ("firewall", with_action(U1, "allow"), remove_rules, False, STUCK),
+        ("firewall", with_action(U1, "allow"), outside_edit, False, ""),
+        ("QOS", with_policy_group(U1), outside_edit, True, STUCK),
+    ],
+    ids=["unprotected", "stuck, refs left out", "neither", "business policy"],
+)
+async def test_a_skipped_rule_write_names_the_groups_with_wrong_references(  # noqa: PLR0913 (one case's parts)
+    module: RuleModule,
+    docs: Documents,
+    edit: Edit,
+    groups: str,
+    tmp_path: Path,
+    *,
+    sends_refs: bool,
+) -> None:
+    fake, _ = await seeded(tmp_path)
+    row = fake.store.module_row(ids_of(tmp_path)[SPOKE], module)
+    reason = await skipped_reason(fake, docs, tmp_path, row["id"], edit)
+    (sent,) = updates(fake)
+    assert ("refs" in sent["_update"]) is sends_refs
+    name = MODULE_NAMES[module]
+    assert reason == (
+        f"{name} of Profile ut1-spoke{SKIPPED_RULES}{EDGES_MAY_DIFFER}"
+        + (groups + corrected_by(name) if groups else "")
+    )
+
+
+async def test_a_run_again_after_a_skipped_rule_write_corrects_the_references(
     tmp_path: Path,
 ) -> None:
     fake, _ = await seeded(tmp_path)
     profile = ids_of(tmp_path)[SPOKE]
-    firewall = fake.store.module_row(profile, "firewall")
-    edit_before_write(fake, firewall)
-    executed = (await run(fake, without_firewall_rules(U1), tmp_path)).executed
-    assert executed is not None
-    assert executed.stop is not None
-    assert "the VCO skipped the data but stored the refs sent;" in executed.stop.reason
+    row = fake.store.module_row(profile, "firewall")
+    docs = without_firewall_rules(U1)
+    reason = await skipped_reason(fake, docs, tmp_path, row["id"], outside_edit)
+    assert UNPROTECTED in reason
+    assert await converged_after_one_run(fake, docs, tmp_path)
+    assert group_ids_used(fake.store.module_row(profile, "firewall")["data"]) == set()
+
+
+async def test_a_skipped_rule_write_says_when_the_groups_could_not_be_checked(
+    tmp_path: Path,
+) -> None:
+    fake, _ = await seeded(tmp_path)
+    row = fake.store.module_row(ids_of(tmp_path)[SPOKE], "firewall")
+
+    def edit_and_fail(row: Row) -> None:
+        outside_edit(row)
+        fake.fail_next(READ)
+
+    docs = without_firewall_rules(U1)
+    reason = await skipped_reason(fake, docs, tmp_path, row["id"], edit_and_fail)
+    assert reason.startswith(f"firewall of Profile ut1-spoke{SKIPPED_RULES}")
+    assert "the re-read after it failed" in reason
+    assert reason.endswith(
+        "; its group references could not be checked" + corrected_by("firewall")
+    )
+
+
+@pytest.mark.parametrize(
+    ("stored", "sent", "groups"),
+    [(False, True, STUCK), (True, False, UNPROTECTED), (True, True, "")],
+    ids=["stuck", "unprotected", "neither"],
+)
+async def test_a_skipped_rule_write_of_an_edge_names_the_groups_too(
+    monkeypatch: pytest.MonkeyPatch, *, stored: bool, sent: bool, groups: str
+) -> None:
+    fake, store = FakeVco(SPOKE_EDGES_STAGE), Store()
+    await record_all(fake, U1, store)
+    row = fake.store.module_row(edge_configuration_named(fake, HUB_1.name), "firewall")
+    group = stored_object(fake, GROUP.name)
+
+    def data(*, used: bool) -> Row:
+        rule = {"name": "x", "match": {"dAddressGroup": group["logicalId"]}}
+        return {"segments": [{"outbound": [rule] if used else []}]}
+
+    row["data"] = data(used=stored)
+    if stored:
+        fake.store.add_ref_row(row, ADDRESS_GROUP_REF, group["id"])
+    write = ModuleWrite(
+        row["id"],
+        row["version"],
+        data(used=sent) | {"changed": True},
+        None,
+        changes=True,
+        value=None,
+        sending=Sending(frozenset(), {}),
+        preserved=frozenset(),
+    )
+    context = await context_for(fake, U1, store)
+    # No edge rule is written yet, so nothing builds such a write.
+    monkeypatch.setattr(execute_module, "build_write", lambda *_: write)
+    fake.edit_before_next(
+        UPDATE, lambda: fake.store.other_writer(row["id"], outside_edit)
+    )
+    step = Write(HUB_1, "firewall", (), "build")
+    stop = (await execute_module.execute([step], context, store)).stop
+    assert stop is not None
+    assert stop.reason == f"firewall of Edge ut1-hub-1{SKIPPED_RULES}" + (
+        groups + corrected_by("firewall") if groups else ""
+    )
 
 
 async def test_a_skipped_edge_write_says_nothing_of_other_edges(
