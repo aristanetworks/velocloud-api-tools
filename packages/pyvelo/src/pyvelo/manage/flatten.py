@@ -46,7 +46,7 @@ type Leaves = Mapping[FieldPath, Json]
 class Flat:
     """The leaves of a value by field path, and the paths fixed after creation."""
 
-    leaves: Mapping[FieldPath, Json]
+    leaves: Leaves
     fixed: frozenset[FieldPath]
     left: frozenset[FieldPath] = frozenset()
     """Paths the files leave out where the VCO's value is kept, not compared."""
@@ -55,6 +55,12 @@ class Flat:
 def starts_with(path: FieldPath, prefix: FieldPath) -> bool:
     """Whether *path* is *prefix* or lies under it."""
     return path[: len(prefix)] == prefix
+
+
+def entry_of(path: FieldPath, within_map: FieldPath) -> str | None:
+    """The key of the map at *within_map* that *path* lies under, if it does."""
+    inside = starts_with(path, within_map) and len(path) > len(within_map)
+    return path[len(within_map)] if inside else None
 
 
 def overlaps(path: FieldPath, other: FieldPath) -> bool:
@@ -67,9 +73,7 @@ def within(path: FieldPath, fields: Iterable[FieldPath]) -> bool:
     return any(starts_with(path, f) for f in fields)
 
 
-def under(
-    leaves: Mapping[FieldPath, Json], fields: Iterable[FieldPath]
-) -> dict[FieldPath, Json]:
+def under(leaves: Leaves, fields: Iterable[FieldPath]) -> dict[FieldPath, Json]:
     """The *leaves* under any of *fields*."""
     fields = tuple(fields)
     return {p: v for p, v in leaves.items() if within(p, fields)}

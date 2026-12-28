@@ -25,7 +25,7 @@ from pyvelo.manage.bindings.resources_ops import (
     delete_operation,
 )
 from pyvelo.manage.compare import Action, FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.manage.flatten import FieldPath, flatten, starts_with
+from pyvelo.manage.flatten import FieldPath, Leaves, flatten, starts_with
 from pyvelo.manage.life import NOT_YET_RECORDED
 from pyvelo.manage.location import Location
 from pyvelo.manage.model import Resource, ResourceKey
@@ -105,7 +105,7 @@ class Write:
 
     An edge write names only those it adds to rows it does not otherwise change.
     """
-    resent: Mapping[FieldPath, Json] = field(default_factory=dict[FieldPath, Json])
+    resent: Leaves = field(default_factory=dict[FieldPath, Json])
     """First-reading leaves a rewrite sends again, as the run first read them."""
     swap: HubSwap | None = None
     """The part this write has in a hub swap, which takes two."""

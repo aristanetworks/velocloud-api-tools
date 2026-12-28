@@ -170,14 +170,22 @@ def test_a_partly_written_map_has_the_written_entries_and_the_vcos_others() -> N
     corp = spoke.vlans["corp"]
     wanted, stored = (
         spoke.model_copy(update={"vlans": dict.fromkeys(names, corp)})
-        for names in (("corp", "added", "gone"), ("corp", "removed", "extra"))
+        for names in (
+            ("corp", "added", "partial", "gone"),
+            ("corp", "removed", "extra"),
+        )
     )
     state = State({SPOKE: wanted}, {SPOKE: stored}, {}, {SPOKE}, {SPOKE: "observed"})
     state.set(SPOKE, ("vlans",), "both")
     state.written[SPOKE] = [
         FieldChange(("vlans", name, "vlan_id"), FieldOutcome.APPLY, old, new, old)
-        for name, old, new in (("added", ABSENT, 40), ("removed", 20, ABSENT))
+        for name, old, new in (
+            ("added", ABSENT, 40),
+            ("partial", ABSENT, 50),
+            ("removed", 20, ABSENT),
+        )
     ]
+    state.waiting[SPOKE, ("vlans",)] = [("vlans", "partial", "segment")]
     assert state.map_keys(SPOKE, ("vlans",)) == {"corp", "added", "extra"}
 
 

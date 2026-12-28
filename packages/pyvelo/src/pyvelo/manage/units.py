@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from pyvelo.core.json import ABSENT
 from pyvelo.manage.compare import FieldChange, FieldOutcome
-from pyvelo.manage.flatten import FieldPath, starts_with
+from pyvelo.manage.flatten import FieldPath, entry_of, starts_with
 from pyvelo.manage.markers import marked_fields
 from pyvelo.manage.model import RESOURCES
 from pyvelo.manage.ownership import Kind, TakesOver
@@ -46,8 +46,7 @@ def unit_of(kind: Kind, path: FieldPath) -> Unit | None:
     """The unit *path* names or lies in, if it lies under a key of a unit map."""
     for maps in _unit_maps(kind):
         for side in maps:
-            if len(path) > len(side) and starts_with(path, side):
-                key = path[len(side)]
+            if (key := entry_of(path, side)) is not None:
                 return Unit((*maps.inherited, key), (*maps.overridden, key))
     return None
 
