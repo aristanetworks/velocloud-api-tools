@@ -6,7 +6,7 @@ written; stop = where and why a run ended before its last step.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, get_args
+from typing import Final
 
 import httpx2
 from pydantic import ValidationError
@@ -32,15 +32,14 @@ from pyvelo.manage.execute_record import (
     store_write_before,
     store_write_unsent,
 )
+from pyvelo.manage.execute_skip import module_label, needs_reading, skipped_told
 from pyvelo.manage.execute_write import ModuleWrite, build_write
 from pyvelo.manage.flatten import FieldPath, Flat, flatten, under
-from pyvelo.manage.group_use import wrong_references_told
-from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.read import Seen, building_of, read_snapshot
-from pyvelo.manage.snapshot import MODULE_NAMES, RULE_MODULES, Module, Snapshot
+from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot
 from pyvelo.manage.state import Sending, with_changes
 from pyvelo.manage.state_store import Store, refusals_as_failed_saves
 from pyvelo.manage.steps import Call, Step, Write, render_step
@@ -99,31 +98,11 @@ class _Stopped(Exception):  # noqa: N818 (a stop, not an error)
     """A step's reason to stop."""
 
 
-def _module_label(step: Write) -> str:
-    return f"{MODULE_NAMES[step.source]} of {step.resource.label}"
-
-
 def _lost(error: Exception) -> _Stopped:
     return _Stopped(
         f"the step was sent, but its answer was lost: {error};"
         " the VCO may have applied it"
     )
-
-
-_EDGE_SOURCES: Final[tuple[Module, ...]] = get_args(Module.__value__)
-
-
-def _edges_changed(before: Snapshot, after: Snapshot, profile: str) -> list[str]:
-    return [
-        name
-        for name, edge in sorted(before.edges.items())
-        if edge.profile is not None
-        and edge.profile.record["name"] == profile
-        and any(
-            module_changed(before, after, ResourceKey("Edge", name), source)
-            for source in _EDGE_SOURCES
-        )
-    ]
 
 
 def _changing(step: Write) -> Sending:
@@ -265,7 +244,7 @@ class _Run:
             self._outside(fetched, index)
             if (key, step.source) in self.context.changed:
                 raise _Stopped(
-                    f"{_module_label(step)} changed outside the run since it was read;"
+                    f"{module_label(step)} changed outside the run since it was read;"
                     " nothing sent"
                 )
             return build_write(step, fetched, self.context), fetched
@@ -280,44 +259,19 @@ class _Run:
         error: ConfigConflictError,
     ) -> _Stopped:
         """The stop for a module that changed between *fetched* and the write."""
-        key, module = step.resource, _module_label(step)
         if not error.skipped:
             return _Stopped(
-                f"the VCO refused the write: {module} changed outside the run since it"
-                " was read; nothing stored"
+                f"the VCO refused the write: {module_label(step)} changed outside"
+                " the run since it was read; nothing stored"
             )
         self.sent += 1
-        told = (
-            f"{module} changed outside the run as it was written; the VCO skipped the"
-            " data"
-        )
-        rules = step.source if step.source in RULE_MODULES else None
-        if rules is not None:
-            told += " but updated its group references from the rules sent"
-        elif built.refs is not None:
-            told += " but stored the refs sent"
-        is_profile = key.kind == "Profile"
-        if is_profile:
-            told += "; edges on the profile may have changed all the same"
-        elif rules is None:
-            return _Stopped(told)
-        correct = (
-            "to correct the group references, save any change to that"
-            f" {MODULE_NAMES[step.source]}: run again if the files still have a change"
-            " for it, or make the draft's change again in a new draft"
-        )
-        try:
-            after = await self._read(sent=True)
-        except _Stopped as stopped:
-            told += f"; {stopped}"
-            if rules is not None:
-                told += f"; its group references could not be checked; {correct}"
-            return _Stopped(told)
-        if is_profile and (edges := _edges_changed(fetched, after, key.name)):
-            told += f"; now read differently: {', '.join(edges)}"
-        if rules is not None and (wrong := wrong_references_told(after, key, rules)):
-            told += f"; {wrong}; {correct}"
-        return _Stopped(told)
+        after: Snapshot | Exception | None = None
+        if needs_reading(step):
+            try:
+                after = await self._read(sent=True)
+            except _Stopped as stopped:
+                after = stopped
+        return _Stopped(skipped_told(step, fetched, after, refs=built.refs is not None))
 
     async def _write(self, step: Write, index: int) -> None:
         key = step.resource

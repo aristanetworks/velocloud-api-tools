@@ -2,15 +2,12 @@
 
 from collections.abc import Callable, Iterator, Mapping
 from functools import partial
-from typing import Final, NamedTuple
+from typing import NamedTuple
 
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.core.json import Json, is_dict
-from pyvelo.manage.bindings.base import Names
-from pyvelo.manage.bindings.group_use import stored_uses, wrong_references
-from pyvelo.manage.bindings.module_writes import stored_module
-from pyvelo.manage.bindings.rules_get import GROUP_KINDS
+from pyvelo.core.json import Json
+from pyvelo.manage.bindings.group_use import stored_uses
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import Profile, Resource, ResourceKey, kind_noun
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
@@ -20,19 +17,9 @@ from pyvelo.manage.snapshot import (
     MODULE_NAMES,
     RULE_MODULES,
     RuleModule,
-    Snapshot,
     edge_rule_modules,
     profile_rule_modules,
     vco_name,
-)
-
-_STUCK: Final = (
-    "named in its group references but used by none of its rules, so the VCO refuses"
-    " to delete"
-)
-_UNPROTECTED: Final = (
-    "used by its rules but missing from its group references, so this module does not"
-    " stop a delete"
 )
 
 type _Modules = Mapping[str, dict[str, Json]]
@@ -122,28 +109,6 @@ async def group_uses(
             for use in stored
         )
     return FoundUses(tuple(uses), tuple(not_checked))
-
-
-def wrong_references_told(
-    snapshot: Snapshot, user: ResourceKey, module: RuleModule
-) -> str | None:
-    """The groups *user*'s *module* refers to or uses, but not both; None for none."""
-    row = stored_module(snapshot, user, module)
-    if not is_dict(row):
-        return None
-    names = Names.of(snapshot)
-    groups = {
-        logical_id: f"{kind_noun(group.kind)} {name}"
-        for group in GROUP_KINDS
-        for logical_id, name in group.names(names).items()
-    }
-    wrong = wrong_references(module, row, groups)
-    told = [
-        f"{what}: {', '.join(sorted(groups[logical_id] for logical_id in found))}"
-        for what, found in ((_STUCK, wrong.stuck), (_UNPROTECTED, wrong.unprotected))
-        if found
-    ]
-    return "; ".join(told) or None
 
 
 def stated_uses(user: ResourceKey, value: Resource) -> Iterator[GroupUse]:
