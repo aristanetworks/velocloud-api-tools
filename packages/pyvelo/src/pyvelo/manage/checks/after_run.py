@@ -121,12 +121,19 @@ class AfterRun:
         seen: Seen,
         changes: Mapping[ResourceKey, tuple[FieldChange, ...]],
         moved: frozenset[str],
+        *,
+        writes_whole: bool = False,
     ) -> None:
-        """The view after *changes*, none of them held, are written over *seen*."""
+        """The view after *changes*, none of them held, are written over *seen*.
+
+        With *writes_whole*, each module that is not held counts as written, changed
+        or not.
+        """
         self._snapshot = snapshot
         self._seen = seen
         self._changes = changes
         self._moved = moved
+        self._writes_whole = writes_whole
         self._settings: dict[ResourceKey, Flat] = {}
         self._profiles: dict[str, ProfileAfter] = {}
 
@@ -162,7 +169,8 @@ class AfterRun:
                 if holding_field("Profile", change.path, held) is None
             )
             settings[key] = _in_order(with_changes(stored, written[key]), wanted)
-        view = cls(snapshot, seen, written, frozenset())
+        view = cls(snapshot, seen, written, frozenset(), writes_whole=True)
+        # In the order of the documents, which is the order of a draft's refusals.
         view._settings.update(settings)
         return view
 
@@ -197,6 +205,9 @@ class AfterRun:
         return edge in self._moved
 
     def writes(self, key: ResourceKey, path: FieldPath) -> bool:
-        """Whether the run changes the field of *key* that *path* is read with."""
+        """Whether the run writes the field of *key* that *path* is read with."""
+        if self._writes_whole:
+            held = self._seen[key].held if key in self._seen else {}
+            return holding_field(key.kind, path, held) is None
         field = binding_field(path)
         return any(binding_field(c.path) == field for c in self.changes(key))

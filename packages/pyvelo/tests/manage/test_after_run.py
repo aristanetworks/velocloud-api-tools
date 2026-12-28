@@ -106,6 +106,8 @@ async def test_the_view_of_documents_holds_each_value_that_differs(
     voice = {path: ABSENT for path in leaves if starts_with(path, VOICE)}
     assert voice
     changed = {change.path: change.desired for change in after.changes(SPOKE)}
+    assert after.writes(SPOKE, GUEST_LEASE)
+    assert after.writes(SPOKE, ("segments", "Global Segment", "vpn"))
     assert changed == {GE3: ACCESS, **voice}
     wanted = flatten(profile).leaves
     assert list(after.settings(SPOKE).leaves.items()) == list(wanted.items())
