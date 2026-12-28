@@ -14,7 +14,7 @@ from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.adopt import adopt
 from pyvelo.manage.compliance import observed_compliance, render_compliance
-from pyvelo.manage.drift_report import drift_lines, role_lines
+from pyvelo.manage.drift_report import drift_lines, role_lines, unread_lines
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.high_availability_report import (
     changed_high_availability,
@@ -90,7 +90,8 @@ def _parser() -> argparse.ArgumentParser:
     applied.add_argument("--commit", required=True)
     _showing_defaults(applied)
     drift = commands.add_parser(
-        "drift", help="print what changed in the VCO since the last apply"
+        "drift",
+        help="print what changed in the VCO since the last apply, or cannot be read",
     )
     drift.add_argument("directory", type=Path)
     drift.add_argument("--state", type=Path, required=True)
@@ -269,10 +270,15 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     if planned is None:
         return 1
     lines = [*drift_lines(planned.plan, planned.guarded, documents.files)]
+    snapshot = (
+        planned.context.snapshot if isinstance(planned, Planned) else planned.snapshot
+    )
+    seen = {} if snapshot is None else read_snapshot(snapshot)
     if isinstance(planned, Planned):
-        seen = read_snapshot(planned.context.snapshot)
         lines += role_lines(planned.plan, planned.scheduled, seen, documents.files)
-    status = _NOT_DONE if lines else 0
+    unread = [*unread_lines(seen, documents.files)]
+    status = _NOT_DONE if lines else _HELD if unread else 0
+    lines += unread
     if isinstance(planned, Planned):
         lines += (
             f"{key.label}: listed under stop_managing; the next apply stops managing it"

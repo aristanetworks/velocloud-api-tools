@@ -39,6 +39,7 @@ from pyvelo.manage.plan import Plan, resource_order
 from pyvelo.manage.renames import Renames
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.schedule_io import render_schedule
+from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.steps import Call, Step, binding_field, is_held_key
 
 _IN_FILES: Final = Wording(
@@ -189,6 +190,8 @@ class RunReport:
 
     high_availability: tuple[StoredHighAvailability, ...] = ()
     """What is stored for each edge whose high availability the run changed."""
+    snapshot: Snapshot | None = field(default=None, repr=False)
+    """What a refused run read from the VCO, when it got that far."""
 
     @property
     def ok(self) -> bool:

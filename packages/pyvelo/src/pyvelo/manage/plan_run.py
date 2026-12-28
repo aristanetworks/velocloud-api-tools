@@ -338,11 +338,13 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         state = replace(state, building={**state.building, **rebuilt})
         found = lives(state, documents, seen, snapshot)
     except (RenameError, UnfinishedError, LifecycleError) as error:
-        return RunReport(None, None, str(error), made, None)
+        return RunReport(None, None, str(error), made, None, snapshot=snapshot)
     if found.refused:
         refused = "\n".join(r.render() for r in found.refused)
         refusals = tuple(r for r in found.refused if isinstance(r, Refusal))
-        return RunReport(None, None, refused, made, None, refusals=refusals)
+        return RunReport(
+            None, None, refused, made, None, refusals=refusals, snapshot=snapshot
+        )
     for key, reading in found.fresh.items():
         store.write_building(key, reading)
     guarded = found.guarded
@@ -398,6 +400,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
                 guarded,
                 files=documents.files,
                 in_use=in_use,
+                snapshot=snapshot,
             )
         prepared = context_of(
             client=client,
@@ -419,7 +422,14 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             )
     except (ScheduleRefused, CompletionError, CommentsRefused, ObserveError) as error:
         return RunReport(
-            planned, None, str(error), made, None, guarded, files=documents.files
+            planned,
+            None,
+            str(error),
+            made,
+            None,
+            guarded,
+            files=documents.files,
+            snapshot=snapshot,
         )
     forgotten.forget_in(store)
     for key, building in rebuilt.items():

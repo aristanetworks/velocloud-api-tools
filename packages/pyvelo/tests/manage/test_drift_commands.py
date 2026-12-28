@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from draft_helpers import module, stored_object
 from execute_helpers import (
     GROUP_FILE,
     U1,
@@ -109,6 +110,12 @@ def test_drift_prints_a_conflict_with_its_refusal(
         ' {"lease":"4h","mode":"server","options":[]},'
         ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'
+        + "".join(
+            f"edges/ut1-spoke-{n}.yaml vlans (device settings): cannot be read: VLAN 20"
+            " 'guest': the row differs from the profile's; the next profile write will"
+            " rewrite it\n"
+            for n in (1, 2)
+        )
     )
     assert store_text(state) == before
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 3
@@ -291,6 +298,44 @@ def test_a_file_where_the_state_folder_should_be_refuses_the_command(
     assert main(state_command(tmp_path, verb), client=fake.client()) == 3
     assert capsys.readouterr() == ("refused: lab: Not a directory\n", "")
     assert fake.calls == []
+
+
+def test_drift_lists_what_it_cannot_read_next_to_what_changed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), copy_hub_and_spokes(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    asyncio.run(edit_group(fake, GROUP.name))
+    row = module(fake, SPOKE.name, "firewall")
+    row["data"]["segments"][0]["outbound"][0]["action"]["unknownSetting"] = True
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 5
+    *changed, unread = capsys.readouterr().out.splitlines()
+    assert [line.split(":")[0] for line in changed] == [
+        f'{GROUP_FILE} prefixes["10.7.0.0/16"]',
+        f'{GROUP_FILE} prefixes["10.99.0.0/16"]',
+    ]
+    assert unread.startswith(f'{SPOKE_FILE} segments["Global Segment"].firewall')
+    assert " (firewall): cannot be read: " in unread
+    assert "unknownSetting" in unread
+
+
+def test_drift_does_not_list_what_it_cannot_read_of_an_object_no_longer_managed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    stored_object(fake, GROUP.name)["data"][0]["unknownSetting"] = True
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 4
+    assert "unknownSetting" in capsys.readouterr().out
+    (folder / GROUP_FILE).unlink()
+    with (folder / "target.yaml").open("a") as file:
+        _ = file.write(f"stop_managing:\n  address_groups: [{GROUP.name}]\n")
+    assert main(["drift", *common], client=fake.client()) == 0
+    assert "unknownSetting" not in capsys.readouterr().out
 
 
 def test_drift_names_a_hub_whose_role_differs_from_the_backhaul_list(
