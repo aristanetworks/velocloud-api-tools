@@ -192,7 +192,8 @@ class RulesHandle[H: Handle](NamedHandle[H, str]):
     def unreadable(self) -> tuple[UnreadableRuleHandle, ...]:
         """The rules that pyvelo cannot read; while there are any, none can be edited.
 
-        Each can be removed: rules.unreadable[0].remove().
+        Each can be removed: rules.unreadable[0].remove(). Two rules of one name also
+        stop every edit and are not listed here: rename one in the VCO.
         """
         items = as_items(self.__node__)
         return tuple(UnreadableRuleHandle(items, rule) for rule in items.unreadable)

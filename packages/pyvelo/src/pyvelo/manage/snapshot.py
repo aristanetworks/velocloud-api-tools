@@ -49,7 +49,10 @@ PROFILE_MODULES: Final[frozenset[Module]] = frozenset(
     {"deviceSettings", "QOS", "firewall"}
 )
 type RuleModule = Literal["firewall", "QOS"]
-RULE_MODULES: Final[tuple[RuleModule, ...]] = ("firewall", "QOS")
+RULE_LISTS: Final[Mapping[RuleModule, str]] = {"firewall": "outbound", "QOS": "rules"}
+"""The key of a segment's rules in each module."""
+RULE_MODULES: Final[tuple[RuleModule, ...]] = tuple(RULE_LISTS)
+
 EDGE_MODULES: Final[frozenset[Module]] = frozenset({"deviceSettings", "firewall"})
 EDGE_MODULES_IF_PRESENT: Final[frozenset[Module]] = frozenset({"QOS", "WAN"})
 

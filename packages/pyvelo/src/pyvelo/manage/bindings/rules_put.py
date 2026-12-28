@@ -123,7 +123,7 @@ def _used_groups(node: Json, keys: frozenset[str]) -> Iterator[str]:
 
 def _used(module: dict[str, Json], family: GroupKind) -> dict[str, None]:
     """The logical ID of each group of *family* that *module*'s data names."""
-    keys = frozenset(family.key(side) for side in SIDE_KEYS.values())
+    keys = frozenset(family.match_keys)
     return dict.fromkeys(_used_groups(module.get("data"), keys))
 
 

@@ -28,7 +28,12 @@ from pyvelo.manage.identity import wire_of
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.overlay import binding_fields, written
 from pyvelo.manage.read import observed_flat, read_edge_view, read_profile
-from pyvelo.manage.snapshot import EdgeWire, Module, ProfileWire, Snapshot
+from pyvelo.manage.snapshot import (
+    EdgeWire,
+    Module,
+    ProfileWire,
+    Snapshot,
+)
 from pyvelo.manage.state import ModuleKey, Sending
 from pyvelo.manage.steps import Write
 from pyvelo.wire.fills import (
@@ -183,7 +188,7 @@ def put_data(step: Write, fetched: Snapshot, context: Context) -> PutModule | No
 
 def _removal(step: Write, fetched: Snapshot) -> ModuleWrite:
     """The update that takes out the rules *step* removes, and changes no other."""
-    module = step.source
+    module = step.removes[0].module
     read = _wire(fetched, step.resource)
     if not isinstance(read, ProfileWire):
         raise PutError(f"{step.resource.label} has no rules to remove")
@@ -205,7 +210,7 @@ def removal_kept(step: Write, sent: ModuleWrite, after: Snapshot) -> bool:
     """Whether the rules of *step*'s module are those *sent*, if it removes any."""
     if not step.removes:
         return True
-    module = step.source
+    module = step.removes[0].module
     stored = as_object(stored_module(after, step.resource, module))
     return same_json(
         stored_rules(stored, module), stored_rules({"data": sent.data}, module)

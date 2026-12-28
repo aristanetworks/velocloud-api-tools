@@ -43,7 +43,7 @@ from pyvelo.manage.model.policy import (
     PolicyAction,
     PolicyMatch,
 )
-from pyvelo.manage.snapshot import ProfileWire
+from pyvelo.manage.snapshot import RULE_LISTS, ProfileWire
 from pyvelo.wire import template
 
 
@@ -168,8 +168,8 @@ def put_business_policy(
         data = as_object(module.get("data"))
         for segment, rules in value.items():
             entry = segment_entry(data, segment, "QOS")
-            entry["rules"] = _write_rules(
-                rows_at(entry, "rules"), rules, _place(wire, segment), ctx
+            entry[RULE_LISTS["QOS"]] = _write_rules(
+                rows_at(entry, RULE_LISTS["QOS"]), rules, _place(wire, segment), ctx
             )
         group_refs(module, ctx)
         backhaul_refs(wire, module)
