@@ -5,7 +5,11 @@ from typing import Final
 APPEND_ONLY_REF_NAMES: Final = frozenset(
     {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}
 )
-"""Ref names whose rows the VCO keeps itself, whether or not a write sends them."""
+"""Ref names whose rows the VCO keeps itself, whether or not a write sends them.
+
+A write that changes a firewall's or business policy's data sets its object group rows
+to the groups its rules name.
+"""
 
 PROCESSOR_REF_NAMES: Final = frozenset(
     {

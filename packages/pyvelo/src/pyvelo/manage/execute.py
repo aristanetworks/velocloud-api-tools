@@ -303,8 +303,8 @@ class _Run:
             return _Stopped(told)
         correct = (
             "to correct the group references, save any change to that"
-            f" {MODULE_NAMES[step.source]}, or run again if the files or draft still"
-            " have a change for it"
+            f" {MODULE_NAMES[step.source]}: run again if the files still have a change"
+            " for it, or make the draft's change again in a new draft"
         )
         try:
             after = await self._read(sent=True)

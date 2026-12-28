@@ -280,8 +280,9 @@ UNPROTECTED: Final = (
 
 def corrected_by(module: str) -> str:
     return (
-        f"; to correct the group references, save any change to that {module}, or run"
-        " again if the files or draft still have a change for it"
+        f"; to correct the group references, save any change to that {module}: run"
+        " again if the files still have a change for it, or make the draft's change"
+        " again in a new draft"
     )
 
 

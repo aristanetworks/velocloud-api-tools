@@ -669,9 +669,7 @@ class ModuleStore:
         roles = service["data"]["roles"]
         roles[_ROLE_KEY["hub"]] = True
         roles[_ROLE_KEY[role]] = True
-        self._ensure_hub_row(
-            service, _HUB_REF, configuration_id, module_id, segment_object_id
-        )
+        self._ensure_hub_row(service, _HUB_REF, module_id, segment_object_id)
         return self._service(service, ())
 
     def _cluster_role(
@@ -707,9 +705,7 @@ class ModuleStore:
             )
             held["roles"][_ROLE_KEY["hub"]] = True
             held["roles"][_ROLE_KEY[role]] = True
-            self._ensure_hub_row(
-                cluster, _CLUSTER_REF, configuration_id, module_id, segment_object_id
-            )
+            self._ensure_hub_row(cluster, _CLUSTER_REF, module_id, segment_object_id)
         else:
             if role == "hub" and key not in data:
                 raise RpcError(-32603, "Cannot convert undefined or null to object")
@@ -913,7 +909,6 @@ class ModuleStore:
         self,
         obj: dict[str, Any],
         ref: str,
-        configuration_id: int,
         module_id: int,
         segment_object_id: int,
     ) -> None:
@@ -924,27 +919,25 @@ class ModuleStore:
         The module's data and ``version`` stay as they are.
         """
         module = self.rows[module_id]
-        pairs = _ref_pairs(module)
         held = any(
             (name, row.get("enterpriseObjectId"), row.get("segmentObjectId"))
             == (ref, obj["id"], segment_object_id)
-            for name, row in pairs
+            for name, row in _ref_pairs(module)
         )
         if not held:
-            stored = self._stored_row(
-                {
-                    "configurationId": configuration_id,
-                    "moduleId": module_id,
-                    "enterpriseObjectId": obj["id"],
-                    "ref": ref,
-                    "segmentObjectId": segment_object_id,
-                }
+            self.add_ref_row(
+                module, ref, obj["id"], segment_object_id=segment_object_id
             )
-            if stored is not None:
-                _set_refs(module, [*pairs, (ref, stored)])
         self._refresh_hub_rows(obj)
 
-    def add_ref_row(self, module: dict[str, Any], ref: str, object_id: int) -> None:
+    def add_ref_row(
+        self,
+        module: dict[str, Any],
+        ref: str,
+        object_id: int,
+        *,
+        segment_object_id: int | None = None,
+    ) -> None:
         """Add to *module* a ref row under *ref* for the object *object_id*."""
         stored = self._stored_row(
             {
@@ -952,6 +945,7 @@ class ModuleStore:
                 "moduleId": module["id"],
                 "enterpriseObjectId": object_id,
                 "ref": ref,
+                "segmentObjectId": segment_object_id,
             }
         )
         if stored is not None:

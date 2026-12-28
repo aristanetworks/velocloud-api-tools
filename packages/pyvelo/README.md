@@ -118,9 +118,10 @@ the `version` that was read, the VCO stores the update only when the module
 still has it, and `ConfigConflictError` is raised when it does not. The error
 has the `module_id`, the `version`, the VCO's `detail`, and `skipped`, which is
 `True` when the VCO answered that it changed no row: it kept its data, but
-stored the refs it was sent. With `return_data`, some
-VCOs answer a stale update with the unchanged row and no error, so compare the row
-with what was sent.
+stored the refs it was sent. A firewall or business policy then gets its address
+and service group refs from the rules sent, even when no refs were. With
+`return_data`, some VCOs answer a stale update with the unchanged row and no
+error, so compare the row with what was sent.
 
 ### Ref rows
 

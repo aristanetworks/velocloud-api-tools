@@ -19,8 +19,9 @@ from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings.helpers import module_refs
-from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
 from pyvelo.wire.fills import completed, newest_fill
+from rule_match_cases import SG
 from wire_approx import comparable
 
 HUB_REF = "deviceSettings:vpn:edgeHub"
@@ -825,6 +826,11 @@ def test_the_fake_refuses_deleting_a_referenced_group_as_the_vco_does() -> None:
     assert group["id"] not in fake.store.objects
 
 
+def group_names(module: Row) -> list[str]:
+    refs = (ADDRESS_GROUP_REF, SERVICE_GROUP_REF)
+    return [str(row["name"]) for ref in refs for row in module_refs(module, ref)]
+
+
 RULE_MODULES_OF_EACH: Final = [
     (configuration_named, "ut1-spoke", "firewall"),
     (configuration_named, "ut1-spoke", "QOS"),
@@ -846,11 +852,9 @@ def test_a_changed_write_sets_the_group_refs_from_the_rules_sent_as_the_vco_does
     fake = FakeVco("17-spoke-edges")
     row = held(fake, find(fake, name), module)
     group = by_name(fake.store.objects, "ut1-dc-servers")
-    rule: Json = {
-        "name": "x",
-        "match": {"dAddressGroup": group["logicalId"]},
-        "action": {},
-    }
+    fake.store.add_object(990_001, logical_id=SG, name="web", type_="port_group")
+    match: Json = {"dAddressGroup": group["logicalId"], "sPortGroup": SG}
+    rule: Json = {"name": "x", "match": match, "action": {}}
     section = "outbound" if module == "firewall" else "rules"
     entry: Json = {"segment": {"name": "Global Segment"}, section: [rule]}
     before = copy.deepcopy(row["data"])
@@ -860,26 +864,24 @@ def test_a_changed_write_sets_the_group_refs_from_the_rules_sent_as_the_vco_does
         version = "stale" if stale else held(fake, find(fake, name), module)["version"]
         params = {"id": row["id"], "version": version, "_update": update}
         assert rpc(fake, UPDATE, params)["result"] == {"rows": 0 if stale else 1}
-        stored = held(fake, find(fake, name), module)
-        return [str(r["name"]) for r in module_refs(stored, ADDRESS_GROUP_REF)]
+        return group_names(held(fake, find(fake, name), module))
 
-    assert write({"segments": [entry]}, refs) == ["ut1-dc-servers"]
+    assert write({"segments": [entry]}, refs) == ["ut1-dc-servers", "web"]
     assert (held(fake, find(fake, name), module)["data"] == before) is stale
     assert write({"segments": []}, refs) == []
 
 
 def test_an_unchanged_write_adds_the_group_refs_sent_and_removes_none() -> None:
     fake = FakeVco("17-spoke-edges")
-    row = held(fake, configuration_named(fake, "ut1-spoke"), "QOS")
-    fake.store.add_ref_row(
-        row, ADDRESS_GROUP_REF, by_name(fake.store.objects, "ut1-dc-servers")["id"]
-    )
-    sent = copy.deepcopy(row["refs"])
-    for refs in ({}, sent):
+    profile = configuration_named(fake, "ut1-spoke")
+    row = held(fake, profile, "QOS")
+    listing = copy.deepcopy(row)
+    group = by_name(fake.store.objects, "ut1-dc-servers")
+    fake.store.add_ref_row(listing, ADDRESS_GROUP_REF, group["id"])
+    assert group_names(row) == []
+    for refs in (listing["refs"], {}):
         assert "result" in save(fake, row, row["data"], refs)
-        stored = held(fake, configuration_named(fake, "ut1-spoke"), "QOS")
-        listed = [r["name"] for r in module_refs(stored, ADDRESS_GROUP_REF)]
-        assert listed == ["ut1-dc-servers"]
+        assert group_names(held(fake, profile, "QOS")) == ["ut1-dc-servers"]
 
 
 def test_deleting_a_profile_that_lists_a_hub_drops_its_listing_service() -> None:
