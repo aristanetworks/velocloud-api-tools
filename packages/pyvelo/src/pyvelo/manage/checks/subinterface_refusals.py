@@ -4,11 +4,10 @@ The VCO does both without a word, and stores a rule that steers to none.
 Usable: enabled, on an enabled routed port.
 """
 
-from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
-from pyvelo.core.json import Json, dig, whole
+from pyvelo.core.json import dig, whole
 from pyvelo.manage.bindings.helpers import (
     as_object,
     module_data,
@@ -17,16 +16,12 @@ from pyvelo.manage.bindings.helpers import (
     stored_models,
 )
 from pyvelo.manage.bindings.hub_use import policy_rows
-from pyvelo.manage.bindings.interfaces_put import SWITCHED
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
-from pyvelo.manage.bindings.switched_rows import is_access_row
-from pyvelo.manage.flatten import FieldPath, starts_with
+from pyvelo.manage.checks.after_run import Leaves, PortRow, ProfileAfter
+from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import names_of
 from pyvelo.manage.model.profile import SWITCHED_MODES
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.wire.families import ports
-
-type _Leaves = Mapping[FieldPath, Json]
 
 
 class _Use(NamedTuple):
@@ -35,71 +30,6 @@ class _Use(NamedTuple):
     rule: str
     port: str
     number: int
-
-
-class PortRow(NamedTuple):
-    """A port that the profile stores as routed in *family*, and its subinterfaces."""
-
-    family: str
-    port: str
-    enabled: bool
-    stored: tuple[int, ...]
-    usable: frozenset[int]
-
-    @property
-    def path(self) -> FieldPath:
-        """The path of the port's setting in the profile."""
-        return ("models", self.family, "interfaces", self.port)
-
-
-@dataclass(frozen=True)
-class ProfileWrite:
-    """A profile's settings in the VCO, before and after a run writes its changes."""
-
-    wire: ProfileWire | None
-    """The profile as stored; None for one the run creates."""
-    before: _Leaves
-    after: _Leaves
-    ports_held: bool
-    """Whether the run leaves the ports as stored."""
-    rules_held: bool
-    """Whether the run leaves the business policy as stored."""
-
-    def mode(self, row: PortRow) -> Json:
-        """The mode of *row*'s port after the run, or None if the run removes it."""
-        if not self._changes_ports(row.family):
-            return "routed" if row.enabled else "disabled"
-        return self._written_mode(row.family, row.port)
-
-    def is_switched(self, family: str, port: str) -> bool:
-        """Whether *port* of *family* is stored as switched after the run.
-
-        Disabling a port keeps how it is stored.
-        """
-        written = self._changes_ports(family)
-        if written and (mode := self._written_mode(family, port)) != "disabled":
-            return mode in SWITCHED_MODES
-        if self.wire is None:
-            return any(p.name == port and p.mode == "SWITCHED" for p in ports(family))
-        block = stored_models(self.wire).get(family)
-        return named_row(rows_at(block, *SWITCHED), port) is not None
-
-    def is_access(self, family: str, port: str) -> bool:
-        """Whether *port* of *family* is an enabled access port after the run."""
-        if self._changes_ports(family):
-            return self._written_mode(family, port) == "access"
-        block = {} if self.wire is None else stored_models(self.wire).get(family)
-        return is_access_row(named_row(rows_at(block, *SWITCHED), port))
-
-    def _written_mode(self, family: str, port: str) -> Json:
-        """The mode the run's settings give *port*, or None without the port."""
-        leaf = self.after.get(("models", family, "interfaces", port))
-        return as_object(leaf).get("mode")
-
-    def _changes_ports(self, family: str) -> bool:
-        """Whether the ports of *family* are read and written, not left as stored."""
-        leaves = () if self.ports_held else (*self.before, *self.after)
-        return any(starts_with(path, ("models", family)) for path in leaves)
 
 
 def _port_rows(wire: ProfileWire | None, port: str | None = None) -> Iterator[PortRow]:
@@ -131,7 +61,7 @@ def _port_rows(wire: ProfileWire | None, port: str | None = None) -> Iterator[Po
             )
 
 
-def _uses(leaves: _Leaves) -> dict[FieldPath, _Use]:
+def _uses(leaves: Leaves) -> dict[FieldPath, _Use]:
     """Each rule's use of a subinterface in *leaves*, by the path of its steering.
 
     A leaf is a whole business policy rule, but one setting of a default rule.
@@ -165,10 +95,10 @@ def _stored_uses(wire: ProfileWire) -> Iterator[_Use]:
                     yield _Use(str(rule.get("name")), port, number)
 
 
-def _missing(use: _Use, write: ProfileWrite) -> str | None:
-    """Why *use* finds no subinterface after *write*, if it does not."""
-    rows = list(_port_rows(write.wire, use.port))
-    usable = {n for row in rows if write.mode(row) == "routed" for n in row.usable}
+def _missing(use: _Use, profile: ProfileAfter) -> str | None:
+    """Why *use* finds no subinterface in *profile* after the run, if it does not."""
+    rows = list(_port_rows(profile.wire, use.port))
+    usable = {n for row in rows if profile.mode(row) == "routed" for n in row.usable}
     if use.number in usable:
         return None
     if any(use.number in row.usable for row in rows):
@@ -183,12 +113,12 @@ def _missing(use: _Use, write: ProfileWrite) -> str | None:
     )
 
 
-def _taken(use: _Use, write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:
+def _taken(use: _Use, profile: ProfileAfter) -> Iterator[tuple[FieldPath, str]]:
     """Each family whose port change takes the subinterface of *use* out of use."""
-    for row in _port_rows(write.wire, use.port):
+    for row in _port_rows(profile.wire, use.port):
         if not row.enabled or use.number not in row.usable:
             continue
-        if (mode := write.mode(row)) == "routed":
+        if (mode := profile.mode(row)) == "routed":
             continue
         yield (
             ("models",) if mode is None else row.path,
@@ -199,10 +129,10 @@ def _taken(use: _Use, write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:
         )
 
 
-def made_switched(write: ProfileWrite) -> Iterator[PortRow]:
-    """Each stored routed port that *write* makes switched."""
-    for row in _port_rows(write.wire):
-        if write.mode(row) in SWITCHED_MODES:
+def made_switched(profile: ProfileAfter) -> Iterator[PortRow]:
+    """Each stored routed port that the run makes switched on *profile*."""
+    for row in _port_rows(profile.wire):
+        if profile.mode(row) in SWITCHED_MODES:
             yield row
 
 
@@ -214,26 +144,26 @@ def deleted_by_switching(holder: str, numbers: Iterable[int]) -> str:
     )
 
 
-def _deleted(write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:
+def _deleted(profile: ProfileAfter) -> Iterator[tuple[FieldPath, str]]:
     """Each port made switched that has subinterfaces; not those of a removed family."""
-    for row in made_switched(write):
+    for row in made_switched(profile):
         if row.stored:
             yield row.path, deleted_by_switching(f"{row.port} has", row.stored)
 
 
-def subinterface_problems(write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:
-    """Each subinterface that *write* deletes, or leaves a rule steering to in vain."""
-    yield from _deleted(write)
+def subinterface_problems(profile: ProfileAfter) -> Iterator[tuple[FieldPath, str]]:
+    """Each subinterface the run deletes, or leaves a rule steering to in vain."""
+    yield from _deleted(profile)
     kept: list[_Use] = []
-    if write.rules_held:
-        kept += [] if write.wire is None else _stored_uses(write.wire)
+    if profile.rules_held:
+        kept += [] if profile.wire is None else _stored_uses(profile.wire)
     else:
-        had = _uses(write.before)
-        for path, use in _uses(write.after).items():
-            why = None if had.get(path) == use else _missing(use, write)
+        had = _uses(profile.before)
+        for path, use in _uses(profile.after).items():
+            why = None if had.get(path) == use else _missing(use, profile)
             if why is None:
                 kept.append(use)
             else:
                 yield path, why
     for use in dict.fromkeys(kept):
-        yield from _taken(use, write)
+        yield from _taken(use, profile)

@@ -12,6 +12,7 @@ from pyvelo.client.token_owner import token_owner
 from pyvelo.core.errors import VcoError
 from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.bindings.switched_rows import override_refusal
+from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_subinterfaces import (
     edge_subinterface_problems,
     move_subinterface_problems,
@@ -20,11 +21,8 @@ from pyvelo.manage.checks.edge_subinterfaces import (
 from pyvelo.manage.checks.high_availability_checks import high_availability_problems
 from pyvelo.manage.checks.hubs_in_use import HubInUse, LostHub, hubs_in_use
 from pyvelo.manage.checks.profile_refusals import (
-    ProfileRefusal,
-    applied_changes,
     lost_hubs,
     profile_refusals,
-    profile_writes,
 )
 from pyvelo.manage.checks.profile_vlan_refusals import (
     edges_on_their_profile,
@@ -308,41 +306,32 @@ def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[st
                 yield str(Problem(file, at, f"port {port}: {reason}"))
 
 
-def _refuse_before_any_call(
-    documents: Documents,
-    snapshot: Snapshot,
-    unwritable: Iterable[ProfileRefusal],
-    by_edges: Iterable[Problem],
-) -> None:
-    """Refuse what no write can state, or edges on the profile block."""
-    profiles = (
-        Problem(
-            documents.files.get(found.profile), render_path(found.path), found.message
-        )
-        for found in unwritable
-    )
-    profile_vlans = profile_vlan_problems(documents, snapshot)
-    blocked = map(str, (*profiles, *profile_vlans, *by_edges))
-    if refused := (*_take_over_problems(documents, snapshot), *blocked):
-        raise ScheduleRefused("refused", refused)
-
-
-async def _edge_problems(
+async def _refuse_before_any_write(
     client: VcoClientProtocol,
     documents: Documents,
     seen: Seen,
     snapshot: Snapshot,
     plan: Plan,
-) -> list[Problem]:
-    """What *plan* cannot do because of what its edges hold."""
-    writes = profile_writes(documents, seen, snapshot, applied_changes(plan))
-    return [
+) -> None:
+    """Refuse what no write of *plan* can state, or its edges block."""
+    after = AfterRun.of_plan(plan, snapshot, seen)
+    by_edges = [
         *await stranding_problems(client, documents, snapshot, plan),
-        *await edge_subinterface_problems(client, documents, snapshot, plan, writes),
-        *override_subinterface_problems(documents, seen, snapshot, plan),
-        *move_subinterface_problems(documents, snapshot, plan, writes),
-        *high_availability_problems(documents, seen, snapshot, plan, writes),
+        *await edge_subinterface_problems(client, documents, snapshot, plan, after),
+        *override_subinterface_problems(documents, snapshot, plan, after),
+        *move_subinterface_problems(documents, snapshot, after),
+        *high_availability_problems(documents, seen, snapshot, after),
     ]
+    profiles = (
+        Problem(
+            documents.files.get(found.profile), render_path(found.path), found.message
+        )
+        for found in profile_refusals(documents, seen, snapshot, after)
+    )
+    profile_vlans = profile_vlan_problems(documents, snapshot)
+    blocked = map(str, (*profiles, *profile_vlans, *by_edges))
+    if refused := (*_take_over_problems(documents, snapshot), *blocked):
+        raise ScheduleRefused("refused", refused)
 
 
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
@@ -420,18 +409,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     try:
         check_comments(planned.resources)
-        by_edges = await _edge_problems(client, desired, seen, snapshot, planned)
-        _refuse_before_any_call(
-            desired,
-            snapshot,
-            profile_refusals(
-                desired,
-                seen,
-                snapshot,
-                plan=planned,
-            ),
-            by_edges,
-        )
+        await _refuse_before_any_write(client, desired, seen, snapshot, planned)
         scheduled = _unblocked(
             schedule(
                 planned,

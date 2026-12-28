@@ -8,13 +8,10 @@ from typing import Final, NamedTuple
 
 from pyvelo.manage.bindings.helpers import is_enabled
 from pyvelo.manage.bindings.high_availability_get import stored_high_availability
-from pyvelo.manage.checks.profile_refusals import (
-    applied_changes,
-    changes_high_availability,
-)
+from pyvelo.manage.checks.profile_refusals import changes_high_availability
 from pyvelo.manage.model import Edge, ResourceKey
 from pyvelo.manage.model.high_availability import ActiveStandby, HighAvailability
-from pyvelo.manage.plan import Plan
+from pyvelo.manage.plan import Plan, applied_changes
 from pyvelo.manage.read import Seen
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import Snapshot

@@ -175,6 +175,25 @@ def holding(
     )
 
 
+def holding_field(
+    kind: Kind, path: FieldPath, held: Iterable[FieldPath]
+) -> FieldPath | None:
+    """The held field that keeps a change at *path* from being written, if one does."""
+    return holding(kind, held, source_of(kind, binding_field(path)))
+
+
+def written_changes(
+    comparison: ResourceComparison, held: Collection[FieldPath]
+) -> tuple[FieldChange, ...]:
+    """The changes of *comparison* that a run writes: none whose module *held* holds."""
+    return tuple(
+        change
+        for change in comparison.changes
+        if change.outcome is FieldOutcome.APPLY
+        and holding_field(comparison.key.kind, change.path, held) is None
+    )
+
+
 def is_held_key(path: FieldPath) -> bool:
     """Whether the held *path* is one key of a keyed field, below its binding field."""
     return path != binding_field(path)
@@ -270,7 +289,7 @@ def steps_for(
     if comparison.action in _NO_STEPS and not new:
         return ResourceSteps()
     holds = observed.held if observed else {}
-    apply: list[FieldChange] = []
+    apply = [c for c in written_changes(comparison, holds) if c.path not in covered]
     held = [
         Hold(key, c, HoldCause.UNREADABLE, _held_field(c.path, holds))
         for c in comparison.changes
@@ -279,10 +298,7 @@ def steps_for(
     for change in comparison.changes:
         if change.outcome is not FieldOutcome.APPLY or change.path in covered:
             continue
-        source = source_of(key.kind, binding_field(change.path))
-        if (path := holding(key.kind, holds, source)) is None:
-            apply.append(change)
-        else:
+        if (path := holding_field(key.kind, change.path, holds)) is not None:
             kept = replace(change, outcome=FieldOutcome.HELD, reason=holds[path])
             held.append(Hold(key, kept, HoldCause.SAME_MODULE, path))
     applied = {binding_field(c.path) for c in apply}
