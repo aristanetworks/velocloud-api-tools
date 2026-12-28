@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Final, Literal, override
 
+from pyvelo.core.json import ABSENT
 from pyvelo.manage.compare import (
     OUTSIDE,
     RENAMED_OUTSIDE,
@@ -22,6 +23,8 @@ from pyvelo.manage.compare import (
 from pyvelo.manage.drift_report import guard_reason
 from pyvelo.manage.flatten import (
     FieldPath,
+    flatten,
+    is_model,
     overlaps,
     parse_path,
     render_path,
@@ -29,8 +32,8 @@ from pyvelo.manage.flatten import (
 )
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.load import Documents
-from pyvelo.manage.model import KIND_WORDS, RESOURCES, ResourceKey, kind_named
-from pyvelo.manage.model_path import PathRefused, model_steps, retagged
+from pyvelo.manage.model import KIND_WORDS, RESOURCES, Resource, ResourceKey, kind_named
+from pyvelo.manage.model_path import PathRefused, known_steps, model_steps, retagged
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.rule_comments import drops_comments, only_adds_message
@@ -200,8 +203,7 @@ def chosen(  # noqa: PLR0913 (what is named, by which verb, and the plan's findi
         elif (unit := _held_unit(one, held.get(one.key, {}))) is not None:
             settled = _released(one, verb, unit, held[one.key])
         else:
-            stated = documents.get(one.key) is not None
-            settled = _compared(one, verb, comparison, stated=stated)
+            settled = _compared(one, verb, comparison, documents.get(one.key))
         match settled:
             case str() as problem:
                 problems.append(problem)
@@ -234,9 +236,10 @@ def _released(
     return unit
 
 
-def _part_of(one: Named, whole: FieldPath) -> str:
+def _part_of(one: Named, whole: FieldPath, *, gone: bool = False) -> str:
     named = render_path(whole)
-    return f"{one.label}: part of {named}, which is settled whole; name {named}"
+    settled = "the VCO no longer has; it is rolled back" if gone else "is settled"
+    return f"{one.label}: part of {named}, which {settled} whole; name {named}"
 
 
 def _everything(
@@ -272,7 +275,10 @@ def _guarded(one: Named, verb: Verb, guard: Guarded) -> str | Guarded:
 
 
 def _compared(
-    one: Named, verb: Verb, comparison: ResourceComparison | None, *, stated: bool
+    one: Named,
+    verb: Verb,
+    comparison: ResourceComparison | None,
+    stated: Resource | None,
 ) -> str | frozenset[FieldPath]:
     """The drifted and conflicting paths *one* names, or why it settles nothing."""
     if comparison is None:
@@ -283,16 +289,43 @@ def _compared(
     drifts = [c for c in comparison.changes if c.outcome in OUTSIDE]
     outside = [c.path for c in drifts]
     moved = moved_units(one.key.kind, drifts)
-    if (whole := _settled_whole(one, outside, moved)) is not None:
-        return _part_of(one, whole)
+    gone = _gone_entry(one, verb, comparison, stated, moved)
+    if (whole := gone or _settled_whole(one, outside, moved)) is not None:
+        return _part_of(one, whole, gone=gone is not None)
     paths = [p for p in outside if starts_with(p, one.path)]
     units = [u for u in moved if any(u.covers(p) for p in paths)]
     paths += [p for p in outside if p not in paths and any(u.covers(p) for u in units)]
     if not paths:
         return _unread(one, verb, comparison)
-    if problem := _unsettled(verb, comparison, paths, stated=stated):
+    if problem := _unsettled(verb, comparison, paths, stated=stated is not None):
         return problem
     return frozenset(_with_orders(one.key.kind, paths))
+
+
+def _gone_entry(
+    one: Named,
+    verb: Verb,
+    comparison: ResourceComparison,
+    stated: Resource | None,
+    moved: Iterable[Unit],
+) -> FieldPath | None:
+    """The map entry the VCO lacks, which rolling back only *one* leaves incomplete."""
+    if verb == "adopt" or stated is None or any(u.covers(one.path) for u in moved):
+        return None
+    gone = {c.path for c in comparison.changes if c.observed is ABSENT}
+    outside = [c.path for c in comparison.changes if c.outcome in OUTSIDE]
+    stated_paths = flatten(stated).leaves
+    steps = known_steps(RESOURCES[one.key.kind], one.path)
+    for end, step in enumerate(steps[: len(one.path) - 1], 1):
+        entry = one.path[:end]
+        if step.role != "entry" or not is_model(step.core):
+            continue
+        needed = {n for n, f in step.core.model_fields.items() if f.is_required()}
+        leaves = {p for p in stated_paths if starts_with(p, entry)}
+        lost = not leaves.isdisjoint(outside) and leaves <= gone
+        if lost and needed - {one.path[end]}:
+            return entry
+    return None
 
 
 def _settled_whole(
