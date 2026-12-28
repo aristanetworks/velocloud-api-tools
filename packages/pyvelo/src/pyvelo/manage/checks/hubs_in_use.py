@@ -4,7 +4,6 @@ The VCO accepts the change and leaves the rules naming the hub, so a run is refu
 """
 
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
 from typing import Final, Literal, NamedTuple, override
 
 from pydantic import MISSING
@@ -21,9 +20,10 @@ from pyvelo.manage.bindings.calls.ids import enterprise_of
 from pyvelo.manage.bindings.helpers import as_object, segment_refs
 from pyvelo.manage.bindings.hub_use import hub_uses
 from pyvelo.manage.bindings.vpn_get import HUB_REF
+from pyvelo.manage.checks.edge_reader import EdgeReader, is_on
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.observe import ObserveError, checked_read, read_edge
-from pyvelo.manage.own_rules import edges_on, is_on, known_policy
+from pyvelo.manage.observe import ObserveError, checked_read
+from pyvelo.manage.own_rules import known_policy
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 
 _USAGE: Final = "which edges use the VPN hubs"
@@ -48,14 +48,6 @@ class HubInUse(NamedTuple):
     def __str__(self) -> str:
         """Why the hub stays, naming the rule."""
         return self.why
-
-
-@dataclass(frozen=True)
-class HubsInUse:
-    """The edges read on each profile that drops a hub, and the hubs still in use."""
-
-    edges: Mapping[ResourceKey, tuple[EdgeWire, ...]]
-    in_use: tuple[HubInUse, ...]
 
 
 type LostHubs = Mapping[ResourceKey, Collection[LostHub]]
@@ -148,53 +140,50 @@ async def _edges_by_service(
 
 
 async def _edges_using(
-    client: VcoClientProtocol,
     snapshot: Snapshot,
+    edges: EdgeReader,
     profile: ResourceKey,
     records: Iterable[dict[str, Json]],
 ) -> tuple[EdgeWire, ...]:
-    """The edge of each of *records* on *profile*, once; reads those *snapshot* lacks.
+    """The edge of each of *records* on *profile*, once.
 
     An edge moved to another profile can still be listed for the hub of the old one.
     """
-    read = {vco_id(edge.record): edge for edge in snapshot.edges.values()}
-    enterprise_id = enterprise_of(snapshot)
-    edges = [
-        read.get(number)
-        or await read_edge(client, record, enterprise_id, snapshot.profiles)
-        for number, record in {vco_id(r): r for r in records}.items()
-    ]
-    return tuple(edge for edge in edges if is_on(edge, snapshot, profile))
+    using = [await edges.wire(r) for r in {vco_id(r): r for r in records}.values()]
+    return tuple(edge for edge in using if is_on(edge, snapshot, profile))
 
 
 async def hubs_in_use(
     client: VcoClientProtocol,
     snapshot: Snapshot,
+    edges: EdgeReader,
     lost: LostHubs,
     unwritten: Mapping[ResourceKey, str],
-) -> HubsInUse:
+) -> tuple[HubInUse, ...]:
     """The hubs in *lost*, by profile, that a stored rule still uses.
 
     *unwritten* gives why the run cannot write a profile's business policy. A profile
     that drops a hub has each of its edges read; one that only takes backhaul away,
     those that the VCO names as using the hub.
     """
-    edges = {
-        key: await edges_on(client, snapshot, key)
+    on_profile = {
+        key: await edges.on_profile(key)
         for key, hubs in lost.items()
         if any(each.listing == "hubs" for each in hubs)
     }
     using = (
-        await _edges_by_service(client, snapshot) if lost.keys() - edges.keys() else {}
+        await _edges_by_service(client, snapshot)
+        if lost.keys() - on_profile.keys()
+        else {}
     )
     found = list[HubInUse]()
     for key, hubs in lost.items():
         if (reason := unwritten.get(key)) is not None:
             found += _by_the_profile(snapshot, key, hubs, reason)
-        on = edges.get(key)
+        on = on_profile.get(key)
         if on is None:
             services = {s for each in hubs for s in _services(snapshot, key, each)}
             named = [record for s in sorted(services) for record in using.get(s, ())]
-            on = await _edges_using(client, snapshot, key, named)
+            on = await _edges_using(snapshot, edges, key, named)
         found += _by_edges(snapshot, key, hubs, on)
-    return HubsInUse(edges, tuple(found))
+    return tuple(found)

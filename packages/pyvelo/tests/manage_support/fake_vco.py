@@ -34,6 +34,7 @@ CALL_CAP: Final = 2000
 EDGES: Final = "enterprise/getEnterpriseEdges"
 PROFILES: Final = "enterprise/getEnterpriseConfigurations"
 EDGE_LIST: Final = "enterprise/getEnterpriseEdgeList"
+STACK: Final = "edge/getEdgeConfigurationStack"
 CLONE: Final = "configuration/cloneEnterpriseTemplate"
 SECRETS: Final = "edge/setSecureDeviceSecretsOption"
 MOVE: Final = "edge/setEdgeEnterpriseConfiguration"

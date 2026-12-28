@@ -7,12 +7,12 @@ row is built from the profile's, also when a roll back writes it again.
 
 from collections.abc import Iterable, Iterator
 
-from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.json import whole
 from pyvelo.manage.bindings.helpers import module_data, rows_at
 from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.bindings.resources_get import edge_family
 from pyvelo.manage.checks.after_run import AfterRun
+from pyvelo.manage.checks.edge_reader import EdgeReader
 from pyvelo.manage.checks.subinterface_refusals import (
     deleted_by_switching,
     made_switched,
@@ -21,7 +21,6 @@ from pyvelo.manage.flatten import render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import names_of
-from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import Plan, removed_edges
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
@@ -59,11 +58,11 @@ def _would_delete(what: str, numbers: Iterable[int]) -> str:
 
 
 async def edge_subinterface_problems(
-    client: VcoClientProtocol,
     documents: Documents,
     snapshot: Snapshot,
     plan: Plan,
     after: AfterRun,
+    edges: EdgeReader,
 ) -> list[Problem]:
     """Each port made switched on which an edge would lose its own subinterfaces.
 
@@ -80,7 +79,7 @@ async def edge_subinterface_problems(
         key = ResourceKey("Profile", name)
         if not (ports := list(made_switched(after.profile(name)))):
             continue
-        edges = await edges_on(client, snapshot, key)
+        on_profile = await edges.on_profile(key)
         problems += [
             Problem(
                 documents.files.get(key),
@@ -90,7 +89,7 @@ async def edge_subinterface_problems(
                 ),
             )
             for port in ports
-            for edge in edges
+            for edge in on_profile
             if vco_id(edge.record) not in removed
             and edge_family(edge) == port.family
             and (own := _own_subinterfaces(edge).get(port.port))

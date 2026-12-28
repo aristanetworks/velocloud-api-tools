@@ -73,7 +73,6 @@ from pyvelo.manage.model import (
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.model.target import NamedObjects
 from pyvelo.manage.observe import ObserveError
-from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.plan_run import Planned, plan_run, unix_ms
 from pyvelo.manage.read import Observation, observed_flat, read_snapshot
@@ -560,9 +559,7 @@ class Draft(NewGroups):
                 continue
             if names:
                 with _as_draft_error():
-                    edges = planned.edges.get(key)
-                    if edges is None:
-                        edges = await edges_on(self._client, snapshot, key)
+                    edges = await planned.edges.on_profile(key)
                     affected += rewritten_edges(change, edges)
             notes += (
                 f"{label_of(key)}: the VCO also sets its own business policy rules"
