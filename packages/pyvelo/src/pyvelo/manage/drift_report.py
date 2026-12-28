@@ -3,7 +3,8 @@
 drift = a field the VCO changed since the last apply that the files did not change;
 conflict = a field the VCO and the files both changed, each differently.
 A unit the VCO took over or gave back is one line, not a line per field. An order is
-a line per item that is new, gone or moved since the last apply.
+a line per item that is new, gone or moved since the last apply. What cannot be read
+cannot be compared, so it has a line of its own.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -167,6 +168,16 @@ def drift_lines(
         by_resource.setdefault(drift.key, []).append(drift)
     for found in by_resource.values():
         yield from _resource_lines(found, files)
+
+
+def unread_lines(
+    seen: Seen, files: Mapping[ResourceKey, PurePosixPath]
+) -> Iterator[str]:
+    """A line per setting of the files' resources that cannot be read, with why."""
+    for key in sorted(files.keys() & seen.keys(), key=resource_order):
+        for path, reason in sorted(seen[key].held.items()):
+            at = _at(key, path, files) if path else _where(key, files)
+            yield f"{at}: cannot be read: {reason}"
 
 
 def _relisted(change: FieldChange, at: FieldPath, hub: str) -> bool:

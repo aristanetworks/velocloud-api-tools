@@ -14,7 +14,7 @@ from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.adopt import adopt
 from pyvelo.manage.compliance import observed_compliance, render_compliance
-from pyvelo.manage.drift_report import drift_lines, role_lines
+from pyvelo.manage.drift_report import drift_lines, role_lines, unread_lines
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.high_availability_report import (
     changed_high_availability,
@@ -90,7 +90,8 @@ def _parser() -> argparse.ArgumentParser:
     applied.add_argument("--commit", required=True)
     _showing_defaults(applied)
     drift = commands.add_parser(
-        "drift", help="print what changed in the VCO since the last apply"
+        "drift",
+        help="print what changed in the VCO since the last apply, or cannot be read",
     )
     drift.add_argument("directory", type=Path)
     drift.add_argument("--state", type=Path, required=True)
@@ -269,10 +270,16 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     if planned is None:
         return 1
     lines = [*drift_lines(planned.plan, planned.guarded, documents.files)]
+    seen = {} if planned.snapshot is None else read_snapshot(planned.snapshot)
+    files = documents.files
     if isinstance(planned, Planned):
-        seen = read_snapshot(planned.context.snapshot)
-        lines += role_lines(planned.plan, planned.scheduled, seen, documents.files)
-    status = _NOT_DONE if lines else 0
+        lines += role_lines(planned.plan, planned.scheduled, seen, files)
+    else:
+        # A run refused before its renames were applied has the objects' old names.
+        files = {r.old: files[r.new] for r in documents.renames()} | dict(files)
+    unread = [*unread_lines(seen, files)]
+    status = _NOT_DONE if lines else _HELD if unread else 0
+    lines += unread
     if isinstance(planned, Planned):
         lines += (
             f"{key.label}: listed under stop_managing; the next apply stops managing it"
@@ -284,7 +291,7 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
         status = _REFUSED
     if isinstance(planned, Planned):
         pairs = changed_high_availability(
-            planned.plan, planned.scheduled, planned.context.snapshot
+            planned.plan, planned.scheduled, planned.snapshot
         )
         lines += planned_lines(documents.edges, pairs)
     sys.stdout.write("".join(f"{line}\n" for line in lines))
