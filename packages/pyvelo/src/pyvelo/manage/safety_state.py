@@ -13,7 +13,7 @@ from typing import Final, Literal
 from pydantic import BaseModel
 
 from pyvelo.manage.compare import FieldChange
-from pyvelo.manage.flatten import FieldPath, overlaps
+from pyvelo.manage.flatten import FieldPath, overlaps, starts_with
 from pyvelo.manage.markers import MarkerSite, map_keys, marker_sites
 from pyvelo.manage.model import Resource, ResourceKey
 from pyvelo.manage.ownership import KeysOf
@@ -92,16 +92,28 @@ class State:
         return sorted({f for side in _SIDES for f in self._sites(key, side)})
 
     def map_keys(self, key: ResourceKey, path: FieldPath) -> frozenset[str] | None:
-        """The keys of the map at *path* of *key*; None when held."""
+        """The keys of the map at *path* of *key*; None when held.
+
+        In a field in state both, an entry that a write changed is as desired, and any
+        other entry as observed.
+        """
         held_as = self.field_state(key, binding_field(path))
         if held_as == "held":
             return None
-        found = [
+        desired, observed = (
             frozenset(map_keys(self._values(side).get(key), path))
-            for side, counted in _SIDES.items()
             if held_as in counted
-        ] or [frozenset[str]()]
-        return frozenset.intersection(*found)
+            else frozenset[str]()
+            for side, counted in _SIDES.items()
+        )
+        if held_as != "both":
+            return desired | observed
+        changed = {
+            change.path[len(path)]
+            for change in self.written.get(key, ())
+            if starts_with(change.path, path) and len(change.path) > len(path)
+        }
+        return (desired & changed) | (observed - changed)
 
     def via(self, key: ResourceKey, marker: KeysOf) -> Iterator[ResourceKey]:
         """The resources the `Ref` field *marker.via* of *key* names."""
