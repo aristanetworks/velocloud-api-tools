@@ -1,7 +1,7 @@
 """The checks of each step and of the final state, with their messages."""
 
 import functools
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import get_args, get_origin
 
@@ -31,6 +31,7 @@ from pyvelo.manage.referrers import (
 from pyvelo.manage.safety_state import State
 from pyvelo.manage.steps import (
     Call,
+    Hold,
     binding_field,
     holding_field,
     render_step,
@@ -213,8 +214,12 @@ def final_problems(
     plan: Plan,
     desired: Collection[ResourceKey],
     known: Collection[Dangling],
+    kept: Mapping[ResourceKey, Collection[Hold]],
 ) -> list[str]:
-    """What the final state lacks of the files, and its new dangling references."""
+    """What the final state lacks of the files, and its new dangling references.
+
+    *kept* holds the removals that a run leaves out while another resource keeps a key.
+    """
     problems = [
         f"{k.label} is in the files but does not exist"
         for k in sorted(desired, key=resource_order)
@@ -227,6 +232,7 @@ def final_problems(
         if key not in desired or key not in state.exists:
             continue
         written = state.written.get(key, [])
+        left_out = {hold.change.path for hold in kept.get(key, ())}
         unmet: dict[FieldPath, None] = {}
         for change in comparison.changes:
             at = binding_field(change.path)
@@ -236,6 +242,7 @@ def final_problems(
                 or _held(state, key, at)
                 or state.field_state(key, at) == "desired"
                 or change in written
+                or change.path in left_out
                 or state.covered(key, change)
             ):
                 continue

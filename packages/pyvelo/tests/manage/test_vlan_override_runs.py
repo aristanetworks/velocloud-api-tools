@@ -34,6 +34,8 @@ from schedule_helpers import (
     spoke_renamed,
 )
 from vlan_override_helpers import (
+    GUEST,
+    GUEST_OVERRIDE,
     SPOKE_2_FILE,
     edge_device_settings,
     spoke_2_networks,
@@ -43,11 +45,6 @@ from vlan_override_helpers import (
     ui_add_edge_only,
 )
 
-GUEST: Final = "  guest: {address: 10.2.20.1/24}\n"
-GUEST_OVERRIDE: Final = (
-    "overrides:\n  vlans:\n    guest:\n      address: 10.2.20.1/25\n"
-    "      dhcp: {mode: server, lease: 4h}\n"
-)
 CAMS: Final = (
     "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26,"
     " pool: {start: 10, size: 20}}\n"

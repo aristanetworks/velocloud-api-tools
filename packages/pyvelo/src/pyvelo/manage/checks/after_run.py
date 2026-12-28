@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import NamedTuple, Self, final
 
 from pyvelo.core.json import ABSENT, Json
+from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.bindings.helpers import as_object, named_row, rows_at, stored_models
 from pyvelo.manage.bindings.interfaces_put import SWITCHED
 from pyvelo.manage.bindings.switched_rows import is_access_row
@@ -21,7 +22,13 @@ from pyvelo.manage.plan import Plan, applied_changes
 from pyvelo.manage.read import Seen, held_in, observed_flat
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.state import with_changes
-from pyvelo.manage.steps import binding_field, holding, holding_field, written_changes
+from pyvelo.manage.steps import (
+    binding_field,
+    holding,
+    holding_field,
+    source_of,
+    written_changes,
+)
 from pyvelo.wire.families import ports
 
 
@@ -178,6 +185,14 @@ class AfterRun:
     def changes(self, key: ResourceKey) -> tuple[FieldChange, ...]:
         """The changes of *key* that the run writes; none whose module it holds."""
         return self._changes.get(key, ())
+
+    def changes_in(self, key: ResourceKey, source: Source) -> tuple[FieldChange, ...]:
+        """The changes of *key* that the run writes to *source*."""
+        return tuple(
+            change
+            for change in self.changes(key)
+            if source_of(key.kind, binding_field(change.path)) == source
+        )
 
     def settings(self, key: ResourceKey) -> Flat:
         """What the VCO holds of *key*, with those changes made."""

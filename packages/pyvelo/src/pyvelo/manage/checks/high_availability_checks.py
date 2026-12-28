@@ -30,7 +30,6 @@ from pyvelo.manage.model.high_availability import (
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import Seen, observed_flat
 from pyvelo.manage.snapshot import EdgeWire, Snapshot
-from pyvelo.manage.steps import binding_field, source_of
 
 _TURN_OFF: Final = f"turn it off ({HIGH_AVAILABILITY_FIELD}.mode: none) and apply"
 
@@ -143,11 +142,7 @@ def _unfit_ports(
         key = ResourceKey("Edge", name)
         reading, edge = seen.get(key), snapshot.edges.get(name)
         moved = after.moves(name)
-        written = [
-            change
-            for change in after.changes(key)
-            if source_of("Edge", binding_field(change.path)) == "deviceSettings"
-        ]
+        written = after.changes_in(key, "deviceSettings")
         port = _pair_port_after(edge, file, written)
         if port is None or not (written or moved):
             continue

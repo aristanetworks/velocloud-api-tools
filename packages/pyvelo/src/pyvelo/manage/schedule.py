@@ -38,6 +38,7 @@ from pyvelo.manage.schedule_cascade import (
     Found,
     add_rewrites,
     covered,
+    kept_with_target,
     seen_value,
 )
 from pyvelo.manage.snapshot import NOTHING_READ
@@ -230,9 +231,17 @@ def schedule(
     defaulted = with_defaults(desired, observed_flats(observed))
     inputs = schedule_inputs(plan, defaulted)
     comparisons, wanted = inputs.comparisons, inputs.wanted
+    kept = kept_with_target(comparisons, wanted, observed)
+    inputs = inputs._replace(kept=kept)
 
     def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
-        own = steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
+        own = steps_for(
+            c,
+            wanted.get(c.key),
+            observed.get(c.key),
+            set(paths),
+            kept.get(c.key, ()),
+        )
         if takes_roles is None or c.key in takes_roles:
             return own
         return _without_role_calls(own)

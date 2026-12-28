@@ -9,6 +9,11 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from schedule_helpers import SPOKE, SPOKE_2, edit, load
 
+GUEST: Final = "  guest: {address: 10.2.20.1/24}\n"
+GUEST_OVERRIDE: Final = (
+    "overrides:\n  vlans:\n    guest:\n      address: 10.2.20.1/25\n"
+    "      dhcp: {mode: server, lease: 4h}\n"
+)
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
 _UI_ROWS: Final = (
     Path(__file__).parents[1] / "fixtures/lab/7.0.1.2/overrides/vlan_rows.jsonl"

@@ -8,6 +8,7 @@ from execute_helpers import (
     configuration_named,
     device_settings_row,
     edge_named,
+    make_cloud_security_unreadable,
     provision_spoke,
     run,
     u1_applied,
@@ -380,8 +381,7 @@ async def test_a_port_change_that_is_held_enables_no_subinterface(
     files = copy_hub_and_spokes(tmp_path)
     edit(files, SPOKE_FILE, GE3, DISABLED)
     assert (await run(fake, load(files), state)).ok
-    settings = device_settings_row(fake, configuration_named(fake, PROFILE))
-    settings["data"]["segments"][0]["css"]["provider"] = {"unknown": 1}
+    _ = make_cloud_security_unreadable(fake, PROFILE)
     edit(files, SPOKE_FILE, DISABLED, GE3)
     edit(files, SPOKE_FILE, ROUTES, STEERED)
     since = len(fake.calls)
@@ -494,8 +494,7 @@ async def test_an_edge_s_subinterface_does_not_stop_a_run_that_holds_the_ports(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     edge_port(fake)["subinterfaces"] = [OWN]
-    settings = device_settings_row(fake, configuration_named(fake, PROFILE))
-    settings["data"]["segments"][0]["css"]["provider"] = {"unknown": 1}
+    _ = make_cloud_security_unreadable(fake, PROFILE)
     files = copy_hub_and_spokes(tmp_path)
     edit(files, SPOKE_FILE, GE3, ACCESS)
     edit(files, SPOKE_FILE, "priority: high", "priority: low")
@@ -610,8 +609,7 @@ async def test_an_edge_is_not_moved_to_a_switched_port_of_a_held_profile(
     add_spoke_b(files)
     edit(files, SPOKE_B_FILE, GE3, ACCESS)
     assert (await run(fake, load(files), state)).ok
-    settings = device_settings_row(fake, configuration_named(fake, "ut1-spoke-b"))
-    settings["data"]["segments"][0]["css"]["provider"] = {"unknown": 1}
+    _ = make_cloud_security_unreadable(fake, "ut1-spoke-b")
     edge_port(fake)["subinterfaces"] = [OWN]
     move_spoke_1(files)
     since = len(fake.calls)
