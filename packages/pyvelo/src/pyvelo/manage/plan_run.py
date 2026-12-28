@@ -1,7 +1,7 @@
 """A run's planning half: observe, claim, rename, forget, plan and schedule."""
 
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -11,25 +11,12 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.token_owner import token_owner
 from pyvelo.core.errors import VcoError
 from pyvelo.manage.bindings.desired import CommentStamp
-from pyvelo.manage.bindings.switched_rows import override_refusal
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
-from pyvelo.manage.checks.edge_subinterfaces import (
-    edge_subinterface_problems,
-    move_subinterface_problems,
-    override_subinterface_problems,
-)
-from pyvelo.manage.checks.high_availability_checks import high_availability_problems
 from pyvelo.manage.checks.hubs_in_use import HubInUse, LostHub, hubs_in_use
-from pyvelo.manage.checks.profile_refusals import (
-    lost_hubs,
-    profile_refusals,
-)
-from pyvelo.manage.checks.profile_vlan_refusals import (
-    edges_on_their_profile,
-    profile_vlan_problems,
-)
-from pyvelo.manage.checks.wan_overlay_guard import stranding_problems
+from pyvelo.manage.checks.profile_refusals import lost_hubs
+from pyvelo.manage.checks.proposed_run import ProposedRun
+from pyvelo.manage.checks.run_checks import check_run
 from pyvelo.manage.compare import FieldOutcome, same_at
 from pyvelo.manage.completion import CompletionError
 from pyvelo.manage.execute_context import Context, PendingRename
@@ -298,45 +285,6 @@ def _unheld(seen: Seen, released: Mapping[ResourceKey, frozenset[FieldPath]]) ->
     }
 
 
-def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[str]:
-    for name, edge, wire in edges_on_their_profile(documents, snapshot):
-        file = documents.files.get(ResourceKey("Edge", name))
-        for port, mode in edge.port_overrides.items():
-            if reason := override_refusal(wire, edge.model, port, mode):
-                at = render_path(("overrides", "interfaces", port))
-                yield str(Problem(file, at, f"port {port}: {reason}"))
-
-
-async def _refuse_before_any_write(  # noqa: PLR0913 (what the checks read)
-    client: VcoClientProtocol,
-    documents: Documents,
-    seen: Seen,
-    snapshot: Snapshot,
-    plan: Plan,
-    *,
-    edges: EdgeReader,
-) -> None:
-    """Refuse what no write of *plan* can state, or its edges block."""
-    after = AfterRun.of_plan(plan, snapshot, seen)
-    by_edges = [
-        *await stranding_problems(client, documents, snapshot, plan, edges),
-        *await edge_subinterface_problems(documents, snapshot, plan, after, edges),
-        *override_subinterface_problems(documents, snapshot, plan, after),
-        *move_subinterface_problems(documents, snapshot, after),
-        *high_availability_problems(documents, seen, snapshot, after),
-    ]
-    profiles = (
-        Problem(
-            documents.files.get(found.profile), render_path(found.path), found.message
-        )
-        for found in profile_refusals(documents, seen, snapshot, after)
-    )
-    profile_vlans = profile_vlan_problems(documents, snapshot)
-    blocked = map(str, (*profiles, *profile_vlans, *by_edges))
-    if refused := (*_take_over_problems(documents, snapshot), *blocked):
-        raise ScheduleRefused("refused", refused)
-
-
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
@@ -413,8 +361,16 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     edges = EdgeReader(client, snapshot)
     try:
         check_comments(planned.resources)
-        await _refuse_before_any_write(
-            client, desired, seen, snapshot, planned, edges=edges
+        await check_run(
+            ProposedRun(
+                client,
+                desired,
+                snapshot,
+                seen,
+                planned,
+                after=AfterRun.of_plan(planned, snapshot, seen),
+                edges=edges,
+            )
         )
         scheduled = _unblocked(
             schedule(
