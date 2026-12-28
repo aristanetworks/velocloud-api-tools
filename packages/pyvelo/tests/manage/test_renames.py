@@ -1,11 +1,10 @@
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from dataclasses import replace
 from typing import Final
 
 from lab_stages import renamed_in_vco, snapshot
-from pyvelo.core.json import Json
 from pyvelo.manage.compare import Action, FieldOutcome
-from pyvelo.manage.flatten import FieldPath, Flat, flatten
+from pyvelo.manage.flatten import Flat, Leaves, flatten
 from pyvelo.manage.identity import followed
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Profile, ResourceKey
@@ -184,7 +183,7 @@ def test_files_without_renamed_from_resolve_to_nothing() -> None:
     assert resolve(DOCS, state, snapshot(STAGE)) == Renames({}, frozenset())
 
 
-def _leaves(flat: Flat, changed: Mapping[FieldPath, Json]) -> Flat:
+def _leaves(flat: Flat, changed: Leaves) -> Flat:
     return replace(flat, leaves={**flat.leaves, **changed})
 
 

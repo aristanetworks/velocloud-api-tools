@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from typing import Final
 
 import pytest
@@ -14,7 +13,7 @@ from pyvelo.manage.compare import (
     compare_field,
     compare_resource,
 )
-from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.ownership import Kind
@@ -29,7 +28,7 @@ NOT_OURS = (
 )
 
 
-def flat(leaves: Mapping[FieldPath, Json], *fixed: FieldPath) -> Flat:
+def flat(leaves: Leaves, *fixed: FieldPath) -> Flat:
     return Flat(leaves, frozenset(fixed))
 
 

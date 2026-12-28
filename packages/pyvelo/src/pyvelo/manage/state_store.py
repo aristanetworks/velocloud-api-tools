@@ -13,7 +13,7 @@ from types import MappingProxyType
 from typing import Final, Protocol, final
 
 from pyvelo.core.json import Json, copy_json, whole
-from pyvelo.manage.flatten import FieldPath, Flat, render_path
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import (
     EMPTY,
@@ -207,9 +207,7 @@ def _check_path(key: ResourceKey, path: FieldPath) -> None:
     _ = _as_stored({text: None}, what)
 
 
-def _stored_leaves(
-    key: ResourceKey, leaves: Mapping[FieldPath, Json]
-) -> dict[FieldPath, Json]:
+def _stored_leaves(key: ResourceKey, leaves: Leaves) -> dict[FieldPath, Json]:
     for path in leaves:
         _check_path(key, path)
     return {
@@ -218,15 +216,11 @@ def _stored_leaves(
     }
 
 
-def _copied_leaves(
-    _key: ResourceKey, leaves: Mapping[FieldPath, Json]
-) -> dict[FieldPath, Json]:
+def _copied_leaves(_key: ResourceKey, leaves: Leaves) -> dict[FieldPath, Json]:
     return {path: copy_json(value) for path, value in leaves.items()}
 
 
-type _MapLeaves = Callable[
-    [ResourceKey, Mapping[FieldPath, Json]], dict[FieldPath, Json]
-]
+type _MapLeaves = Callable[[ResourceKey, Leaves], dict[FieldPath, Json]]
 
 
 def _mapped_building(

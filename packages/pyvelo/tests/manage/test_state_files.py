@@ -12,9 +12,8 @@ from typing import Final
 
 import pytest
 from lab_vco import LOGICAL_ID
-from pyvelo.core.json import Json
 from pyvelo.manage import state_files
-from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.flatten import Leaves
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import (
     EMPTY,
@@ -646,9 +645,9 @@ def test_a_save_writes_out_only_the_resources_it_changed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     written(tmp_path, fill)
-    dumped: list[Mapping[FieldPath, Json]] = []
+    dumped: list[Leaves] = []
 
-    def dump(leaves: Mapping[FieldPath, Json]) -> str:
+    def dump(leaves: Leaves) -> str:
         dumped.append(leaves)
         return leaves_text(leaves)
 

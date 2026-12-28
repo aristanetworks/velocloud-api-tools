@@ -1,11 +1,10 @@
 """After a step: a write or call checked by its re-read; others by the names read."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from typing import assert_never
 
-from pyvelo.core.json import Json
 from pyvelo.manage.compare import same_at
-from pyvelo.manage.flatten import FieldPath, flatten, render_path, within
+from pyvelo.manage.flatten import FieldPath, Leaves, flatten, render_path, within
 from pyvelo.manage.identity import ids_by_name, names_shown
 from pyvelo.manage.model import Resource, ResourceKey
 from pyvelo.manage.operations import Operation, is_rename
@@ -16,8 +15,8 @@ from pyvelo.manage.steps import is_held_key
 
 
 def _differing(
-    read: Mapping[FieldPath, Json],
-    sent: Mapping[FieldPath, Json],
+    read: Leaves,
+    sent: Leaves,
     fields: Collection[FieldPath],
 ) -> tuple[str, ...]:
     paths = {path for path in read.keys() | sent.keys() if within(path, fields)}
@@ -49,9 +48,7 @@ def write_problems(
     return _differing(observed_flat(observation).leaves, sent, fields)
 
 
-def _written(
-    op: Operation, seen: Seen, desired: Mapping[FieldPath, Json]
-) -> tuple[str, ...]:
+def _written(op: Operation, seen: Seen, desired: Leaves) -> tuple[str, ...]:
     if op.writes is None:
         raise ValueError(f"{type(op).__name__} is verified by a field it does not name")
     key = op.resource
@@ -99,7 +96,7 @@ def call_problems(
     new_id: int | None,
     *,
     seen: Seen,
-    desired: Mapping[FieldPath, Json],
+    desired: Leaves,
 ) -> tuple[str, ...]:
     """What the re-read shows wrong after *op*, by the rule its record names.
 
