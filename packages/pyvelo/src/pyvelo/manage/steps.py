@@ -24,6 +24,7 @@ from pyvelo.manage.bindings.resources_ops import (
     create_operation,
     delete_operation,
 )
+from pyvelo.manage.bindings.unreadable_rules import UnreadableRule
 from pyvelo.manage.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.manage.flatten import FieldPath, Leaves, flatten, starts_with
 from pyvelo.manage.life import NOT_YET_RECORDED
@@ -109,6 +110,8 @@ class Write:
     """First-reading leaves a rewrite sends again, as the run first read them."""
     swap: HubSwap | None = None
     """The part this write has in a hub swap, which takes two."""
+    removes: tuple[UnreadableRule, ...] = ()
+    """The rules that cannot be read and the write takes out; it changes no other."""
 
 
 type Step = Call | Write

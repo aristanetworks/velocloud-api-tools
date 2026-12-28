@@ -270,6 +270,17 @@ def _per_segment[T](
     return per_segment(wire, "QOS", segment)
 
 
+def policy_rule_reads(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[list[Read[BusinessPolicyRule]]]]]:
+    """Each segment's rules, each one read or why it cannot be."""
+    return _per_segment(
+        wire,
+        "rules",
+        lambda rows, place: [read_rule(row, names, place) for row in rows],
+    )
+
+
 def _policies(
     wire: ProfileWire, names: Names
 ) -> Read[dict[str, Read[tuple[BusinessPolicyRule, ...]]]]:

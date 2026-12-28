@@ -23,6 +23,7 @@ from pyvelo.manage.draft.nodes import (
     section_at,
     segment_node,
 )
+from pyvelo.manage.draft.unreadable import UnreadableRuleHandle
 from pyvelo.manage.model.common import GLOBAL_SEGMENT, ResourceKey
 
 
@@ -186,6 +187,15 @@ class RulesHandle[H: Handle](NamedHandle[H, str]):
     def remove(self, name: str) -> None:
         """Remove the one named *name*."""
         _remove(self, name)
+
+    @property
+    def unreadable(self) -> tuple[UnreadableRuleHandle, ...]:
+        """The rules that pyvelo cannot read; while there are any, none can be edited.
+
+        Each can be removed: rules.unreadable[0].remove().
+        """
+        items = as_items(self.__node__)
+        return tuple(UnreadableRuleHandle(items, rule) for rule in items.unreadable)
 
 
 class _ByNameHandle[H: Handle, K](NamedHandle[H, K]):

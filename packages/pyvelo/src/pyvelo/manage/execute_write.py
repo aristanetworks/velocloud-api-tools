@@ -10,15 +10,17 @@ from pyvelo.core.json import Json, same_json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
-from pyvelo.manage.bindings.helpers import edge_profile_data, module_data
+from pyvelo.manage.bindings.helpers import as_object, edge_profile_data, module_data
 from pyvelo.manage.bindings.module_writes import (
     module_payload,
     module_version,
     put_creation,
     put_source,
     refs_to_send,
+    stored_module,
 )
 from pyvelo.manage.bindings.put_helpers import with_module
+from pyvelo.manage.bindings.unreadable_rules import stored_rules, without_rules
 from pyvelo.manage.compliance import PutModule
 from pyvelo.manage.execute_context import Context, new_resources
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
@@ -179,9 +181,42 @@ def put_data(step: Write, fetched: Snapshot, context: Context) -> PutModule | No
     return PutModule(data, refs)
 
 
+def _removal(step: Write, fetched: Snapshot) -> ModuleWrite:
+    """The update that takes out the rules *step* removes, and changes no other."""
+    module = step.removes[0].module
+    read = _wire(fetched, step.resource)
+    if not isinstance(read, ProfileWire):
+        raise PutError(f"{step.resource.label} has no rules to remove")
+    module_id, _, before = module_payload(read, module)
+    _, data, refs = module_payload(without_rules(read, module, step.removes), module)
+    return ModuleWrite(
+        module_id,
+        module_version(read, module),
+        data,
+        refs_to_send(module, data, before, refs),
+        changes=True,
+        value=None,
+        sending=Sending(frozenset(), {}),
+        preserved=frozenset(),
+    )
+
+
+def removal_kept(step: Write, sent: ModuleWrite, after: Snapshot) -> bool:
+    """Whether the rules of *step*'s module are those *sent*, if it removes any."""
+    if not step.removes:
+        return True
+    module = step.removes[0].module
+    stored = as_object(stored_module(after, step.resource, module))
+    return same_json(
+        stored_rules(stored, module), stored_rules({"data": sent.data}, module)
+    )
+
+
 def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite:
     """*step*'s update over the *fetched* wire, with the fill it carries."""
     key, source = step.resource, step.source
+    if step.removes:
+        return _removal(step, fetched)
     put = _put(step, fetched, context)
     # The fill goes after the put: bindings rebuild rows from templates lacking it.
     if isinstance(put, _Creation):

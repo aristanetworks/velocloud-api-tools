@@ -42,7 +42,15 @@ async def edit(
     names: list[str],
 ) -> None:
     """
-_NAMED: Final = {"add_after", "add_before", "add_first", "add_last", "names", "remove"}
+_NAMED: Final = {
+    "add_after",
+    "add_before",
+    "add_first",
+    "add_last",
+    "names",
+    "remove",
+    "unreadable",
+}
 _PROFILE: Final = {
     "business_policy",
     "cloud_security",

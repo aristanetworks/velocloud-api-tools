@@ -13,6 +13,7 @@ from typing import Literal, TypeIs, override
 from pydantic import BaseModel
 
 from pyvelo.core.narrowing import is_dict, is_list
+from pyvelo.manage.bindings.unreadable_rules import UnreadableRule
 from pyvelo.manage.draft.fields import (
     DraftError,
     FieldKind,
@@ -297,6 +298,14 @@ class Items(_Node):
     held: list[Node] = field(default_factory=list["Node"], init=False)
     started: list[Node] | None = field(default=None, init=False)
     """The order before a swap that is not finished: an item then has no place."""
+    unreadable: list[UnreadableRule] = field(
+        default_factory=list[UnreadableRule], init=False
+    )
+    """The rules in it that could not be read and are not removed."""
+    dropped: list[UnreadableRule] = field(
+        default_factory=list[UnreadableRule], init=False
+    )
+    """The rules removed from it that could not be read."""
 
     @override
     def __repr__(self) -> str:
