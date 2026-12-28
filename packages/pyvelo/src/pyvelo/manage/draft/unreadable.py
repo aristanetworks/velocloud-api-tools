@@ -13,11 +13,10 @@ from pyvelo.manage.bindings.module_writes import module_changed
 from pyvelo.manage.bindings.unreadable_rules import (
     UnreadableRule,
     on_deleted_groups,
-    unreadable_rules,
 )
 from pyvelo.manage.changes import Change
 from pyvelo.manage.draft.fields import DraftError
-from pyvelo.manage.draft.loading import REOPEN, label_of
+from pyvelo.manage.draft.loading import OPEN_NEW, REOPEN, label_of
 from pyvelo.manage.draft.nodes import Items, Section, as_items
 from pyvelo.manage.draft.planning import DraftPlan, sent_calls
 from pyvelo.manage.flatten import FieldPath
@@ -25,18 +24,14 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.snapshot import (
     MODULE_NAMES,
-    RULE_MODULES,
-    ProfileWire,
     RuleModule,
     Snapshot,
 )
 from pyvelo.manage.steps import Write
 
-SETTINGS: Final[Mapping[RuleModule, str]] = {
-    module: binding.field
-    for module in RULE_MODULES
-    for binding in (FIREWALL, BUSINESS_POLICY)
-    if binding.source == module
+_SETTINGS: Final[Mapping[RuleModule, str]] = {
+    "firewall": FIREWALL.field,
+    "QOS": BUSINESS_POLICY.field,
 }
 """The setting that holds each module's rules."""
 
@@ -84,6 +79,11 @@ class UnreadableRuleHandle:
         self.__list__.dropped.append(self.__rule__)
 
     @override
+    def __repr__(self) -> str:
+        """The list it is in, then what printing it shows."""
+        return f"<{self.__list__.where} {self}>"
+
+    @override
     def __str__(self) -> str:
         """Its place, whether a firewall rule allows or denies, and why."""
         return str(self.__rule__)
@@ -110,20 +110,18 @@ def _lists(profile: Section) -> Iterator[tuple[str, RuleModule, Items]]:
     """Each segment's rule lists of *profile*, with the segment and the module."""
     for segment in as_items(profile.nodes["segments"]).held:
         if isinstance(segment, Section):
-            for module, setting in SETTINGS.items():
+            for module, setting in _SETTINGS.items():
                 yield segment.name, module, as_items(segment.nodes[setting])
 
 
-def note_unreadable(
-    profile: Section, wire: ProfileWire, names: Names, held: Iterable[FieldPath]
-) -> None:
-    """Hold in *profile*'s lists the rules of *wire* that cannot be read.
+def any_rules_held(held: Iterable[FieldPath]) -> bool:
+    """Whether *held*, the paths that could not be read, has a list of rules."""
+    settings = set(_SETTINGS.values())
+    return any(not settings.isdisjoint(path) for path in held)
 
-    *held* is where the reading of *wire* has what could not be read.
-    """
-    settings = set(SETTINGS.values())
-    any_held = any(not settings.isdisjoint(path) for path in held)
-    found = list(unreadable_rules(wire, names)) if any_held else []
+
+def note_unreadable(profile: Section, found: Collection[UnreadableRule]) -> None:
+    """Hold in *profile*'s lists the rules *found* in it that cannot be read."""
     for segment, module, rules in _lists(profile):
         rules.dropped = []
         rules.unreadable = [
@@ -134,6 +132,12 @@ def note_unreadable(
 def dropped_rules(profile: Section) -> tuple[UnreadableRule, ...]:
     """The rules removed from *profile* that cannot be read."""
     return tuple(rule for *_, rules in _lists(profile) for rule in rules.dropped)
+
+
+def rules_left(profile: Section) -> Iterator[UnreadableRule]:
+    """The rules that cannot be read and are not removed from *profile*."""
+    for *_, rules in _lists(profile):
+        yield from rules.unreadable
 
 
 @dataclass(frozen=True)
@@ -152,7 +156,7 @@ class Removal:
     def _named(self, segment: str, position: int) -> str:
         """The rule at *position* of *segment*, as the plan names it."""
         inside = "" if segment == GLOBAL_SEGMENT else f" of segment {segment}"
-        return f"{SETTINGS[self.module]} rule {position}{inside}"
+        return f"{_SETTINGS[self.module]} rule {position}{inside}"
 
     @property
     def changes(self) -> Iterator[Change]:
@@ -176,22 +180,33 @@ class Removal:
                 " the rules below it"
             )
 
-    def refusals(self, read: Snapshot, now: Snapshot) -> Iterator[str]:
-        """Why it cannot be sent: *now* is a later reading than *read*."""
+    def refusals(
+        self, read: Snapshot, now: Snapshot, left: Iterable[UnreadableRule]
+    ) -> Iterator[str]:
+        """Why it cannot be sent: *now* is a later reading than *read*.
+
+        *left* is what the draft lists as unreadable and does not remove.
+        """
         label, module = label_of(self.profile), self.module
         if module_changed(read, now, self.profile, module, refs=False):
             yield f"{label}: {MODULE_NAMES[module]} changed {REOPEN}"
             return
         removed = {(rule.segment, rule.position) for rule in self.rules}
+        listed = {(r.segment, r.position) for r in left if r.module == module}
         wire = now.profiles[self.profile.name]
         for at in on_deleted_groups(wire, module, Names.of(now)):
-            if at not in removed:
-                here = at[0] == GLOBAL_SEGMENT
-                yield (
-                    f"{label}: {self._named(*at)} names a deleted group, and the VCO"
-                    " refuses to save the rules with it;"
-                    f" {'remove it too' if here else 'a draft cannot remove it there'}"
-                )
+            if at in removed:
+                continue
+            if at[0] != GLOBAL_SEGMENT:
+                advice = "a draft cannot remove it there"
+            elif at in listed:
+                advice = "remove it too"
+            else:
+                advice = f"{OPEN_NEW} to remove it too"
+            yield (
+                f"{label}: {self._named(*at)} names a deleted group, and the VCO"
+                f" refuses to save the rules with it; {advice}"
+            )
 
 
 def removals(
@@ -201,7 +216,7 @@ def removals(
     return tuple(
         Removal(key, module, chosen)
         for key, rules in dropped.items()
-        for module in SETTINGS
+        for module in _SETTINGS
         if (chosen := tuple(rule for rule in rules if rule.module == module))
     )
 

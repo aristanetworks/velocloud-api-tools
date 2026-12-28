@@ -20,7 +20,6 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.rules_get import (
     ANY_IPV6,
     RULE_KEYS,
-    RULE_LISTS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
@@ -31,7 +30,7 @@ from pyvelo.manage.bindings.rules_get import (
     read_traffic,
 )
 from pyvelo.manage.model.profile import FirewallMatch, FirewallRule
-from pyvelo.manage.snapshot import ProfileWire
+from pyvelo.manage.snapshot import RULE_LISTS, ProfileWire
 
 TYPICAL_RULE: Final[dict[str, Json]] = {
     "hostedLoggingEnabled": False,
@@ -174,7 +173,7 @@ def _firewalls(
     def segment(
         _: str, entry: dict[str, Json]
     ) -> Read[tuple[FirewallRule, ...]] | None:
-        rows = entry.get("outbound")
+        rows = entry.get(RULE_LISTS["firewall"])
         if not is_list(rows) or not rows:
             return None
         return read_rules("firewall", rows, lambda row: read_rule(row, names))

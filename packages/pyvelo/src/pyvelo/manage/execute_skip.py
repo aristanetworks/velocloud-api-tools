@@ -110,7 +110,7 @@ def skipped_told(
 ) -> str:
     """What skipping *step*, sent with *refs* or none, did and did not change.
 
-    *after* is the new reading, or why it failed; None when `needs_reading` is not.
+    *after* is the new reading, or why it failed; None when `needs_reading` is False.
     """
     key, source = step.resource, step.source
     told = [

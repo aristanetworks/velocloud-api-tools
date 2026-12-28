@@ -12,6 +12,7 @@ from pyvelo.manage.bindings.helpers import (
     rows_at,
 )
 from pyvelo.manage.identity import ConfiguredWire
+from pyvelo.manage.snapshot import RULE_LISTS
 
 
 class HubUse(NamedTuple):
@@ -32,7 +33,7 @@ def backhaul_hub_ids(rule: Mapping[str, Json]) -> Iterator[str]:
 
 def policy_rows(entry: Json) -> list[dict[str, Json]]:
     """The rules and default rules of *entry*, a segment of the business policy."""
-    return [*rows_at(entry, "rules"), *rows_at(entry, "defaults")]
+    return [*rows_at(entry, RULE_LISTS["QOS"]), *rows_at(entry, "defaults")]
 
 
 def hub_uses(

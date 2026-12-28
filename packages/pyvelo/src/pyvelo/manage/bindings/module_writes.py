@@ -26,6 +26,7 @@ from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.owned import kept
 from pyvelo.manage.snapshot import (
     MODULE_NAMES,
+    RULE_LISTS,
     EdgeWire,
     Module,
     ProfileWire,
@@ -139,7 +140,7 @@ def _routes_to_wss(data: dict[str, Json]) -> bool:
         dig(rule, "action", "edge2CloudRouteAction", "routeCfg", "type")
         == "wssIntegration"
         for segment in rows_at(data, "segments")
-        for rule in rows_at(segment, "rules")
+        for rule in rows_at(segment, RULE_LISTS["QOS"])
     )
 
 

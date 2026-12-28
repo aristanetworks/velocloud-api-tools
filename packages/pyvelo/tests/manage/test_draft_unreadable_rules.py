@@ -1,10 +1,10 @@
 import json
-from typing import Any, Final, NamedTuple
+from typing import Final, NamedTuple
 
 import pytest
 from draft_helpers import delete_group, module, stored_object
-from execute_helpers import writes
-from fake_vco import UPDATE, FakeVco
+from execute_helpers import updates, writes
+from fake_vco import FakeVco
 from fake_vco_seed import Row
 from pyvelo.core.json import copy_json
 from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
@@ -12,7 +12,10 @@ from pyvelo.manage.bindings.helpers import SEGMENT_REF, as_object, module_refs
 from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.draft import ApplyStoppedError, Draft, DraftError, edit
-from pyvelo.manage.draft.handle import RulesHandle
+from pyvelo.manage.draft.handles import (
+    BusinessPolicyRulesHandle,
+    FirewallRulesHandle,
+)
 
 PROFILE: Final = "ut1-spoke"
 GROUP: Final = "ut1-dc-servers"
@@ -30,7 +33,7 @@ class Rules(NamedTuple):
     def stored(self, fake: FakeVco) -> list[Row]:
         return self.row(fake)["data"]["segments"][0][self.key]
 
-    async def of(self, draft: Draft) -> RulesHandle[Any]:
+    async def of(self, draft: Draft) -> FirewallRulesHandle | BusinessPolicyRulesHandle:
         spoke = await draft.profile(PROFILE)
         return spoke.firewall if self.key == "outbound" else spoke.business_policy
 
@@ -50,10 +53,6 @@ class Rules(NamedTuple):
 FIREWALL: Final = Rules("firewall", "firewall", "outbound", "firewall")
 POLICY: Final = Rules("business_policy", "QOS", "rules", "business policy")
 both = pytest.mark.parametrize("rules", [FIREWALL, POLICY], ids=lambda r: r.setting)
-
-
-def sent(fake: FakeVco) -> list[dict[str, Any]]:
-    return [params for method, params in fake.calls if method == UPDATE]
 
 
 @both
@@ -112,7 +111,7 @@ async def test_a_removal_sends_every_other_row_as_stored(
         assert applied.changes == plan.changes
         (left,) = (await rules.of(draft)).unreadable
         assert left.name == "by-os"
-    (update,) = sent(fake)
+    (update,) = updates(fake)
     assert update["_update"]["data"] == wanted
     assert rules.row(fake)["data"] == wanted
 
@@ -151,6 +150,63 @@ async def test_one_of_two_rules_on_deleted_groups_is_not_removed_alone(
         with pytest.raises(DraftError, match="refused"):
             _ = await draft.apply()
     assert writes(fake) == []
+
+
+@both
+async def test_a_rule_whose_group_is_deleted_since_the_opening_needs_a_new_draft(
+    fake: FakeVco, rules: Rules
+) -> None:
+    for each in (FIREWALL, POLICY):
+        for row in each.stored(fake):
+            _ = row["match"].pop("dAddressGroup", None)
+    _ = rules.add(fake, "by-os", os_version=1)
+    group = stored_object(fake, GROUP)["logicalId"]
+    rules.stored(fake)[-1]["match"]["dAddressGroup"] = group
+    async with edit(fake.client()) as draft:
+        (await rules.of(draft)).unreadable[0].remove()
+        delete_group(fake, GROUP)
+        (why,) = (await draft.plan()).refused
+    last = len(rules.stored(fake))
+    assert why == (
+        f"profile {PROFILE}: {rules.setting} rule {last} names a deleted group, and the"
+        " VCO refuses to save the rules with it; open a new draft to remove it too"
+    )
+
+
+@both
+async def test_a_group_is_not_deleted_with_the_unreadable_rule_that_uses_it(
+    fake: FakeVco, rules: Rules
+) -> None:
+    async with edit(fake.client()) as draft:
+        _ = draft.new_address_group("visitors", prefixes=["10.30.0.0/16"])
+        _ = await draft.plan()
+        _ = await draft.apply()
+    group = stored_object(fake, "visitors")["logicalId"]
+    _ = rules.add(fake, "uses", os_version=1, dAddressGroup=group)
+    async with edit(fake.client()) as draft:
+        (rule,) = (await rules.of(draft)).unreadable
+        (await draft.address_group("visitors")).delete()
+        used = (
+            "address group visitors: not deleted while in use by profile"
+            f' {PROFILE}: {rules.noun} rule "uses"'
+        )
+        assert (await draft.plan()).refused == (used,)
+        rule.remove()
+        (why,) = (await draft.plan()).refused
+        assert why == (
+            f"{used}; this draft removes that rule: apply the removal alone, then"
+            " delete the group in a new draft"
+        )
+
+
+@both
+async def test_an_unreadable_rule_shows_its_place_and_reason_in_a_list(
+    fake: FakeVco, rules: Rules
+) -> None:
+    _ = rules.add(fake, "by-os", os_version=1)
+    async with edit(fake.client()) as draft:
+        (rule,) = (await rules.of(draft)).unreadable
+    assert repr([rule]) == f"[<profile {PROFILE}: {rules.setting} {rule}>]"
 
 
 @both
@@ -230,7 +286,7 @@ async def test_a_removal_drops_only_the_hub_row_that_no_other_rule_needs(
         (await POLICY.of(draft)).unreadable[0].remove()
         _ = await draft.plan()
         _ = await draft.apply()
-    (update,) = sent(fake)
+    (update,) = updates(fake)
     assert update["_update"]["refs"][BACKHAUL_REF] == kept
 
 
@@ -244,7 +300,7 @@ async def test_a_removal_adds_no_hub_row(fake: FakeVco) -> None:
         (await POLICY.of(draft)).unreadable[0].remove()
         _ = await draft.plan()
         _ = await draft.apply()
-    (update,) = sent(fake)
+    (update,) = updates(fake)
     assert module_refs(update["_update"], BACKHAUL_REF) == before
 
 
@@ -261,7 +317,7 @@ async def test_a_removal_drops_only_the_group_row_that_no_other_rule_needs(
         (await rules.of(draft)).unreadable[0].remove()
         _ = await draft.plan()
         _ = await draft.apply()
-    (update,) = sent(fake)
+    (update,) = updates(fake)
     assert update["_update"]["refs"][ADDRESS_GROUP_REF] == kept
 
 

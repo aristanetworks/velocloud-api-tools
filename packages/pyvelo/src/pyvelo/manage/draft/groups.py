@@ -2,13 +2,19 @@
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import override
+from typing import Final, override
 
+from pyvelo.manage.bindings.unreadable_rules import UnreadableRule
 from pyvelo.manage.changes import indented
 from pyvelo.manage.draft.loading import REOPEN, label_of
 from pyvelo.manage.group_use import FoundUses, GroupUse, NotChecked, stated_uses
 from pyvelo.manage.model import Resource, ResourceKey
 from pyvelo.manage.plan import resource_order
+
+_REMOVED: Final = (
+    "; this draft removes that rule: apply the removal alone, then delete the group in"
+    " a new draft"
+)
 
 
 @dataclass(frozen=True)
@@ -63,13 +69,22 @@ def uses_left(
 
 
 def delete_refusals(
-    left: Iterable[GroupUse], found: FoundUses, before: Mapping[ResourceKey, Resource]
+    left: Iterable[GroupUse],
+    found: FoundUses,
+    before: Mapping[ResourceKey, Resource],
+    dropped: Mapping[ResourceKey, Collection[UnreadableRule]],
 ) -> tuple[str, ...]:
     """Why groups cannot be deleted: rules *left* that use them, or unread objects.
 
     A use left that *before*, what the draft read, shows and that is not *found* any
-    more tells that someone changed the profile.
+    more tells that someone changed the profile. *dropped* is the unreadable rules that
+    the draft removes, by profile: they still use the group until that is applied.
     """
+    going = {
+        (user, rule.module, rule.segment, rule.name or "")
+        for user, rules in dropped.items()
+        for rule in rules
+    }
     read = {use for key, value in before.items() for use in stated_uses(key, value)}
     known = read.difference(found.uses)
     unread = {missed.user for missed in found.not_checked}
@@ -77,6 +92,7 @@ def delete_refusals(
         f"{label_of(use.user)}: changed {REOPEN}"
         if use in known and use.user not in unread
         else f"{label_of(use.group)}: not deleted while in use by {use.text}"
+        + (_REMOVED if (use.user, use.module, use.segment, use.rule) in going else "")
         for use in left
     ]
     told += (

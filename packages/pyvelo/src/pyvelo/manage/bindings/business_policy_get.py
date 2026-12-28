@@ -30,7 +30,6 @@ from pyvelo.manage.bindings.rules_get import (
     ANY_HOST,
     ANY_IPV6,
     RULE_KEYS,
-    RULE_LISTS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
@@ -52,7 +51,7 @@ from pyvelo.manage.model.policy import (
     PolicyMatch,
     scope_problems,
 )
-from pyvelo.manage.snapshot import ProfileWire
+from pyvelo.manage.snapshot import RULE_LISTS, ProfileWire
 
 IP_VERSIONS: Final[dict[str, Literal["both", "ipv4"]]] = {
     "IPv4v6": "both",
@@ -288,7 +287,7 @@ def _policies(
     """Each segment's rules; segments without rules are left out."""
     return _per_segment(
         wire,
-        "rules",
+        RULE_LISTS["QOS"],
         lambda rows, place: read_rules(
             "business policy", rows, lambda row: read_rule(row, names, place)
         ),

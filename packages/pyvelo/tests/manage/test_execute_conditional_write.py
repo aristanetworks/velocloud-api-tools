@@ -1,7 +1,7 @@
 import copy
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Final, Literal
 
 import pytest
 from draft_helpers import stored_object
@@ -18,8 +18,8 @@ from execute_helpers import (
     record_all,
     record_in,
     run,
-    sent_since,
     stopped_while_building_spoke,
+    updates,
 )
 from fake_vco import UPDATE, FakeVco
 from fake_vco_behaviours import group_ids_used
@@ -106,10 +106,6 @@ def edit_before_write(fake: FakeVco, row: Row) -> None:
     fake.edit_before_next(
         UPDATE, lambda: fake.store.other_writer(row["id"], outside_edit)
     )
-
-
-def updates(fake: FakeVco, since: int = 0) -> list[dict[str, Any]]:
-    return [params for method, params in sent_since(fake, since) if method == UPDATE]
 
 
 async def test_a_write_sends_the_version_read_and_leaves_out_unchanged_refs(

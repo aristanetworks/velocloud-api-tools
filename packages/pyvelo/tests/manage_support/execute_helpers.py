@@ -6,7 +6,7 @@ from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
-from fake_vco import EDGE_LIST, PROVISION, STACK, FakeVco, rpc
+from fake_vco import EDGE_LIST, PROVISION, STACK, UPDATE, FakeVco, rpc
 from fake_vco_seed import Row
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
@@ -171,6 +171,10 @@ async def run(
 
 def sent_since(fake: FakeVco, since: int = 0) -> list[tuple[str, dict[str, Json]]]:
     return [(m, p) for m, p in fake.calls[since:] if is_write(m)]
+
+
+def updates(fake: FakeVco, since: int = 0) -> list[dict[str, Any]]:
+    return [params for method, params in sent_since(fake, since) if method == UPDATE]
 
 
 def writes(fake: FakeVco, since: int = 0) -> list[str]:

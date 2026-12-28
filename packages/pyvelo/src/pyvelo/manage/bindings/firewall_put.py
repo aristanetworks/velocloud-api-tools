@@ -25,7 +25,7 @@ from pyvelo.manage.bindings.rules_put import (
 )
 from pyvelo.manage.model.common import ANY_NUMBER
 from pyvelo.manage.model.profile import COMMENTS_ONLY_ADDED, FirewallRule, only_adds
-from pyvelo.manage.snapshot import ProfileWire
+from pyvelo.manage.snapshot import RULE_LISTS, ProfileWire
 from pyvelo.wire.fills import completed, newest_fill
 
 
@@ -80,9 +80,9 @@ def put_firewall(
         data = as_object(module.get("data"))
         for segment, rules in value.items():
             entry = segment_entry(data, segment, "firewall")
-            entry["outbound"] = list(
+            entry[RULE_LISTS["firewall"]] = list(
                 put_keyed(
-                    rows_at(entry, "outbound"),
+                    rows_at(entry, RULE_LISTS["firewall"]),
                     [(rule.name, rule) for rule in rules],
                     rule_name,
                     lambda row, rule: read_rule(row, ctx.names) == rule,

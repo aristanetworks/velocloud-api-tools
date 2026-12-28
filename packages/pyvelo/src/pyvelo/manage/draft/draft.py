@@ -14,7 +14,7 @@ from typing import Final, NamedTuple, final, override
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.bindings.base import Names
-from pyvelo.manage.bindings.unreadable_rules import UnreadableRule
+from pyvelo.manage.bindings.unreadable_rules import UnreadableRule, unreadable_rules
 from pyvelo.manage.changes import Change, change_lines, indented
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.profile_refusals import profile_refusals
@@ -60,9 +60,11 @@ from pyvelo.manage.draft.planning import (
     sent_calls,
 )
 from pyvelo.manage.draft.unreadable import (
+    any_rules_held,
     dropped_rules,
     note_unreadable,
     removals,
+    rules_left,
     with_removals,
 )
 from pyvelo.manage.execute import Stop, execute
@@ -277,7 +279,7 @@ class Draft(NewGroups):
             self._read[key] = found
             if key in self._nodes:
                 refresh(self._nodes[key], found.value, found.held)
-                self._note_unreadable(key)
+        self._note_unreadable(self._nodes.keys() & self._read.keys())
         if renamed := renamed_groups(run.context.snapshot, run.store.state.ids):
             self.close("; ".join(renamed))
         return Applied(plan.changes, plan.calls)
@@ -398,15 +400,21 @@ class Draft(NewGroups):
         if (reason := found.held.get(())) is not None:
             raise DraftError(f"{label} cannot be read, so not edited: {reason}")
         node = self._nodes[key] = object_node(label, found.value, found.held)
-        self._note_unreadable(key)
+        self._note_unreadable([key])
         return node
 
-    def _note_unreadable(self, key: ResourceKey) -> None:
-        if key.kind == "Profile":
+    def _note_unreadable(self, keys: Iterable[ResourceKey]) -> None:
+        """Hold in each profile of *keys* its rules that cannot be read."""
+        profiles = [key for key in keys if key.kind == "Profile"]
+        found: dict[ResourceKey, list[UnreadableRule]] = {}
+        if held := [k for k in profiles if any_rules_held(self._read[k].held)]:
             snapshot = self._enterprise.snapshot()
-            wire = snapshot.profiles[key.name]
-            held = self._read[key].held
-            note_unreadable(self._nodes[key], wire, Names.of(snapshot), held)
+            names = Names.of(snapshot)
+            for key in held:
+                wire = snapshot.profiles[key.name]
+                found[key] = list(unreadable_rules(wire, names))
+        for key in profiles:
+            note_unreadable(self._nodes[key], found.get(key, []))
 
     def _dropped(self) -> _Dropped:
         profiles = ((k, n) for k, n in self._nodes.items() if k.kind == "Profile")
@@ -523,7 +531,7 @@ class Draft(NewGroups):
         if not refused and self._deleted:
             found = await self._stored_uses(self._deleted)
             left = uses_left(self._deleted, before, resources, found.uses)
-            refused = delete_refusals(left, found, before)
+            refused = delete_refusals(left, found, before, self._dropped())
         if refused:
             return values, DraftPlan(refused=refused), None
         documents = self._documents(resources, self._deleted)
@@ -571,7 +579,11 @@ class Draft(NewGroups):
         if (dropped := removals(self._dropped())) and not plan.refused:
             read = self._enterprise.snapshot()
             refused = tuple(
-                why for removal in dropped for why in removal.refusals(read, snapshot)
+                why
+                for removal in dropped
+                for why in removal.refusals(
+                    read, snapshot, rules_left(self._nodes[removal.profile])
+                )
             )
             if refused:
                 return values, DraftPlan(refused=refused), None

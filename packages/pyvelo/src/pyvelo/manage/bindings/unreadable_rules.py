@@ -17,9 +17,9 @@ from pyvelo.manage.bindings.helpers import (
     rows_at,
 )
 from pyvelo.manage.bindings.put_helpers import with_module
-from pyvelo.manage.bindings.rules_get import RULE_LISTS, named_groups
+from pyvelo.manage.bindings.rules_get import named_groups
 from pyvelo.manage.bindings.rules_put import drop_unused_group_refs, rule_name
-from pyvelo.manage.snapshot import Module, ProfileWire, RuleModule
+from pyvelo.manage.snapshot import RULE_LISTS, ProfileWire, RuleModule
 
 
 @dataclass(frozen=True)
@@ -74,7 +74,7 @@ def unreadable_rules(wire: ProfileWire, names: Names) -> Iterator[UnreadableRule
                     yield UnreadableRule(module, segment, position, reason, row)
 
 
-def stored_rules(row: Mapping[str, Json], module: Module) -> dict[str, list[Json]]:
+def stored_rules(row: Mapping[str, Json], module: RuleModule) -> dict[str, list[Json]]:
     """The rules in *row*, the stored *module*, by segment name."""
     return {
         name: as_list(entry.get(RULE_LISTS[module]))
@@ -84,7 +84,7 @@ def stored_rules(row: Mapping[str, Json], module: Module) -> dict[str, list[Json
 
 
 def without_rules(
-    wire: ProfileWire, module: Module, removed: Collection[UnreadableRule]
+    wire: ProfileWire, module: RuleModule, removed: Collection[UnreadableRule]
 ) -> ProfileWire:
     """*wire* less the rules *removed* from *module*, and all others as stored.
 
