@@ -35,6 +35,14 @@ class Plan:
     resources: tuple[ResourceComparison, ...]
 
 
+def applied_changes(plan: Plan) -> dict[ResourceKey, list[FieldChange]]:
+    """What *plan* changes in the VCO, by resource."""
+    return {
+        found.key: [c for c in found.changes if c.outcome is FieldOutcome.APPLY]
+        for found in plan.resources
+    }
+
+
 def removed_edges(plan: Plan) -> frozenset[str]:
     """The names of the edges that *plan* deletes."""
     return frozenset(

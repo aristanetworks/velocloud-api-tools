@@ -14,6 +14,7 @@ from typing import Final, NamedTuple, final, override
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.changes import Change, change_lines, indented
+from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.profile_refusals import profile_refusals
 from pyvelo.manage.draft.affected import (
     conditional_changes,
@@ -473,7 +474,9 @@ class Draft(NewGroups):
         known = set(validate(self._documents(self._checkable(as_read))))
         documents = self._documents(resources)
         problems = validate(self._documents(self._checkable(resources)))
-        profiles = profile_refusals(documents, self._read, self._enterprise.snapshot())
+        snapshot = self._enterprise.snapshot()
+        after = AfterRun.of_documents(documents, snapshot, self._read)
+        profiles = profile_refusals(documents, self._read, snapshot, after)
         return (
             *(in_code(p) for p in problems if p not in known),
             *(

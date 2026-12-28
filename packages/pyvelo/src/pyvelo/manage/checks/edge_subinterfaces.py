@@ -5,16 +5,15 @@ where the port is switched, unless the edge overrides it. So does an override, w
 row is built from the profile's, also when a roll back writes it again.
 """
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.json import whole
 from pyvelo.manage.bindings.helpers import module_data, rows_at
 from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.bindings.resources_get import edge_family
-from pyvelo.manage.checks.profile_refusals import applied_changes, is_moved
+from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.subinterface_refusals import (
-    ProfileWrite,
     deleted_by_switching,
     made_switched,
 )
@@ -25,9 +24,7 @@ from pyvelo.manage.model.common import names_of
 from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import Plan, removed_edges
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.read import Seen
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
-from pyvelo.manage.steps import holding
 
 
 def _own_subinterfaces(
@@ -66,7 +63,7 @@ async def edge_subinterface_problems(
     documents: Documents,
     snapshot: Snapshot,
     plan: Plan,
-    writes: Mapping[str, ProfileWrite],
+    after: AfterRun,
 ) -> list[Problem]:
     """Each port made switched on which an edge would lose its own subinterfaces.
 
@@ -79,9 +76,9 @@ async def edge_subinterface_problems(
         if (edge := snapshot.edges.get(name)) is not None
     }
     problems: list[Problem] = []
-    for name, write in writes.items():
+    for name in documents.profiles:
         key = ResourceKey("Profile", name)
-        if not (ports := list(made_switched(write))):
+        if not (ports := list(made_switched(after.profile(name)))):
             continue
         edges = await edges_on(client, snapshot, key)
         problems += [
@@ -102,20 +99,19 @@ async def edge_subinterface_problems(
 
 
 def override_subinterface_problems(
-    documents: Documents, seen: Seen, snapshot: Snapshot, plan: Plan
+    documents: Documents, snapshot: Snapshot, plan: Plan, after: AfterRun
 ) -> Iterator[Problem]:
-    """Each port whose override *plan* writes, deleting the edge's own subinterfaces.
+    """Each port whose override the run writes, deleting the edge's own subinterfaces.
 
     The edge inherits the port now, or a roll back writes its override whole. Giving
     the override up is no problem: that removes what only an override carries.
     """
-    for key, changes in applied_changes(plan).items():
+    for key in (found.key for found in plan.resources):
         edge = snapshot.edges.get(key.name) if key.kind == "Edge" else None
-        held = seen[key].held if key in seen else {}
-        if edge is None or holding("Edge", held, "deviceSettings") is not None:
+        if edge is None:
             continue
         ports: set[str] = set()
-        for change in changes:
+        for change in after.changes(key):
             match change.path:
                 case ("overrides", "interfaces", port, *_):
                     ports.add(port)
@@ -132,23 +128,22 @@ def override_subinterface_problems(
 
 
 def move_subinterface_problems(
-    documents: Documents,
-    snapshot: Snapshot,
-    plan: Plan,
-    writes: Mapping[str, ProfileWrite],
+    documents: Documents, snapshot: Snapshot, after: AfterRun
 ) -> Iterator[Problem]:
-    """Each edge that *plan* moves to a profile where it loses its own subinterfaces.
+    """Each edge that the run moves to a profile where it loses its own subinterfaces.
 
-    The profile counts as *writes* leave it: they are sent before the move.
+    The profile counts as the run leaves it: its writes are sent before the move.
     """
-    changes = applied_changes(plan)
     for name, file in documents.edges.items():
         key = ResourceKey("Edge", name)
-        edge, write = snapshot.edges.get(name), writes.get(file.profile)
-        if edge is None or write is None or not is_moved(changes.get(key, ())):
+        edge = snapshot.edges.get(name)
+        if edge is None or file.profile not in documents.profiles:
             continue
+        if not after.moves(name):
+            continue
+        profile = after.profile(file.profile)
         for port, own in _own_subinterfaces(edge).items():
-            if write.is_switched(file.model, port):
+            if profile.is_switched(file.model, port):
                 yield Problem(
                     documents.files.get(key),
                     render_path(("profile",)),

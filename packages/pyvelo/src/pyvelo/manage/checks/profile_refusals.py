@@ -26,24 +26,19 @@ from pyvelo.manage.bindings.helpers import (
     stored_models,
 )
 from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem, hub_services
+from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.hubs_in_use import LostHub
-from pyvelo.manage.checks.subinterface_refusals import (
-    ProfileWrite,
-    subinterface_problems,
-)
-from pyvelo.manage.compare import FieldChange, FieldOutcome
-from pyvelo.manage.flatten import FieldPath, Flat, flatten
+from pyvelo.manage.checks.subinterface_refusals import subinterface_problems
+from pyvelo.manage.compare import FieldChange
+from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import names_of
 from pyvelo.manage.model.high_availability import HIGH_AVAILABILITY_FIELD
 from pyvelo.manage.model.policy import DefaultRuleAction, rule_actions
 from pyvelo.manage.model.profile import Segment, Vpn
-from pyvelo.manage.plan import Plan
-from pyvelo.manage.read import Observation, Seen, observed_flat
+from pyvelo.manage.read import Seen
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
-from pyvelo.manage.state import with_changes
-from pyvelo.manage.steps import binding_field, holding, source_of
 
 _MOST_LISTED: Final = 30
 _REVIVES: Final = "turning it on would bring back settings pyvelo cannot manage"
@@ -162,54 +157,6 @@ def _unknown(
             yield path, f"{error}{_choices(use.name, names)}"
 
 
-def applied_changes(plan: Plan) -> dict[ResourceKey, list[FieldChange]]:
-    """What *plan* changes in the VCO, by resource."""
-    return {
-        found.key: [c for c in found.changes if c.outcome is FieldOutcome.APPLY]
-        for found in plan.resources
-    }
-
-
-def profile_write(
-    profile: Profile,
-    seen: Observation | None,
-    wire: ProfileWire | None,
-    changes: Iterable[FieldChange] | None,
-) -> ProfileWrite:
-    """The write of *changes* to *profile*, or of all of it when that is None."""
-    before = Flat({}, frozenset()) if seen is None else observed_flat(seen)
-    after = flatten(profile) if changes is None else with_changes(before, changes)
-    held = {} if seen is None else seen.held
-    return ProfileWrite(
-        wire,
-        before.leaves,
-        after.leaves,
-        ports_held=holding("Profile", held, "deviceSettings") is not None,
-        rules_held=holding("Profile", held, "QOS") is not None,
-    )
-
-
-def profile_writes(
-    documents: Documents,
-    seen: Seen,
-    snapshot: Snapshot,
-    changes: Mapping[ResourceKey, Iterable[FieldChange]],
-) -> dict[str, ProfileWrite]:
-    """The write of each profile of *documents*, by name."""
-    return {
-        name: profile_write(
-            profile, seen.get(key), snapshot.profiles.get(name), changes.get(key, ())
-        )
-        for name, profile in documents.profiles.items()
-        for key in [ResourceKey("Profile", name)]
-    }
-
-
-def is_moved(changes: Iterable[FieldChange]) -> bool:
-    """Whether *changes* put an edge on another profile."""
-    return any(change.path == ("profile",) for change in changes)
-
-
 def changes_high_availability(changes: Iterable[FieldChange]) -> bool:
     """Whether *changes* write an edge's high availability."""
     return any(change.path[0] == HIGH_AVAILABILITY_FIELD for change in changes)
@@ -291,25 +238,10 @@ def _not_stored(
             yield (*path, "steering", "port"), f"{port} is not a port of the profile"
 
 
-def _held(path: FieldPath, held: Mapping[FieldPath, str]) -> bool:
-    """Whether the module that the setting at *path* is saved in is not written."""
-    source = source_of("Profile", binding_field(path))
-    return holding("Profile", held, source) is not None
-
-
 def profile_refusals(
-    documents: Documents,
-    observed: Seen,
-    snapshot: Snapshot,
-    *,
-    plan: Plan | None = None,
+    documents: Documents, observed: Seen, snapshot: Snapshot, after: AfterRun
 ) -> Iterator[ProfileRefusal]:
-    """What the changed profiles of *documents* ask for that cannot be written.
-
-    *plan* limits it to the fields it changes; None takes each that differs from the
-    VCO.
-    """
-    applied = None if plan is None else applied_changes(plan)
+    """What *documents* ask of the profiles that the run of *after* cannot write."""
     families = _families(Desired.of(snapshot, "", comment_stamp=None))
     for profile in documents.profiles.values():
         key = ResourceKey("Profile", profile.name)
@@ -319,18 +251,11 @@ def profile_refusals(
         found = [*_unknown(profile, before, families)]
         wire = snapshot.profiles.get(profile.name)
         if wire is not None or before is None:
-            changes = None if applied is None else applied.get(key, [])
-            found += subinterface_problems(profile_write(profile, seen, wire, changes))
+            found += subinterface_problems(after.profile(profile.name))
         if wire is not None:
             found += _dormant(profile, wire)
             found += _switched(profile, wire)
             found += _not_stored(profile, before, wire, held, snapshot.edge_names)
-        sent = (
-            None
-            if applied is None
-            else {binding_field(change.path) for change in applied.get(key, [])}
-        )
         for path, message in found:
-            unsent = sent is not None and binding_field(path) not in sent
-            if not unsent and not _held(path, held):
+            if after.writes(key, path):
                 yield ProfileRefusal(key, path, message)

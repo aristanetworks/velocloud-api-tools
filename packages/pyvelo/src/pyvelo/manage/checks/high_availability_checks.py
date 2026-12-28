@@ -4,7 +4,7 @@ No edge is checked before a profile is saved. The VCO refuses a profile that mak
 pair's port routed, and saves one that disables it or makes it a trunk.
 """
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Final
 
 from pyvelo.core.json import Json
@@ -18,30 +18,22 @@ from pyvelo.manage.bindings.switched_rows import (
     edge_switched_rows,
     is_access_row,
 )
-from pyvelo.manage.checks.profile_refusals import (
-    applied_changes,
-    changes_high_availability,
-    is_moved,
-)
-from pyvelo.manage.checks.subinterface_refusals import ProfileWrite
+from pyvelo.manage.checks.after_run import AfterRun
+from pyvelo.manage.checks.profile_refusals import changes_high_availability
 from pyvelo.manage.compare import FieldChange
-from pyvelo.manage.flatten import FieldPath, Flat, render_path, starts_with
+from pyvelo.manage.flatten import FieldPath, render_path, starts_with
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, ResourceKey
 from pyvelo.manage.model.high_availability import (
     HIGH_AVAILABILITY_FIELD,
     ActiveStandby,
 )
-from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.read import Observation, Seen, observed_flat
+from pyvelo.manage.read import Seen, observed_flat
 from pyvelo.manage.snapshot import EdgeWire, Snapshot
-from pyvelo.manage.state import with_changes
-from pyvelo.manage.steps import binding_field, holding, source_of
+from pyvelo.manage.steps import binding_field, source_of
 
 _TURN_OFF: Final = f"turn it off ({HIGH_AVAILABILITY_FIELD}.mode: none) and apply"
-
-type _Changes = Mapping[ResourceKey, Sequence[FieldChange]]
 
 
 def _kept_access(port: str) -> str:
@@ -85,7 +77,7 @@ def _fits_after(
     port: str,
     edge: EdgeWire | None,
     before: Mapping[FieldPath, Json],
-    changes: Iterable[FieldChange],
+    after: Mapping[FieldPath, Json],
     *,
     inherited: bool,
 ) -> bool:
@@ -94,7 +86,6 @@ def _fits_after(
     *inherited* says so for the profile the edge is then on.
     """
     mode = ("overrides", "interfaces", port, "mode")
-    after = with_changes(Flat(before, frozenset()), changes).leaves
     if mode in after:
         return after[mode] == "access"
     own = None if edge is None or mode in before else _own_row_fits(edge, port)
@@ -102,14 +93,14 @@ def _fits_after(
 
 
 def _changed_pairs(
-    documents: Documents, seen: Seen, snapshot: Snapshot, changes: _Changes
+    documents: Documents, seen: Seen, snapshot: Snapshot, after: AfterRun
 ) -> Iterator[Problem]:
     """Each change of high availability that the edge cannot take as it is."""
     for name, file in documents.edges.items():
         key = ResourceKey("Edge", name)
         wire, reading = snapshot.edges.get(name), seen.get(key)
-        changed = changes_high_availability(changes.get(key, ()))
-        if not changed or wire is None or reading is None or _held(reading):
+        changed = changes_high_availability(after.changes(key))
+        if not changed or wire is None or reading is None:
             continue
         where = documents.files.get(key)
         if (other := other_high_availability(wire)) is not None:
@@ -142,17 +133,8 @@ def _changed_pairs(
             )
 
 
-def _held(reading: Observation) -> bool:
-    """Whether the run leaves the edge's device settings as stored."""
-    return holding("Edge", reading.held, "deviceSettings") is not None
-
-
 def _unfit_ports(
-    documents: Documents,
-    seen: Seen,
-    snapshot: Snapshot,
-    changes: _Changes,
-    writes: Mapping[str, ProfileWrite],
+    documents: Documents, seen: Seen, snapshot: Snapshot, after: AfterRun
 ) -> Iterator[Problem]:
     """Each edge the run writes or moves whose pair's port would not fit after it.
 
@@ -161,23 +143,23 @@ def _unfit_ports(
     for name, file in documents.edges.items():
         key = ResourceKey("Edge", name)
         reading, edge = seen.get(key), snapshot.edges.get(name)
-        moved = is_moved(changes.get(key, ()))
+        moved = after.moves(name)
         written = [
             change
-            for change in changes.get(key, ())
+            for change in after.changes(key)
             if source_of("Edge", binding_field(change.path)) == "deviceSettings"
-            and (reading is None or not _held(reading))
         ]
         port = _pair_port_after(edge, file, written)
-        if port is None or not (written or moved) or file.profile not in writes:
+        if port is None or not (written or moved):
             continue
-        profile = writes[file.profile]
+        if file.profile not in documents.profiles:
+            continue
         if _fits_after(
             port,
             edge,
             {} if reading is None else observed_flat(reading).leaves,
-            written,
-            inherited=profile.is_access(file.model, port),
+            after.settings(key).leaves,
+            inherited=after.profile(file.profile).is_access(file.model, port),
         ):
             continue
         override = ("overrides", "interfaces", port)
@@ -210,24 +192,16 @@ def _unfit_ports(
 
 
 def high_availability_problems(
-    documents: Documents,
-    seen: Seen,
-    snapshot: Snapshot,
-    plan: Plan,
-    writes: Mapping[str, ProfileWrite],
+    documents: Documents, seen: Seen, snapshot: Snapshot, after: AfterRun
 ) -> list[Problem]:
-    """Each change of *plan* that an edge's high availability cannot take.
-
-    *writes* are the plan's profile writes, by profile name.
-    """
-    changes = applied_changes(plan)
-    changed = [*_changed_pairs(documents, seen, snapshot, changes)]
+    """Each change the run writes that an edge's high availability cannot take."""
+    changed = [*_changed_pairs(documents, seen, snapshot, after)]
     refused = {problem.file for problem in changed}
     return [
         *changed,
         *(
             problem
-            for problem in _unfit_ports(documents, seen, snapshot, changes, writes)
+            for problem in _unfit_ports(documents, seen, snapshot, after)
             if problem.file not in refused
         ),
     ]
