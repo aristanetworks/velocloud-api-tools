@@ -4,16 +4,12 @@ It reads the rules as stored, so a rule that the engine cannot read counts as we
 """
 
 from collections.abc import Collection, Iterator, Mapping
-from typing import Final, NamedTuple
+from typing import NamedTuple
 
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings.helpers import as_object, embedded_segment_name, module_refs
-from pyvelo.manage.bindings.rules_get import GROUP_KINDS, SIDE_KEYS
+from pyvelo.manage.bindings.rules_get import GROUP_KINDS, named_groups
 from pyvelo.manage.snapshot import RULE_MODULES, RuleModule
-
-_MATCH_KEYS: Final = frozenset(
-    group.key(keys) for group in GROUP_KINDS for keys in SIDE_KEYS.values()
-)
 
 
 class StoredUse(NamedTuple):
@@ -63,7 +59,7 @@ def stored_uses(
         found = list[StoredUse]()
         for segment, rule in _rules(row.get("data"), None):
             match = as_object(rule.get("match"))
-            named = [match.get(key) for key in _MATCH_KEYS]
+            named = {logical_id for _, logical_id in named_groups(match)}
             stored_name = rule.get("name")
             name = stored_name if isinstance(stored_name, str) else ""
             found += (StoredUse(g, module, segment, name) for g in groups if g in named)

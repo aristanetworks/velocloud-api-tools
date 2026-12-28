@@ -30,6 +30,7 @@ from pyvelo.manage.bindings.rules_get import (
     ANY_HOST,
     ANY_IPV6,
     RULE_KEYS,
+    RULE_LISTS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
@@ -268,6 +269,17 @@ def _per_segment[T](
         return read(rows, Place(wire, name, name in conditional))
 
     return per_segment(wire, "QOS", segment)
+
+
+def policy_rule_reads(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[list[Read[BusinessPolicyRule]]]]]:
+    """Each segment's rules, each one read or why it cannot be."""
+    return _per_segment(
+        wire,
+        RULE_LISTS["QOS"],
+        lambda rows, place: [read_rule(row, names, place) for row in rows],
+    )
 
 
 def _policies(

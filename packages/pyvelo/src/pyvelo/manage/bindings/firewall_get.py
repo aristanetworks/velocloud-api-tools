@@ -10,6 +10,7 @@ from pyvelo.manage.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.manage.bindings.helpers import (
+    as_list,
     as_object,
     built,
     expect,
@@ -19,6 +20,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.rules_get import (
     ANY_IPV6,
     RULE_KEYS,
+    RULE_LISTS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
@@ -148,6 +150,19 @@ def read_rule(row: Json, names: Names) -> Read[FirewallRule]:
             action="allow" if action == "allow" else "deny",
             comments=comments,
         ),
+    )
+
+
+def firewall_rule_reads(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[list[Read[FirewallRule]]]]]:
+    """Each segment's outbound rules, each one read or why it cannot be."""
+    return per_segment(
+        wire,
+        "firewall",
+        lambda _, entry: [
+            read_rule(r, names) for r in as_list(entry.get(RULE_LISTS["firewall"]))
+        ],
     )
 
 

@@ -1,6 +1,6 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator, Mapping
 from ipaddress import IPv4Network
 from typing import Final
 
@@ -29,7 +29,7 @@ from pyvelo.manage.model.rule_match import (
 _PREFIX_RULE_TYPE: Final = "prefix"
 
 
-def rule_name(row: dict[str, Json]) -> str | None:
+def rule_name(row: Mapping[str, Json]) -> str | None:
     """The rule row's name, the key its put matches rows by."""
     name = row.get("name")
     return name if isinstance(name, str) else None
@@ -121,18 +121,35 @@ def _used_groups(node: Json, keys: frozenset[str]) -> Iterator[str]:
             yield from _used_groups(item, keys)
 
 
-def _family_refs(module: dict[str, Json], family: GroupKind, ctx: Desired) -> None:
+def _used(module: dict[str, Json], family: GroupKind) -> dict[str, None]:
+    """The logical ID of each group of *family* that *module*'s data names."""
     keys = frozenset(family.key(side) for side in SIDE_KEYS.values())
-    used = dict.fromkeys(_used_groups(module.get("data"), keys))
-    by_id = {str(row.get("logicalId")): row for row in family.desired(ctx).values()}
-    unknown = [logical_id for logical_id in used if logical_id not in by_id]
-    if unknown:
-        raise PutError(f"no {kind_noun(family.kind)} has logicalId {unknown[0]!r}")
-    kept = [
+    return dict.fromkeys(_used_groups(module.get("data"), keys))
+
+
+def _used_refs(
+    module: dict[str, Json], family: GroupKind, used: Collection[str]
+) -> list[dict[str, Json]]:
+    return [
         row
         for row in module_refs(module, family.ref)
         if str(row.get("logicalId")) in used
     ]
+
+
+def drop_unused_group_refs(module: dict[str, Json]) -> None:
+    """Takes out *module*'s ref rows of groups that its rules do not name."""
+    for family in GROUP_KINDS:
+        put_refs(module, family.ref, _used_refs(module, family, _used(module, family)))
+
+
+def _family_refs(module: dict[str, Json], family: GroupKind, ctx: Desired) -> None:
+    used = _used(module, family)
+    by_id = {str(row.get("logicalId")): row for row in family.desired(ctx).values()}
+    unknown = [logical_id for logical_id in used if logical_id not in by_id]
+    if unknown:
+        raise PutError(f"no {kind_noun(family.kind)} has logicalId {unknown[0]!r}")
+    kept = _used_refs(module, family, used)
     held = {str(row.get("logicalId")) for row in kept}
     new = [
         ref_row(by_id[logical_id], family.ref, None, module)

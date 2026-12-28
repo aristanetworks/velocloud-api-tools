@@ -56,6 +56,29 @@ def _hub_row(hub: dict[str, Json], module: dict[str, Json]) -> dict[str, Json]:
     return ref_row(target, BACKHAUL_REF, segment, module)
 
 
+def _needed(wire: ProfileWire, module: dict[str, Json]) -> list[dict[str, Json]]:
+    """*module*'s hub rows whose hub a rule of its segment names, readable or not."""
+    names = {
+        row.get("logicalId"): row.get("name")
+        for row in refs(wire, "deviceSettings", SEGMENT_REF)
+    }
+    named = {
+        segment_name(entry): {*_texts(list[Json](policy_rows(entry)))}
+        for entry in rows_at(module.get("data"), "segments")
+    }
+
+    def needed(row: dict[str, Json]) -> bool:
+        texts = named.get(str(names.get(row.get("segmentLogicalId"))))
+        return texts is None or str(row.get("logicalId")) in texts or _hub(row) in texts
+
+    return [row for row in module_refs(module, BACKHAUL_REF) if needed(row)]
+
+
+def drop_unused_backhaul_refs(wire: ProfileWire, module: dict[str, Json]) -> None:
+    """Takes out *module*'s hub rows of hubs that its rules do not name."""
+    put_refs(module, BACKHAUL_REF, _needed(wire, module))
+
+
 def backhaul_refs(wire: ProfileWire, module: dict[str, Json]) -> None:
     """Sets *module*'s hub rows to one per segment and hub that its rules name.
 
@@ -65,20 +88,7 @@ def backhaul_refs(wire: ProfileWire, module: dict[str, Json]) -> None:
     """
     if same_json(module.get("data"), wire.modules["QOS"].get("data")):
         return
-    names = {
-        row.get("logicalId"): row.get("name")
-        for row in refs(wire, "deviceSettings", SEGMENT_REF)
-    }
     entries = {segment_name(e): e for e in rows_at(module.get("data"), "segments")}
-    named = {
-        name: {*_texts(list[Json](policy_rows(entry)))}
-        for name, entry in entries.items()
-    }
-
-    def needed(row: dict[str, Json]) -> bool:
-        texts = named.get(str(names.get(row.get("segmentLogicalId"))))
-        return texts is None or str(row.get("logicalId")) in texts or _hub(row) in texts
-
     services = {
         _place(hub): hub
         for name, entry in entries.items()
@@ -87,9 +97,8 @@ def backhaul_refs(wire: ProfileWire, module: dict[str, Json]) -> None:
     }
     rows = [
         row
-        for row in module_refs(module, BACKHAUL_REF)
-        if needed(row)
-        and services.get(_place(row), row).get("logicalId") == row.get("logicalId")
+        for row in _needed(wire, module)
+        if services.get(_place(row), row).get("logicalId") == row.get("logicalId")
     ]
     held = {_place(row) for row in rows}
     rows += [_hub_row(hub, module) for at, hub in services.items() if at not in held]

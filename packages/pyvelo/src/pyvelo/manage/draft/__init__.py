@@ -11,6 +11,7 @@ from pyvelo.manage.draft.handles import (
     ServiceGroupHandle,
 )
 from pyvelo.manage.draft.planning import AddedDefaults, DraftPlan
+from pyvelo.manage.draft.unreadable import RemovedRule, UnreadableRuleHandle
 
 __all__ = [
     "AddedDefaults",
@@ -24,6 +25,8 @@ __all__ = [
     "EdgeHandle",
     "GroupUsers",
     "ProfileHandle",
+    "RemovedRule",
     "ServiceGroupHandle",
+    "UnreadableRuleHandle",
     "edit",
 ]

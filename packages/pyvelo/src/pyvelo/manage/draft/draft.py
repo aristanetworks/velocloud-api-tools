@@ -13,6 +13,8 @@ from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, final, override
 
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.bindings.unreadable_rules import UnreadableRule
 from pyvelo.manage.changes import Change, change_lines, indented
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.profile_refusals import profile_refusals
@@ -57,6 +59,12 @@ from pyvelo.manage.draft.planning import (
     renamed_groups,
     sent_calls,
 )
+from pyvelo.manage.draft.unreadable import (
+    dropped_rules,
+    note_unreadable,
+    removals,
+    with_removals,
+)
 from pyvelo.manage.execute import Stop, execute
 from pyvelo.manage.execute_context import Context
 from pyvelo.manage.flatten import Flat, flatten
@@ -87,6 +95,8 @@ _NAME: Final = "draft"
 _STOPPED: Final = "the draft's last apply stopped partway"
 
 type _Values = Mapping[ResourceKey, Resource]
+type _Dropped = Mapping[ResourceKey, tuple[UnreadableRule, ...]]
+"""The rules that cannot be read and were removed, by profile."""
 
 
 class ApplyStoppedError(DraftError):
@@ -117,6 +127,7 @@ class _Shown(NamedTuple):
     plan: DraftPlan
     values: _Values
     deleted: frozenset[ResourceKey]
+    dropped: _Dropped
 
 
 class _Run(NamedTuple):
@@ -201,7 +212,7 @@ class Draft(NewGroups):
         except DraftError:
             return True
         stored = {key: found.value for key, found in self._read.items()}
-        return bool(self._deleted) or any(
+        return bool(self._deleted or self._dropped()) or any(
             stored.get(key) != value for key, value in values.items()
         )
 
@@ -239,7 +250,7 @@ class Draft(NewGroups):
         """What the edits so far would change and send; nothing is sent."""
         self._check_open()
         values, plan, _ = await self._planned(sends=False)
-        self._shown = _Shown(plan, values, self._deleted)
+        self._shown = _Shown(plan, values, self._deleted, self._dropped())
         return plan
 
     async def apply(self) -> Applied:
@@ -266,6 +277,7 @@ class Draft(NewGroups):
             self._read[key] = found
             if key in self._nodes:
                 refresh(self._nodes[key], found.value, found.held)
+                self._note_unreadable(key)
         if renamed := renamed_groups(run.context.snapshot, run.store.state.ids):
             self.close("; ".join(renamed))
         return Applied(plan.changes, plan.calls)
@@ -332,6 +344,8 @@ class Draft(NewGroups):
         now = self._values()
         if shown.deleted != self._deleted or shown.values.keys() - now.keys():
             return True
+        if shown.dropped != self._dropped():
+            return True
         return any(planned.get(key) != value for key, value in now.items())
 
     def close(self, why: str) -> None:
@@ -384,7 +398,20 @@ class Draft(NewGroups):
         if (reason := found.held.get(())) is not None:
             raise DraftError(f"{label} cannot be read, so not edited: {reason}")
         node = self._nodes[key] = object_node(label, found.value, found.held)
+        self._note_unreadable(key)
         return node
+
+    def _note_unreadable(self, key: ResourceKey) -> None:
+        if key.kind == "Profile":
+            snapshot = self._enterprise.snapshot()
+            wire = snapshot.profiles[key.name]
+            held = self._read[key].held
+            note_unreadable(self._nodes[key], wire, Names.of(snapshot), held)
+
+    def _dropped(self) -> _Dropped:
+        profiles = ((k, n) for k, n in self._nodes.items() if k.kind == "Profile")
+        found = ((key, dropped_rules(node)) for key, node in profiles)
+        return {key: rules for key, rules in found if rules}
 
     def _group_names(self) -> list[ResourceKey]:
         """The groups of the VCO and the draft, less those deleted here."""
@@ -541,6 +568,16 @@ class Draft(NewGroups):
         plan = draft_plan(planned.plan, schedule, opened)
         if plan.changes:
             plan = await self._with_edges(plan, values, planned, names=not sends)
+        if (dropped := removals(self._dropped())) and not plan.refused:
+            read = self._enterprise.snapshot()
+            refused = tuple(
+                why for removal in dropped for why in removal.refusals(read, snapshot)
+            )
+            if refused:
+                return values, DraftPlan(refused=refused), None
+            first = tuple(removal.write for removal in dropped)
+            schedule = replace(schedule, steps=(*first, *schedule.steps))
+            plan = with_removals(plan, dropped)
         return values, plan, _Run(schedule, planned.context, store)
 
     async def _with_edges(

@@ -33,7 +33,7 @@ from pyvelo.manage.execute_record import (
     store_write_unsent,
 )
 from pyvelo.manage.execute_skip import module_label, needs_reading, skipped_told
-from pyvelo.manage.execute_write import ModuleWrite, build_write
+from pyvelo.manage.execute_write import ModuleWrite, build_write, removal_kept
 from pyvelo.manage.flatten import FieldPath, Flat, flatten, under
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
@@ -298,6 +298,8 @@ class _Run:
             self.sent += 1
         await self._reread(sent=bool(built.changes))
         self._outside_a_swap(step, fetched, index)
+        if not removal_kept(step, built, self.context.snapshot):
+            raise _Stopped(f"{module_label(step)} reads differently after the write")
         if built.value is None:
             return
         found = self.seen.get(key)
