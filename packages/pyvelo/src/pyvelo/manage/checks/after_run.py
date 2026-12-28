@@ -50,8 +50,8 @@ class ProfileAfter:
     """The profile as stored; None for one the run creates."""
     before: Leaves
     after: Leaves
-    ports_held: bool
-    """Whether the run leaves the ports as stored."""
+    device_settings_held: bool
+    """Whether the run leaves the device settings as stored: the ports and VLANs."""
     rules_held: bool
     """Whether the run leaves the business policy as stored."""
 
@@ -81,6 +81,19 @@ class ProfileAfter:
         block = {} if self.wire is None else stored_models(self.wire).get(family)
         return is_access_row(named_row(rows_at(block, *SWITCHED), port))
 
+    def vlans(self) -> dict[str, int] | None:
+        """Each VLAN's ID by name after the run; None if it leaves them as stored."""
+        if self.device_settings_held:
+            return None
+        found: dict[str, int] = {}
+        for path, value in self.after.items():
+            match path, value:
+                case ("vlans", name, "vlan_id"), int(vlan_id):
+                    found[name] = vlan_id
+                case _:
+                    pass
+        return found
+
     def _written_mode(self, family: str, port: str) -> Json:
         """The mode the run's settings give *port*, or None without the port."""
         leaf = self.after.get(("models", family, "interfaces", port))
@@ -88,7 +101,7 @@ class ProfileAfter:
 
     def _changes_ports(self, family: str) -> bool:
         """Whether the ports of *family* are read and written, not left as stored."""
-        leaves = () if self.ports_held else (*self.before, *self.after)
+        leaves = () if self.device_settings_held else (*self.before, *self.after)
         return any(starts_with(path, ("models", family)) for path in leaves)
 
 
@@ -195,7 +208,8 @@ class AfterRun:
                 self._snapshot.profiles.get(name),
                 _stored(reading).leaves,
                 self.settings(key).leaves,
-                ports_held=holding("Profile", held, "deviceSettings") is not None,
+                device_settings_held=holding("Profile", held, "deviceSettings")
+                is not None,
                 rules_held=holding("Profile", held, "QOS") is not None,
             )
         return self._profiles[name]
