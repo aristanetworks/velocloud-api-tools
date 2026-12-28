@@ -12,18 +12,30 @@ from pyvelo.client.token_owner import token_owner
 from pyvelo.core.errors import VcoError
 from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.bindings.switched_rows import override_refusal
-from pyvelo.manage.compare import FieldOutcome, same_at
-from pyvelo.manage.completion import CompletionError
-from pyvelo.manage.edge_subinterfaces import (
+from pyvelo.manage.checks.edge_subinterfaces import (
     edge_subinterface_problems,
     move_subinterface_problems,
     override_subinterface_problems,
 )
+from pyvelo.manage.checks.high_availability_checks import high_availability_problems
+from pyvelo.manage.checks.hubs_in_use import HubInUse, LostHub, hubs_in_use
+from pyvelo.manage.checks.profile_refusals import (
+    ProfileRefusal,
+    applied_changes,
+    lost_hubs,
+    profile_refusals,
+    profile_writes,
+)
+from pyvelo.manage.checks.profile_vlan_refusals import (
+    edges_on_their_profile,
+    profile_vlan_problems,
+)
+from pyvelo.manage.checks.wan_overlay_guard import stranding_problems
+from pyvelo.manage.compare import FieldOutcome, same_at
+from pyvelo.manage.completion import CompletionError
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.guard import Guarded
-from pyvelo.manage.high_availability_checks import high_availability_problems
-from pyvelo.manage.hubs_in_use import HubInUse, LostHub, hubs_in_use
 from pyvelo.manage.identity import followed, ids_by_name, locate_all
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import LifecycleError, Refusal, life_of
@@ -40,17 +52,6 @@ from pyvelo.manage.operations.roles import DisableBackhaul
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.profile_refusals import (
-    ProfileRefusal,
-    applied_changes,
-    lost_hubs,
-    profile_refusals,
-    profile_writes,
-)
-from pyvelo.manage.profile_vlan_refusals import (
-    edges_on_their_profile,
-    profile_vlan_problems,
-)
 from pyvelo.manage.read import (
     Seen,
     building_of,
@@ -85,7 +86,6 @@ from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, holding
 from pyvelo.manage.unmanaged import UnfinishedError, unmanaged
 from pyvelo.manage.wan_link_waits import with_waiting_links
-from pyvelo.manage.wan_overlay_guard import stranding_problems
 
 _NO_CLAIMS: Final = Claims({}, frozenset())
 

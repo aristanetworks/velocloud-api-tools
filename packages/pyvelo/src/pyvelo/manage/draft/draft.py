@@ -14,6 +14,7 @@ from typing import Final, NamedTuple, final, override
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.changes import Change, change_lines, indented
+from pyvelo.manage.checks.profile_refusals import profile_refusals
 from pyvelo.manage.draft.affected import (
     conditional_changes,
     rewritten_edges,
@@ -74,7 +75,6 @@ from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.plan_run import Planned, plan_run, unix_ms
-from pyvelo.manage.profile_refusals import profile_refusals
 from pyvelo.manage.read import Observation, observed_flat, read_snapshot
 from pyvelo.manage.run import full_schedule
 from pyvelo.manage.run_report import RunReport

@@ -26,9 +26,13 @@ from pyvelo.manage.bindings.helpers import (
     stored_models,
 )
 from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem, hub_services
+from pyvelo.manage.checks.hubs_in_use import LostHub
+from pyvelo.manage.checks.subinterface_refusals import (
+    ProfileWrite,
+    subinterface_problems,
+)
 from pyvelo.manage.compare import FieldChange, FieldOutcome
 from pyvelo.manage.flatten import FieldPath, Flat, flatten
-from pyvelo.manage.hubs_in_use import LostHub
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import names_of
@@ -40,7 +44,6 @@ from pyvelo.manage.read import Observation, Seen, observed_flat
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import binding_field, holding, source_of
-from pyvelo.manage.subinterface_refusals import ProfileWrite, subinterface_problems
 
 _MOST_LISTED: Final = 30
 _REVIVES: Final = "turning it on would bring back settings pyvelo cannot manage"
