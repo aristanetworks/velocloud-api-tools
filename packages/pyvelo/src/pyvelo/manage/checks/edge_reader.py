@@ -51,7 +51,10 @@ class EdgeReader:
         return tuple([await self.wire(r) for r in rows if _profile_id(r) == number])
 
     async def wire(self, record: Mapping[str, Json]) -> EdgeWire:
-        """The edge with the VCO ID of *record*, which needs only an ID and a name."""
+        """The edge with the VCO ID of *record*, read by it if it was not read yet.
+
+        The first record is kept: without `modelNumber`, the edge has no known family.
+        """
         number = vco_id(record)
         if (found := self._read.get(number)) is None:
             found = await read_edge(

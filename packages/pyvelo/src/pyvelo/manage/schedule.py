@@ -31,7 +31,7 @@ from pyvelo.manage.plan import (
     refuses_whole,
     resource_order,
 )
-from pyvelo.manage.read import Seen, observed_flats
+from pyvelo.manage.read import Seen, held_in, observed_flats
 from pyvelo.manage.referrers import Foreign
 from pyvelo.manage.safety import ScheduleRefused, check_steps, schedule_inputs
 from pyvelo.manage.schedule_cascade import (
@@ -213,11 +213,6 @@ def _refuse_steps(found: Found) -> None:
     )
 
 
-def _held(observed: Seen, key: ResourceKey) -> Collection[FieldPath]:
-    seen = observed.get(key)
-    return () if seen is None else seen.held.keys()
-
-
 def schedule(
     plan: Plan,
     desired: Documents,
@@ -250,7 +245,7 @@ def schedule(
         for problem in supported.unsupported_changes(
             value,
             seen_value(observed, key),
-            held=_held(observed, key),
+            held=held_in(observed, key),
         )
     )
     found: Found = {key: steps(c) for key, c in comparisons.items()}

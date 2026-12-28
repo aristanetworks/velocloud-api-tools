@@ -18,7 +18,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import SWITCHED_MODES
 from pyvelo.manage.plan import Plan, applied_changes
-from pyvelo.manage.read import Observation, Seen, observed_flat
+from pyvelo.manage.read import Observation, Seen, held_in, observed_flat
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import binding_field, holding, holding_field, written_changes
@@ -154,9 +154,7 @@ class AfterRun:
     def of_plan(cls, plan: Plan, snapshot: Snapshot, seen: Seen) -> Self:
         """The view after a run of *plan*."""
         written = {
-            found.key: written_changes(
-                found, seen[found.key].held if found.key in seen else {}
-            )
+            found.key: written_changes(found, held_in(seen, found.key))
             for found in plan.resources
         }
         moved = frozenset(
@@ -174,7 +172,7 @@ class AfterRun:
         for name, profile in documents.profiles.items():
             key = ResourceKey("Profile", name)
             reading = seen.get(key)
-            held = {} if reading is None else reading.held
+            held = held_in(seen, key)
             wanted, stored = flatten(profile).leaves, _stored(reading)
             written[key] = tuple(
                 change
@@ -203,7 +201,7 @@ class AfterRun:
         if name not in self._profiles:
             key = ResourceKey("Profile", name)
             reading = self._seen.get(key)
-            held = {} if reading is None else reading.held
+            held = held_in(self._seen, key)
             self._profiles[name] = ProfileAfter(
                 self._snapshot.profiles.get(name),
                 _stored(reading).leaves,
@@ -221,7 +219,7 @@ class AfterRun:
     def writes(self, key: ResourceKey, path: FieldPath) -> bool:
         """Whether the run writes the field of *key* that *path* is read with."""
         if self._writes_whole:
-            held = self._seen[key].held if key in self._seen else {}
+            held = held_in(self._seen, key)
             return holding_field(key.kind, path, held) is None
         field = binding_field(path)
         return any(binding_field(c.path) == field for c in self.changes(key))

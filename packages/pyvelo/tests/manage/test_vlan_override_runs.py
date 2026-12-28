@@ -197,16 +197,20 @@ async def test_a_held_vlan_id_change_does_not_refuse_the_run(tmp_path: Path) -> 
     assert row_named(spoke_networks(fake), "guest")["vlanId"] == 20
 
 
-async def test_a_vlan_added_in_the_vco_that_an_edge_takes_over_does_not_refuse_the_run(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
+def add_outside_vlan(fake: FakeVco, state: Path) -> None:
     for networks, override in (
         (spoke_networks(fake), False),
         (spoke_2_networks(fake, state), True),
     ):
         extra = deepcopy(row_named(networks, "guest"))
         networks.append(extra | {"name": "extra", "vlanId": 77, "override": override})
+
+
+async def test_a_vlan_added_in_the_vco_that_an_edge_takes_over_does_not_refuse_the_run(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    add_outside_vlan(fake, state)
     since = len(fake.calls)
     report = await run(fake, load(copy_hub_and_spokes(tmp_path)), state)
     assert report.refused is None
@@ -214,6 +218,21 @@ async def test_a_vlan_added_in_the_vco_that_an_edge_takes_over_does_not_refuse_t
     assert writes(fake, since) == []
     assert row_named(spoke_networks(fake), "extra")["vlanId"] == 77
     assert spoke_2_vlan(fake, state, 77)["override"] is True
+
+
+async def test_a_removed_vlan_is_refused_beside_one_added_in_the_vco(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await guest_taken_over(tmp_path)
+    add_outside_vlan(fake, state)
+    edit(folder, SPOKE_2_FILE, GUEST_OVERRIDE, "")
+    remove_guest_vlan(folder)
+    remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
+    since = len(fake.calls)
+    refused = (await run(fake, load(folder), state)).refused or ""
+    assert "removing VLAN guest (VLAN ID 20) is refused" in refused
+    assert "extra" not in refused
+    assert writes(fake, since) == []
 
 
 async def test_removing_an_unreadable_vlan_does_not_refuse_the_run(
