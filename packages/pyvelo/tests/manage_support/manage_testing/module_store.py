@@ -944,6 +944,19 @@ class ModuleStore:
                 _set_refs(module, [*pairs, (ref, stored)])
         self._refresh_hub_rows(obj)
 
+    def add_ref_row(self, module: dict[str, Any], ref: str, object_id: int) -> None:
+        """Add to *module* a ref row under *ref* for the object *object_id*."""
+        stored = self._stored_row(
+            {
+                "configurationId": module["configurationId"],
+                "moduleId": module["id"],
+                "enterpriseObjectId": object_id,
+                "ref": ref,
+            }
+        )
+        if stored is not None:
+            _set_refs(module, [*_ref_pairs(module), (ref, stored)])
+
     def _refresh_hub_rows(self, obj: dict[str, Any]) -> None:
         """Have every ref row that points at *obj* show its roles as they are now."""
         for module in self.rows.values():

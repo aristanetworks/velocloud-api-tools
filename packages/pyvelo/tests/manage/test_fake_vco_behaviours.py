@@ -2,9 +2,10 @@ import copy
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple, cast
+from typing import Any, Final, NamedTuple, cast
 
 import pytest
+from execute_helpers import configuration_named, edge_configuration_named
 from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import NotModelled, Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
@@ -17,6 +18,7 @@ from manage_testing.answers import ERRORS
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.manage.bindings.helpers import module_refs
 from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.wire.fills import completed, newest_fill
 from wire_approx import comparable
@@ -821,6 +823,59 @@ def test_the_fake_refuses_deleting_a_referenced_group_as_the_vco_does() -> None:
     answer = rpc(fake, DELETE_GROUP, {"id": group["id"], "enterpriseId": 1})
     assert answer["result"] == {"rows": 1}
     assert group["id"] not in fake.store.objects
+
+
+RULE_MODULES_OF_EACH: Final = [
+    (configuration_named, "ut1-spoke", "firewall"),
+    (configuration_named, "ut1-spoke", "QOS"),
+    (edge_configuration_named, "ut1-spoke-1", "firewall"),
+]
+
+
+@pytest.mark.parametrize(("find", "name", "module"), RULE_MODULES_OF_EACH)
+@pytest.mark.parametrize("stale", [False, True], ids=["stored", "skipped"])
+@pytest.mark.parametrize("refs", [None, {}], ids=["refs left out", "empty refs"])
+def test_a_changed_write_sets_the_group_refs_from_the_rules_sent_as_the_vco_does(
+    find: Callable[[FakeVco, str], int],
+    name: str,
+    module: str,
+    *,
+    stale: bool,
+    refs: Json,
+) -> None:
+    fake = FakeVco("17-spoke-edges")
+    row = held(fake, find(fake, name), module)
+    group = by_name(fake.store.objects, "ut1-dc-servers")
+    rule = {"name": "x", "match": {"dAddressGroup": group["logicalId"]}, "action": {}}
+    section = "outbound" if module == "firewall" else "rules"
+    entry = {"segment": {"name": "Global Segment"}, section: [rule]}
+    before = copy.deepcopy(row["data"])
+
+    def write(data: Json, sent: Json) -> list[str]:
+        update = {"data": data} | ({} if sent is None else {"refs": sent})
+        version = "stale" if stale else held(fake, find(fake, name), module)["version"]
+        params = {"id": row["id"], "version": version, "_update": update}
+        assert rpc(fake, UPDATE, params)["result"] == {"rows": 0 if stale else 1}
+        stored = held(fake, find(fake, name), module)
+        return [r["name"] for r in module_refs(stored, ADDRESS_GROUP_REF)]
+
+    assert write({"segments": [entry]}, refs) == ["ut1-dc-servers"]
+    assert (held(fake, find(fake, name), module)["data"] == before) is stale
+    assert write({"segments": []}, refs) == []
+
+
+def test_an_unchanged_write_adds_the_group_refs_sent_and_removes_none() -> None:
+    fake = FakeVco("17-spoke-edges")
+    row = held(fake, configuration_named(fake, "ut1-spoke"), "QOS")
+    fake.store.add_ref_row(
+        row, ADDRESS_GROUP_REF, by_name(fake.store.objects, "ut1-dc-servers")["id"]
+    )
+    sent = copy.deepcopy(row["refs"])
+    for refs in ({}, sent):
+        assert "result" in save(fake, row, row["data"], refs)
+        stored = held(fake, configuration_named(fake, "ut1-spoke"), "QOS")
+        listed = [r["name"] for r in module_refs(stored, ADDRESS_GROUP_REF)]
+        assert listed == ["ut1-dc-servers"]
 
 
 def test_deleting_a_profile_that_lists_a_hub_drops_its_listing_service() -> None:
