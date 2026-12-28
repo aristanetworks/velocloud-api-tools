@@ -171,7 +171,8 @@ def refs_to_send(
     return after
 
 
-def _module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:
+def stored_module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:
+    """*key*'s module *source* as *snapshot* holds it; None when it holds none."""
     try:
         wire = wire_of(snapshot, key)
     except KeyError:
@@ -190,7 +191,7 @@ def module_changed(
     refs: bool = True,
 ) -> bool:
     """Whether *key*'s module *source*, read in both, differs in data, or in *refs*."""
-    was, now = _module(before, key, source), _module(after, key, source)
+    was, now = (stored_module(read, key, source) for read in (before, after))
     if not is_dict(was) or not is_dict(now):
         return False
     return not (

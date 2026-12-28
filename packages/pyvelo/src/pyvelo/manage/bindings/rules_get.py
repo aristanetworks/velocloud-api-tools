@@ -20,7 +20,7 @@ from pyvelo.manage.model.common import (
     protocols_by_number,
 )
 from pyvelo.manage.model.rule_match import PROTOCOL_NUMBERS, Endpoint, GroupRef, Side
-from pyvelo.manage.ownership import Kind
+from pyvelo.manage.ownership import ObjectGroupKind
 
 V6_KEYS: Final = frozenset({"sipV6", "dipV6"})
 ANY_IPV6: Final[Mapping[str, Json]] = dict.fromkeys(sorted(V6_KEYS), "any")
@@ -112,7 +112,7 @@ class Traffic(TypedDict):
 class GroupKind(NamedTuple):
     """What a rule side says about one kind of group it can name."""
 
-    kind: Kind
+    kind: ObjectGroupKind
     ref: str
     key: Callable[[SideKeys], str]
     names: Callable[[Names], Mapping[str, str]]

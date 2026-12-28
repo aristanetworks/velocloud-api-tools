@@ -255,7 +255,9 @@ class ConfigConflictError(VcoError):
     skipped: bool
     """The VCO answered zero rows: it kept its data, but stored the refs sent.
 
-    The version moves too, and a profile's edges get the change all the same.
+    A firewall or business policy gets its address and service group references from
+    the rules sent instead, even with no refs sent. The version moves too, and a
+    profile's edges get the change all the same.
     """
 
     def __init__(
@@ -330,12 +332,13 @@ def is_version_conflict(*, error: str | None, rows: int | None) -> bool:
     Observed against a live Orchestrator: an update that carries a version other
     than the module's current one (an older one, one never issued, one that is
     not a number) is answered with an ordinary result, ``{"rows": 0}``, with no
-    error text: the data is kept, but the refs sent are stored, the version
-    moves, and a profile's edges get the change. The current version answers
-    ``{"rows": 1}``, also when the data is unchanged, so zero rows never means
-    "nothing to change". A request without a version is never checked and writes
-    unconditionally. That is a VCO with its conditional check off. With it on,
-    a stale version gets no result: it is refused with the JSON-RPC
+    error text: the data is kept, but the refs change as
+    ``ConfigConflictError.skipped`` says, the version moves, and a profile's
+    edges get the change. The current version answers ``{"rows": 1}``, also
+    when the data is unchanged, so zero rows never means "nothing to change".
+    A request without a version is never checked and writes unconditionally.
+    That is a VCO with its conditional check off. With it on, a stale version gets
+    no result: it is refused with the JSON-RPC
     ``validationError`` ``UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED``
     (:func:`is_precondition_failure`). In a result, a conflict is zero rows with
     no error text, and nothing else.

@@ -11,7 +11,8 @@ from manage_testing.answers import ERRORS, RpcError
 from manage_testing.object_store import ConfigurationStack
 from pyvelo.core.json import Json, copy_json, is_dict, is_list
 from pyvelo.manage.bindings.helpers import as_object, module_refs, rows_at
-from pyvelo.manage.bindings.rules_get import GROUP_REFS, SIDE_KEYS
+from pyvelo.manage.bindings.rules_get import GROUP_KINDS, SIDE_KEYS
+from pyvelo.manage.snapshot import OBJECT_GROUP_TYPES
 from pyvelo.wire.families import block_key
 from pyvelo.wire.fills import newest_fill
 
@@ -344,19 +345,24 @@ def group_ids_used(value: Json) -> set[str]:
     return set()
 
 
-def _on_rule_write(new: Row, old: Row | None) -> None:
-    del old
-    refs = new.get("refs")
-    if new.get("name") not in RULE_MODULES or not isinstance(refs, dict):
+def _on_rule_write(store: ModuleStore, new: Row, old: Row | None) -> None:
+    unchanged = old is not None and old["data"] == new["data"]
+    if new.get("name") not in RULE_MODULES or unchanged:
         return
     used = group_ids_used(new.get("data"))
-    for ref in (r for r in GROUP_REFS if r in refs):
-        kept = [row for row in module_refs(new, ref) if row.get("logicalId") in used]
+    for group in GROUP_KINDS:
+        held = module_refs(new, group.ref)
+        kept = [row for row in held if row.get("logicalId") in used]
+        refs = {k: v for k, v in (new.get("refs") or {}).items() if k != group.ref}
         if kept:
-            refs[ref] = kept[0] if len(kept) == 1 else kept
-        else:
-            del refs[ref]
-    if not refs:
+            refs[group.ref] = kept[0] if len(kept) == 1 else kept
+        new["refs"] = refs
+        missing = used.difference(row["logicalId"] for row in kept)
+        for number, found in store.objects.items():
+            of_kind = found["type"] == OBJECT_GROUP_TYPES[group.kind]
+            if of_kind and found["logicalId"] in missing:
+                store.add_ref_row(new, group.ref, number)
+    if not new["refs"]:
         del new["refs"]
 
 
@@ -605,6 +611,6 @@ def install(fake: Fake) -> None:
     store.on_store.append(functools.partial(_on_edge_write, store))
     store.on_store.append(functools.partial(on_ha_write, store))
     store.on_store.append(functools.partial(_on_backhaul_write, store))
-    store.on_store.append(_on_rule_write)
+    store.on_store.append(functools.partial(_on_rule_write, store))
     store.on_store.append(_on_wan_write)
     fake.after["edge/edgeProvision"] = functools.partial(_on_provision, fake)

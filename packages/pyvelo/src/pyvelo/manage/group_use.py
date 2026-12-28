@@ -42,7 +42,11 @@ class GroupUse(NamedTuple):
         module = MODULE_NAMES[self.module]
         where = f"{kind_noun(self.user.kind)} {self.user.name}:{own}"
         if self.rule is None:
-            return f"{where} {module} settings, in no rule that can be named"
+            return (
+                f"{where} {module} settings, where no rule uses the group and only the"
+                " stored references name it; any change to those settings clears it:"
+                " apply that change before deleting the group"
+            )
         segment = self.segment
         inside = "" if segment in {None, GLOBAL_SEGMENT} else f" in segment {segment}"
         named = f'rule "{self.rule}"' if self.rule else "rule without a name"

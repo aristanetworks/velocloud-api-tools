@@ -8,6 +8,7 @@ from draft_helpers import (
     change_group,
     delete_group,
     keep,
+    module,
     replace_group,
     stored_object,
 )
@@ -16,6 +17,7 @@ from fake_vco import EDGES, PROFILES, UPDATE, FakeVco, held
 from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
 from fake_vco_renames import UPDATE_GROUP
 from fake_vco_seed import Row
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.manage.draft import (
     AddressGroupHandle,
     ApplyStoppedError,
@@ -290,9 +292,45 @@ async def test_a_group_that_an_edge_lists_in_no_rule_stops_the_delete_with_the_r
         }
         spare.delete()
         assert (await draft.plan()).refused == ()
-        with pytest.raises(ApplyStoppedError, match="still refers to it although none"):
+        with pytest.raises(
+            ApplyStoppedError, match="if there is none, save any change"
+        ):
             _ = await draft.apply()
     assert "spare" in {row["name"] for row in fake.store.objects.values()}
+
+
+async def test_a_group_that_only_a_profile_s_references_name_is_freed_by_any_change(
+    fake: FakeVco,
+) -> None:
+    row = module(fake, PROFILE, "QOS")
+    fake.store.add_ref_row(row, ADDRESS_GROUP_REF, stored_object(fake, GROUP)["id"])
+    async with edit(fake.client()) as draft:
+        (await draft.profile(PROFILE)).firewall.remove("block-x")
+        _ = await draft.plan()
+        _ = await draft.apply()
+    told = (
+        f"profile {PROFILE}: business policy settings, where no rule uses the group and"
+        " only the stored references name it; any change to those settings clears it:"
+        " apply that change before deleting the group"
+    )
+    async with edit(fake.client()) as draft:
+        servers = await draft.address_group(GROUP)
+        assert str(await servers.used_by()) == (
+            f"address group {GROUP} is used by\n  {told}"
+        )
+        policy = (await draft.profile(PROFILE)).business_policy
+        policy.remove("Box")
+        servers.delete()
+        refused = (f"address group {GROUP}: not deleted while in use by {told}",)
+        assert (await draft.plan()).refused == refused
+    async with edit(fake.client()) as draft:
+        (await draft.profile(PROFILE)).business_policy.remove("Box")
+        _ = await draft.plan()
+        _ = await draft.apply()
+        (await draft.address_group(GROUP)).delete()
+        _ = await draft.plan()
+        _ = await draft.apply()
+    assert GROUP not in {row["name"] for row in fake.store.objects.values()}
 
 
 async def test_a_group_renamed_before_an_unrelated_apply_is_not_lost_sight_of(
