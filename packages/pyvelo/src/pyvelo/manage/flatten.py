@@ -38,6 +38,10 @@ _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _DECODER = json.JSONDecoder()
 
 
+type Leaves = Mapping[FieldPath, Json]
+"""The value at each path of a flat resource."""
+
+
 @dataclass(frozen=True)
 class Flat:
     """The leaves of a value by field path, and the paths fixed after creation."""

@@ -5,9 +5,15 @@ from typing import Any, Final, Protocol, final
 
 import pytest
 from drift_helpers import rolled
-from execute_helpers import configuration_named, record_in, run, writes
+from execute_helpers import (
+    configuration_named,
+    edge_lists_with_configuration,
+    record_in,
+    run,
+    stack_reads,
+    writes,
+)
 from fake_vco import (
-    EDGE_LIST,
     ENABLE_BACKHAUL,
     SERVICES_READ,
     UPDATE,
@@ -146,16 +152,11 @@ async def test_only_the_edges_that_the_vco_says_use_the_hub_are_read(
         await edited(draft, Wanted(NO_BACKHAUL))
         opened = len(fake.calls)
         assert (await draft.plan()).refused == (f"profile {SPOKE.name}: {OWN_RULE}",)
-    read = [
-        fake.store.edges[int(str(params["edgeId"]))]["name"]
-        for method, params in fake.calls[opened:]
-        if method == "edge/getEdgeConfigurationStack"
-    ]
-    assert read.count(EDGE) == 1
-    assert "ut1-spoke-2" not in read
+    ids = {row["name"]: edge for edge, row in fake.store.edges.items()}
+    assert stack_reads(fake, ids[EDGE], opened) == 1
+    assert stack_reads(fake, ids["ut1-spoke-2"], opened) == 0
     assert usage_reads(fake, since) == 1
-    lists = [p for method, p in fake.calls[opened:] if method == EDGE_LIST]
-    assert not any("configuration" in as_list(p.get("with")) for p in lists)
+    assert edge_lists_with_configuration(fake, opened) == 0
 
 
 async def test_a_run_that_takes_no_role_does_not_ask_which_edges_use_a_hub(

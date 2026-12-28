@@ -9,7 +9,6 @@ from pyvelo.view import TenantView, open_tenant
 STAGE: Final = "19-spoke1-activated"
 READ_AT: Final = datetime(2026, 12, 23, 22, 57, 10, tzinfo=UTC)
 LONGEST: Final = 5400
-STACK: Final = "edge/getEdgeConfigurationStack"
 
 
 async def opened(vco: LabVco) -> TenantView:

@@ -182,16 +182,28 @@ def holding_field(
     return holding(kind, held, source_of(kind, binding_field(path)))
 
 
+def _split_changes(
+    comparison: ResourceComparison, held: Collection[FieldPath]
+) -> tuple[list[FieldChange], list[tuple[FieldChange, FieldPath]]]:
+    """What a run writes of *comparison*, and what it keeps back with the held field."""
+    written: list[FieldChange] = []
+    kept: list[tuple[FieldChange, FieldPath]] = []
+    for change in comparison.changes:
+        if change.outcome is not FieldOutcome.APPLY:
+            continue
+        path = holding_field(comparison.key.kind, change.path, held)
+        if path is None:
+            written.append(change)
+        else:
+            kept.append((change, path))
+    return written, kept
+
+
 def written_changes(
     comparison: ResourceComparison, held: Collection[FieldPath]
 ) -> tuple[FieldChange, ...]:
     """The changes of *comparison* that a run writes: none whose module *held* holds."""
-    return tuple(
-        change
-        for change in comparison.changes
-        if change.outcome is FieldOutcome.APPLY
-        and holding_field(comparison.key.kind, change.path, held) is None
-    )
+    return tuple(_split_changes(comparison, held)[0])
 
 
 def is_held_key(path: FieldPath) -> bool:
@@ -289,18 +301,17 @@ def steps_for(
     if comparison.action in _NO_STEPS and not new:
         return ResourceSteps()
     holds = observed.held if observed else {}
-    apply = [c for c in written_changes(comparison, holds) if c.path not in covered]
+    written, kept = _split_changes(comparison, holds)
+    apply = [c for c in written if c.path not in covered]
     held = [
         Hold(key, c, HoldCause.UNREADABLE, _held_field(c.path, holds))
         for c in comparison.changes
         if c.outcome is FieldOutcome.HELD
     ]
-    for change in comparison.changes:
-        if change.outcome is not FieldOutcome.APPLY or change.path in covered:
-            continue
-        if (path := holding_field(key.kind, change.path, holds)) is not None:
-            kept = replace(change, outcome=FieldOutcome.HELD, reason=holds[path])
-            held.append(Hold(key, kept, HoldCause.SAME_MODULE, path))
+    for change, path in kept:
+        if change.path not in covered:
+            unsent = replace(change, outcome=FieldOutcome.HELD, reason=holds[path])
+            held.append(Hold(key, unsent, HoldCause.SAME_MODULE, path))
     applied = {binding_field(c.path) for c in apply}
     rewritten = any(source_of(key.kind, f) == "deviceSettings" for f in applied)
     vpns = hub_lists(key, desired, observed, apply, rewritten=rewritten)

@@ -3,12 +3,13 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from fake_vco import STACK
 from lab_stages import rule_step
 from lab_vco import LabVco
 from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.view import Answer
-from view_helpers import LONGEST, READ_AT, STACK, lab, opened
+from view_helpers import LONGEST, READ_AT, lab, opened
 
 HEAD = (
     "edge ut1-spoke-2  profile=ut1-spoke  model=edge6X0"

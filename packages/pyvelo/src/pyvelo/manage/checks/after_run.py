@@ -13,18 +13,16 @@ from pyvelo.manage.bindings.helpers import as_object, named_row, rows_at, stored
 from pyvelo.manage.bindings.interfaces_put import SWITCHED
 from pyvelo.manage.bindings.switched_rows import is_access_row
 from pyvelo.manage.compare import FieldChange, FieldOutcome, same_at
-from pyvelo.manage.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, flatten, starts_with
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import SWITCHED_MODES
 from pyvelo.manage.plan import Plan, applied_changes
-from pyvelo.manage.read import Observation, Seen, held_in, observed_flat
+from pyvelo.manage.read import Seen, held_in, observed_flat
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import binding_field, holding, holding_field, written_changes
 from pyvelo.wire.families import ports
-
-type Leaves = Mapping[FieldPath, Json]
 
 
 class PortRow(NamedTuple):
@@ -105,10 +103,6 @@ class ProfileAfter:
         return any(starts_with(path, ("models", family)) for path in leaves)
 
 
-def _stored(reading: Observation | None) -> Flat:
-    return Flat({}, frozenset()) if reading is None else observed_flat(reading)
-
-
 def _differences(wanted: Leaves, stored: Leaves) -> Iterator[FieldChange]:
     """Each leaf of *wanted* or *stored* that is not the same in both."""
     for path in dict.fromkeys((*wanted, *stored)):
@@ -135,19 +129,19 @@ class AfterRun:
         changes: Mapping[ResourceKey, tuple[FieldChange, ...]],
         moved: frozenset[str],
         *,
-        writes_whole: bool = False,
+        written_whole: Mapping[ResourceKey, Flat] | None = None,
     ) -> None:
         """The view after *changes*, none of them held, are written over *seen*.
 
-        With *writes_whole*, each module that is not held counts as written, changed
-        or not.
+        *written_whole* holds the settings after a run that writes each module that is
+        not held, changed or not; their order is the order of refusals.
         """
         self._snapshot = snapshot
         self._seen = seen
         self._changes = changes
         self._moved = moved
-        self._writes_whole = writes_whole
-        self._settings: dict[ResourceKey, Flat] = {}
+        self._writes_whole = written_whole is not None
+        self._settings = dict(written_whole or {})
         self._profiles: dict[str, ProfileAfter] = {}
 
     @classmethod
@@ -171,19 +165,15 @@ class AfterRun:
         settings: dict[ResourceKey, Flat] = {}
         for name, profile in documents.profiles.items():
             key = ResourceKey("Profile", name)
-            reading = seen.get(key)
             held = held_in(seen, key)
-            wanted, stored = flatten(profile).leaves, _stored(reading)
+            wanted, stored = flatten(profile).leaves, observed_flat(seen.get(key))
             written[key] = tuple(
                 change
                 for change in _differences(wanted, stored.leaves)
                 if holding_field("Profile", change.path, held) is None
             )
             settings[key] = _in_order(with_changes(stored, written[key]), wanted)
-        view = cls(snapshot, seen, written, frozenset(), writes_whole=True)
-        # In the order of the documents, which is the order of a draft's refusals.
-        view._settings.update(settings)
-        return view
+        return cls(snapshot, seen, written, frozenset(), written_whole=settings)
 
     def changes(self, key: ResourceKey) -> tuple[FieldChange, ...]:
         """The changes of *key* that the run writes; none whose module it holds."""
@@ -192,7 +182,7 @@ class AfterRun:
     def settings(self, key: ResourceKey) -> Flat:
         """What the VCO holds of *key*, with those changes made."""
         if key not in self._settings:
-            stored = _stored(self._seen.get(key))
+            stored = observed_flat(self._seen.get(key))
             self._settings[key] = with_changes(stored, self.changes(key))
         return self._settings[key]
 
@@ -200,11 +190,10 @@ class AfterRun:
         """The profile *name* before and after the run."""
         if name not in self._profiles:
             key = ResourceKey("Profile", name)
-            reading = self._seen.get(key)
             held = held_in(self._seen, key)
             self._profiles[name] = ProfileAfter(
                 self._snapshot.profiles.get(name),
-                _stored(reading).leaves,
+                observed_flat(self._seen.get(key)).leaves,
                 self.settings(key).leaves,
                 device_settings_held=holding("Profile", held, "deviceSettings")
                 is not None,

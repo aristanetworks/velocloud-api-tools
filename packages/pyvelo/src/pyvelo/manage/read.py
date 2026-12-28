@@ -272,11 +272,11 @@ def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
     }
 
 
-def observed_flat(observation: Observation) -> Flat:
-    """The leaves of the observed value, minus those under a held path."""
-    held = observation.held
-    if () in held:
+def observed_flat(observation: Observation | None) -> Flat:
+    """The observed leaves not under a held path; none when it was not read."""
+    if observation is None or () in observation.held:
         return Flat({}, frozenset())
+    held = observation.held
     flat = flatten(observation.value)
     return Flat(
         {p: v for p, v in flat.leaves.items() if not within(p, held)},
@@ -288,8 +288,7 @@ def building_of(
     observation: Observation | None, sending: Sending | None = None
 ) -> Building:
     """A building file of *observation*'s leaves, empty when it was not read."""
-    leaves = {} if observation is None else observed_flat(observation).leaves
-    return Building(leaves, sending)
+    return Building(observed_flat(observation).leaves, sending)
 
 
 type Holds = Mapping[ResourceKey, Mapping[FieldPath, str]]

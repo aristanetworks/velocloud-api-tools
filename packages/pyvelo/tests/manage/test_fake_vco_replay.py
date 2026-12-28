@@ -7,6 +7,7 @@ from fake_vco import (
     CLONE,
     EDGE_LIST,
     PROVISION,
+    STACK,
     UPDATE,
     FakeVco,
     held,
@@ -34,7 +35,6 @@ type Row = dict[str, Any]
 
 GROUPS: Final = "enterprise/getObjectGroups"
 READ: Final = "configuration/getConfiguration"
-STACK: Final = "edge/getEdgeConfigurationStack"
 
 
 def clone(fake: FakeVco, name: str) -> int:

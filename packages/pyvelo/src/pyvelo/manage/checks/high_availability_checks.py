@@ -157,7 +157,7 @@ def _unfit_ports(
         if _fits_after(
             port,
             edge,
-            {} if reading is None else observed_flat(reading).leaves,
+            observed_flat(reading).leaves,
             after.settings(key).leaves,
             inherited=after.profile(file.profile).is_access(file.model, port),
         ):

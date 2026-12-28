@@ -1,10 +1,9 @@
 from typing import Final
 
 import pytest
-from execute_helpers import writes
+from execute_helpers import edge_lists_with_configuration, writes
 from fake_vco import (
     DISABLE_BACKHAUL,
-    EDGE_LIST,
     ENABLE_BACKHAUL,
     ENABLE_HUB,
     UPDATE,
@@ -12,7 +11,6 @@ from fake_vco import (
     held,
 )
 from hub_role_ways import HUB, OTHER, OWN, backhauled, own_rule, spoke_vpn
-from pyvelo.manage.bindings.helpers import as_list
 from pyvelo.manage.draft import DraftError, edit
 
 PROFILE: Final = "ut1-spoke"
@@ -142,8 +140,7 @@ async def test_an_edit_of_something_else_reads_no_edges(fake: FakeVco) -> None:
         branch.business_policy["critical-app"].priority = "low"
         plan = await draft.plan()
         assert (plan.affected_edges, plan.refused) == ((), ())
-    listed = [params for method, params in fake.calls if method == EDGE_LIST]
-    assert not any("configuration" in as_list(each.get("with")) for each in listed)
+    assert edge_lists_with_configuration(fake) == 0
 
 
 async def test_a_hub_whose_own_profile_has_a_vpn_that_cannot_be_read_can_be_added(

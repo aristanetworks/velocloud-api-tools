@@ -112,7 +112,7 @@ def hub_lists(
         return {}
     shown = observed.shown if observed is not None else frozenset()
     held = observed.held if observed is not None else ()
-    before = Flat({}, frozenset()) if observed is None else observed_flat(observed)
+    before = observed_flat(observed)
     after = flatten(desired) if observed is None else with_changes(before, changes)
     found: dict[FieldPath, HubLists] = {}
     for segment in {*desired.segments, *(r.segment for r in shown if is_hub_role(r))}:

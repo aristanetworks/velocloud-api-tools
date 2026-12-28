@@ -2,6 +2,7 @@ import asyncio
 from typing import Any
 
 import pytest
+from fake_vco import STACK
 from lab_vco import LabVco
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
@@ -11,7 +12,7 @@ from pyvelo.manage.read import Observation, read_object_group
 from pyvelo.manage.read import read_edge as edge_document
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.view import Answer
-from view_helpers import LONGEST, STACK, lab, opened, with_edges
+from view_helpers import LONGEST, lab, opened, with_edges
 
 HEAD = "tenant example  release 7.0.1.2  read 22:57:10 UTC"
 RULE = "  1 block-x: to group ut1-dc-servers -> deny [profile]"

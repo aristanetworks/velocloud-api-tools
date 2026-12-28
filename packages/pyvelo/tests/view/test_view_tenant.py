@@ -2,11 +2,12 @@ import asyncio
 from typing import Any
 
 import pytest
+from fake_vco import STACK
 from lab_vco import LabVco
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.manage.observe import ObserveError, read_edge
 from pyvelo.view import open_tenant
-from view_helpers import LONGEST, READ_AT, STACK, STAGE, lab, opened, with_edges
+from view_helpers import LONGEST, READ_AT, STAGE, lab, opened, with_edges
 
 PROFILE = "configuration/getConfiguration"
 OUTLINE = """\

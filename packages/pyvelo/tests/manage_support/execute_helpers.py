@@ -15,6 +15,7 @@ from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
 from pyvelo.core.json import Json
 from pyvelo.manage import run as run_module
+from pyvelo.manage.bindings.helpers import as_list
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.identity import ids_by_name
 from pyvelo.manage.lives import lives
@@ -325,19 +326,19 @@ def device_settings_row(fake: FakeVco, configuration: int) -> Row:
     return settings
 
 
-def stack_reads(fake: FakeVco, edge: int) -> int:
+def stack_reads(fake: FakeVco, edge: int, since: int = 0) -> int:
     return sum(
         1
-        for method, params in fake.calls
+        for method, params in fake.calls[since:]
         if method == STACK and params["edgeId"] == edge
     )
 
 
-def edge_lists_with_configuration(fake: FakeVco) -> int:
+def edge_lists_with_configuration(fake: FakeVco, since: int = 0) -> int:
     return sum(
         1
-        for method, params in fake.calls
-        if method == EDGE_LIST and params.get("with") == ["configuration"]
+        for method, params in fake.calls[since:]
+        if method == EDGE_LIST and "configuration" in as_list(params.get("with"))
     )
 
 
