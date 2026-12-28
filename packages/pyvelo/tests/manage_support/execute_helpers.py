@@ -6,7 +6,7 @@ from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
-from fake_vco import PROVISION, FakeVco, rpc
+from fake_vco import EDGE_LIST, PROVISION, STACK, FakeVco, rpc
 from fake_vco_seed import Row
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
@@ -323,6 +323,22 @@ def device_settings_row(fake: FakeVco, configuration: int) -> Row:
         if row["configurationId"] == configuration and row["name"] == "deviceSettings"
     )
     return settings
+
+
+def stack_reads(fake: FakeVco, edge: int) -> int:
+    return sum(
+        1
+        for method, params in fake.calls
+        if method == STACK and params["edgeId"] == edge
+    )
+
+
+def edge_lists_with_configuration(fake: FakeVco) -> int:
+    return sum(
+        1
+        for method, params in fake.calls
+        if method == EDGE_LIST and params.get("with") == ["configuration"]
+    )
 
 
 def provision_spoke(fake: FakeVco, name: str) -> int:

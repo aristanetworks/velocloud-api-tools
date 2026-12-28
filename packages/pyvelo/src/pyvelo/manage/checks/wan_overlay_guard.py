@@ -27,6 +27,7 @@ from pyvelo.manage.bindings.wan_links_get import (
     link_ports,
     wan_link_rows,
 )
+from pyvelo.manage.checks.edge_reader import EdgeReader
 from pyvelo.manage.compare import Action, FieldOutcome, ResourceComparison
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.load import Documents
@@ -35,7 +36,7 @@ from pyvelo.manage.model.common import Family
 from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.profile import Routed
 from pyvelo.manage.model.wan_link import linked_ports
-from pyvelo.manage.observe import ObserveError, checked_read, read_edge
+from pyvelo.manage.observe import ObserveError, checked_read
 from pyvelo.manage.plan import Plan, removed_edges
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
@@ -196,13 +197,14 @@ def _reached(row: GetEnterpriseEdgeListItem, name: str, file: Edge | None) -> _R
 
 @dataclass
 class _Reads:
-    """The guard's reads of one VCO, each edge's configuration read at most once."""
+    """The guard's reads of one VCO."""
 
     client: VcoClientProtocol
     snapshot: Snapshot
     enterprise_id: int
     removed: frozenset[str]
     """The edges the run deletes."""
+    edges: EdgeReader
 
     async def listed(self, what: str, where: Filter) -> list[GetEnterpriseEdgeListItem]:
         """The edge list's rows *where* holds, with configuration and recent links."""
@@ -215,13 +217,8 @@ class _Reads:
         )
 
     async def wire_of(self, edge: _Reached) -> EdgeWire | None:
-        """The edge's VCO configuration, from the snapshot or read; None if unmade."""
-        found = self.snapshot.edges.get(edge.name)
-        if found is not None or edge.record is None:
-            return found
-        return await read_edge(
-            self.client, edge.record, self.enterprise_id, self.snapshot.profiles
-        )
+        """The edge's VCO configuration; None if the edge is not made."""
+        return None if edge.record is None else await self.edges.wire(edge.record)
 
     async def reached(
         self, documents: Documents, change: _Change, families: frozenset[Family]
@@ -358,7 +355,11 @@ def _problem(documents: Documents, change: _Change, reasons: Sequence[str]) -> P
 
 
 async def stranding_problems(
-    client: VcoClientProtocol, documents: Documents, snapshot: Snapshot, plan: Plan
+    client: VcoClientProtocol,
+    documents: Documents,
+    snapshot: Snapshot,
+    plan: Plan,
+    edges: EdgeReader,
 ) -> list[Problem]:
     """Each profile port overlay change that would strand a reached edge's WAN link.
 
@@ -371,7 +372,7 @@ async def stranding_problems(
         return []
     if snapshot.enterprise_id is None:
         raise ObserveError("cannot read the profile's edges: no enterprise was read")
-    reads = _Reads(client, snapshot, snapshot.enterprise_id, removed_edges(plan))
+    reads = _Reads(client, snapshot, snapshot.enterprise_id, removed_edges(plan), edges)
     problems: list[Problem] = []
     for _, grouped in groupby(changes, key=lambda change: change.profile):
         its = list(grouped)

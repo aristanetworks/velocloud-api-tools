@@ -2,7 +2,13 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from execute_helpers import edge_named, provision_spoke, run, u1_applied
+from execute_helpers import (
+    edge_named,
+    provision_spoke,
+    run,
+    stack_reads,
+    u1_applied,
+)
 from fake_vco import EDGE_LIST, FakeVco, held
 from fill_helpers import row_named
 from pyvelo.client.enums.edge import EdgeState
@@ -22,7 +28,6 @@ GE3_USER: Final = (
     "      GE3: {mode: routed, role: wan, addressing: dhcp, overlay: user_defined}\n"
 )
 LINK: Final = "wan_links:\n  isp-a:\n    mode: public\n    interfaces: [GE3]\n"
-STACK: Final = "edge/getEdgeConfigurationStack"
 
 
 def give_links(files: Path, spokes: Sequence[str] = SPOKES) -> None:
@@ -89,14 +94,6 @@ def overriding(
             object_at(taken["addressing"])["type"] = "PPPOE"
 
     fake.store.other_writer(vco_id(module), take_over)
-
-
-def stack_reads(fake: FakeVco, edge: int) -> int:
-    return sum(
-        1
-        for method, params in fake.calls
-        if method == STACK and params["edgeId"] == edge
-    )
 
 
 async def to_user_defined_run(tmp_path: Path) -> tuple[FakeVco, Path, Path]:

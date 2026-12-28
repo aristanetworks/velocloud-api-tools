@@ -13,6 +13,7 @@ from pyvelo.core.errors import VcoError
 from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.bindings.switched_rows import override_refusal
 from pyvelo.manage.checks.after_run import AfterRun
+from pyvelo.manage.checks.edge_reader import EdgeReader
 from pyvelo.manage.checks.edge_subinterfaces import (
     edge_subinterface_problems,
     move_subinterface_problems,
@@ -78,7 +79,7 @@ from pyvelo.manage.selection import (
     Verb,
     chosen,
 )
-from pyvelo.manage.snapshot import EdgeWire, Snapshot
+from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import Building, State, StateError, taken_at
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, holding
@@ -101,8 +102,8 @@ class Planned:
     lives: Lives
     forgotten: tuple[ResourceKey, ...]
     """The listed objects the run stops managing."""
-    edges: Mapping[ResourceKey, tuple[EdgeWire, ...]]
-    """The edges on each profile that drops a hub, read to check their own rules."""
+    edges: EdgeReader
+    """The plan's reads of edges, with each edge that a check read."""
 
     @property
     def context(self) -> Context:
@@ -306,18 +307,20 @@ def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[st
                 yield str(Problem(file, at, f"port {port}: {reason}"))
 
 
-async def _refuse_before_any_write(
+async def _refuse_before_any_write(  # noqa: PLR0913 (what the checks read)
     client: VcoClientProtocol,
     documents: Documents,
     seen: Seen,
     snapshot: Snapshot,
     plan: Plan,
+    *,
+    edges: EdgeReader,
 ) -> None:
     """Refuse what no write of *plan* can state, or its edges block."""
     after = AfterRun.of_plan(plan, snapshot, seen)
     by_edges = [
-        *await stranding_problems(client, documents, snapshot, plan),
-        *await edge_subinterface_problems(client, documents, snapshot, plan, after),
+        *await stranding_problems(client, documents, snapshot, plan, edges),
+        *await edge_subinterface_problems(documents, snapshot, plan, after, edges),
         *override_subinterface_problems(documents, snapshot, plan, after),
         *move_subinterface_problems(documents, snapshot, after),
         *high_availability_problems(documents, seen, snapshot, after),
@@ -407,9 +410,12 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     planned = plan_from(desired, previous, seen, state.unfinished, found.compared)
     stated = {key for key, _ in documents.resources()}
     managed = stated | {*state.ids, *renames.moved}
+    edges = EdgeReader(client, snapshot)
     try:
         check_comments(planned.resources)
-        await _refuse_before_any_write(client, desired, seen, snapshot, planned)
+        await _refuse_before_any_write(
+            client, desired, seen, snapshot, planned, edges=edges
+        )
         scheduled = _unblocked(
             schedule(
                 planned,
@@ -420,22 +426,23 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             ),
             found.keys(Life.GUARDED, Life.WAITING),
         )
-        hubs = await hubs_in_use(
+        in_use = await hubs_in_use(
             client,
             snapshot,
+            edges,
             _hubs_to_lose(desired, seen, planned, scheduled.steps),
             _policies_unwritten(seen),
         )
-        if hubs.in_use:
+        if in_use:
             return RunReport(
                 planned,
                 None,
-                _in_use_problems(documents.files, hubs.in_use),
+                _in_use_problems(documents.files, in_use),
                 made,
                 None,
                 guarded,
                 files=documents.files,
-                in_use=hubs.in_use,
+                in_use=in_use,
             )
         prepared = context_of(
             client=client,
@@ -472,7 +479,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         renames,
         found,
         forgotten.keys,
-        hubs.edges,
+        edges,
     )
 
 
