@@ -27,11 +27,14 @@ from fake_vco_seed import Row
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.core.json import Json
 from pyvelo.manage import execute as execute_module
+from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
+from pyvelo.manage.bindings.helpers import module_refs
 from pyvelo.manage.bindings.module_writes import refs_to_send
 from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.manage.execute_write import ModuleWrite
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import GLOBAL_SEGMENT, UserModel
+from pyvelo.manage.model.profile import BusinessPolicyRule
 from pyvelo.manage.snapshot import MODULE_NAMES, Module, RuleModule
 from pyvelo.manage.state import Sending
 from pyvelo.manage.state_store import Store
@@ -47,6 +50,18 @@ SKIPPED: Final = (
 SKIPPED_RULES: Final = (
     " changed outside the run as it was written; the VCO skipped the data but updated"
     " its group references from the rules sent"
+)
+HUB_RULE: Final = BusinessPolicyRule.model_validate(
+    {
+        "name": "web",
+        "match": {},
+        "action": {
+            "priority": "normal",
+            "scope": "internet",
+            "backhaul_hubs": [HUB_1.name],
+            "routes": {"internet": "backhaul"},
+        },
+    }
 )
 EDGES_MAY_DIFFER: Final = "; edges on the profile may have changed all the same"
 REFUSED: Final = (
@@ -326,6 +341,27 @@ async def test_a_skipped_rule_write_names_the_groups_with_wrong_references(  # n
         f"{name} of Profile ut1-spoke{SKIPPED_RULES}{EDGES_MAY_DIFFER}"
         + (groups + corrected_by(name) if groups else "")
     )
+
+
+@pytest.mark.parametrize("removes", [False, True], ids=["added", "removed"])
+async def test_a_skipped_policy_write_tells_that_its_hub_references_are_stored(
+    tmp_path: Path, *, removes: bool
+) -> None:
+    fake, _ = await seeded(tmp_path)
+    profile = ids_of(tmp_path)[SPOKE]
+    policy = U1.profiles[SPOKE.name].segments[GLOBAL_SEGMENT].business_policy
+    hub_docs = with_rules(U1, business_policy=(HUB_RULE, *policy))
+    if removes:
+        assert (await run(fake, hub_docs, tmp_path)).ok
+    row = fake.store.module_row(profile, "QOS")
+    docs = U1 if removes else hub_docs
+    reason = await skipped_reason(fake, docs, tmp_path, row["id"], outside_edit)
+    assert reason == (
+        f"business policy of Profile ut1-spoke{SKIPPED_RULES}, and stored the other"
+        f" references sent{EDGES_MAY_DIFFER}"
+    )
+    stored = fake.store.module_row(profile, "QOS")
+    assert bool(module_refs(stored, BACKHAUL_REF)) is not removes
 
 
 async def test_a_run_again_after_a_skipped_rule_write_corrects_the_references(

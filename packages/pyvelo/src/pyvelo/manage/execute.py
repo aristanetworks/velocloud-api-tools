@@ -271,7 +271,7 @@ class _Run:
                 after = await self._read(sent=True)
             except _Stopped as stopped:
                 after = stopped
-        return _Stopped(skipped_told(step, fetched, after, refs=built.refs is not None))
+        return _Stopped(skipped_told(step, fetched, after, refs=built.refs))
 
     async def _write(self, step: Write, index: int) -> None:
         key = step.resource

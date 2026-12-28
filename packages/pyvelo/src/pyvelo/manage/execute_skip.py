@@ -1,13 +1,14 @@
 """What a run says of a module write that the VCO skipped over a stale version."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Final, get_args
 
-from pyvelo.core.json import is_dict
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.group_use import wrong_references
+from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.bindings.module_writes import module_changed, stored_module
-from pyvelo.manage.bindings.rules_get import GROUP_KINDS
+from pyvelo.manage.bindings.rules_get import GROUP_KINDS, GROUP_REFS
 from pyvelo.manage.model import ResourceKey, kind_noun
 from pyvelo.manage.snapshot import (
     MODULE_NAMES,
@@ -88,20 +89,33 @@ def needs_reading(step: Write) -> bool:
     return step.resource.kind == "Profile" or step.source in RULE_MODULES
 
 
+def _stored(step: Write, before: Snapshot, refs: Mapping[str, Json] | None) -> str:
+    """What the VCO stored of the *refs* sent with *step*, although it skipped it."""
+    if step.source not in RULE_MODULES:
+        return "" if refs is None else " but stored the refs sent"
+    told = " but updated its group references from the rules sent"
+    if refs is None:
+        return told
+    held = as_object(stored_module(before, step.resource, step.source)).get("refs")
+    others = (refs.keys() | as_object(held).keys()) - GROUP_REFS
+    return f"{told}, and stored the other references sent" if others else told
+
+
 def skipped_told(
-    step: Write, before: Snapshot, after: Snapshot | Exception | None, *, refs: bool
+    step: Write,
+    before: Snapshot,
+    after: Snapshot | Exception | None,
+    *,
+    refs: Mapping[str, Json] | None,
 ) -> str:
-    """What skipping *step*, which sent its *refs* or not, did and did not change.
+    """What skipping *step*, sent with *refs* or none, did and did not change.
 
     *after* is the new reading, or why it failed; None when `needs_reading` is not.
     """
     key, source = step.resource, step.source
-    stored = " but stored the refs sent" if refs else ""
-    if source in RULE_MODULES:
-        stored = " but updated its group references from the rules sent"
     told = [
         f"{module_label(step)} changed outside the run as it was written",
-        f"the VCO skipped the data{stored}",
+        f"the VCO skipped the data{_stored(step, before, refs)}",
     ]
     if key.kind == "Profile":
         told.append("edges on the profile may have changed all the same")
