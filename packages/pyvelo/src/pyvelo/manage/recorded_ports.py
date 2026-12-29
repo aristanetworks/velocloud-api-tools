@@ -12,6 +12,7 @@ from pyvelo.manage.compare import (
     OUTSIDE,
     FieldChange,
     FieldOutcome,
+    RefusalKind,
     ResourceComparison,
 )
 from pyvelo.manage.flatten import FieldPath, Flat, Leaves, render_path
@@ -23,9 +24,13 @@ from pyvelo.manage.safety import ScheduleRefused
 
 _SETTINGS: Final = PortSettings.__required_keys__
 _UNSETTLED: Final = OUTSIDE | {FieldOutcome.APPLY}
+_EARLY: Final = "recorded before pyvelo recorded every setting of a routed port"
 _APPLY_ONCE: Final = (
-    "recorded before pyvelo recorded every setting of a routed port; make its file"
-    " state what the VCO holds and apply once first"
+    f"{_EARLY}; make its file state what the VCO holds and apply once first"
+)
+_RETIRED: Final = (
+    f"{_EARLY}, so pyvelo cannot tell whether it changed in the VCO; roll back to"
+    " delete it, or restore its file to keep it"
 )
 
 
@@ -84,7 +89,17 @@ def early_problems(comparison: ResourceComparison) -> dict[FieldPath, str]:
     }
 
 
+def _problems(comparison: ResourceComparison) -> tuple[str, ...]:
+    problems = tuple(early_problems(comparison).values())
+    if problems and comparison.refusal is RefusalKind.RETIRED_CHANGED:
+        return (f"{comparison.key.label}: {_RETIRED}",)
+    return problems
+
+
 def check_recorded(plan: Plan) -> None:
-    """Refuse *plan*, with `ScheduleRefused`, for each port `early_problems` finds."""
-    if found := tuple(p for c in plan.resources for p in early_problems(c).values()):
+    """Refuse *plan*, with `ScheduleRefused`, for each port `early_problems` finds.
+
+    A retired resource is refused in one line, whatever the number of its ports.
+    """
+    if found := tuple(p for c in plan.resources for p in _problems(c)):
         raise ScheduleRefused("refused", found)

@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final, NamedTuple
@@ -15,12 +16,15 @@ from execute_helpers import (
     u1_applied,
     writes,
 )
-from fake_vco import UPDATE, FakeVco
+from fake_vco import DELETE_EDGE, UPDATE, FakeVco
+from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_PROFILE, UPDATE_GROUP
 from fake_vco_seed import Row
 from fill_helpers import row_named
 from pyvelo.core.json import Json
 from pyvelo.manage.adopt import Adopted
+from pyvelo.manage.bindings.helpers import as_object
+from pyvelo.manage.bindings.put_helpers import stamped
 from pyvelo.manage.flatten import FieldPath, flatten, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import render_plan
@@ -31,6 +35,7 @@ from schedule_edits import SPOKE_FILE
 from schedule_helpers import (
     GROUP,
     SPOKE,
+    SPOKE_1,
     SPOKE_2,
     SPOKE_X,
     copy_hub_and_spokes,
@@ -257,16 +262,79 @@ async def test_removing_an_override_recorded_without_advertise_is_refused(
     assert store_text(made.state) == before
 
 
-async def test_retiring_an_edge_whose_override_was_recorded_without_advertise_waits(
+def retired_early(key: ResourceKey) -> str:
+    return (
+        f"refused: {key.label}: recorded before pyvelo recorded every setting of a"
+        " routed port, so pyvelo cannot tell whether it changed in the VCO; roll back"
+        " to delete it, or restore its file to keep it"
+    )
+
+
+async def test_an_edge_with_an_override_recorded_earlier_is_retired_by_a_roll_back(
     tmp_path: Path,
 ) -> None:
     made = await recorded_earlier(tmp_path)
-    docs, sent = load(made.folder), len(writes(made.fake))
-    report = await run(made.fake, retiring(docs, SPOKE_2), made.state)
-    assert report.refused == apply_once(SPOKE_2, OVERRIDE_GE3)
+    docs, sent = retiring(load(made.folder), SPOKE_2), len(writes(made.fake))
+    assert (await run(made.fake, docs, made.state)).refused == retired_early(SPOKE_2)
     assert len(writes(made.fake)) == sent
+    assert (await rolled(made.fake, docs, made.state, Named(SPOKE_2))).ok
+    assert writes(made.fake)[sent:] == [DELETE_EDGE]
+    assert await converged(made.fake, docs, made.state)
+
+
+async def test_a_profile_with_ports_recorded_earlier_is_retired_by_a_roll_back(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    docs = load(made.folder)
     assert (await run(made.fake, docs, made.state)).ok
-    assert (await run(made.fake, retiring(docs, SPOKE_2), made.state)).ok
+    without_edges = retiring(docs, SPOKE_1, SPOKE_2)
+    assert (await run(made.fake, without_edges, made.state)).ok
+    record_without_port_settings(made.state)
+    retired, sent = retiring(docs, SPOKE_1, SPOKE_2, SPOKE), len(writes(made.fake))
+    assert (await run(made.fake, retired, made.state)).refused == retired_early(SPOKE)
+    assert len(writes(made.fake)) == sent
+    assert (await rolled(made.fake, retired, made.state, Named(SPOKE))).ok
+    assert writes(made.fake)[sent:] == [DELETE_PROFILE]
+    assert await converged(made.fake, retired, made.state)
+
+
+async def test_a_retired_edge_whose_file_is_restored_applies_and_then_retires(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    docs = load(made.folder)
+    retired = retiring(docs, SPOKE_2)
+    assert (await run(made.fake, retired, made.state)).refused is not None
+    assert (await run(made.fake, docs, made.state)).ok
+    assert (await run(made.fake, retired, made.state)).ok
+
+
+async def test_an_older_field_of_an_override_recorded_earlier_is_written_alone(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    static = GE3_YAML.replace("dhcp", "static, address: 192.0.2.2/30")
+    edit(made.folder, SPOKE_2_FILE, GE3_YAML, static)
+    before, sent = copy.deepcopy(override_ge3(made)), len(writes(made.fake))
+    docs = load(made.folder)
+    assert (await run(made.fake, docs, made.state)).ok
+    assert writes(made.fake)[sent:] == [UPDATE]
+    first_address = stamped("edge_routed_first_address")
+    assert "dhcpServer" not in before
+    addressing = {
+        "type": "STATIC",
+        "cidrIp": "192.0.2.2",
+        "cidrPrefix": 30,
+        "netmask": "255.255.255.252",
+        "gateway": None,
+    }
+    assert override_ge3(made) == {
+        **before,
+        "addressing": {**before["addressing"], **addressing},
+        "dhcpServer": {**as_object(first_address["dhcpServer"]), "options": []},
+    }
+    assert await converged(made.fake, docs, made.state)
 
 
 async def test_a_rename_over_ports_recorded_without_advertise_is_sent_alone(

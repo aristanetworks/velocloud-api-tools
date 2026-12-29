@@ -367,11 +367,12 @@ def _unsettled(
 ) -> str | None:
     """Why *verb* cannot settle *paths*.
 
-    A retired file, comments to drop, or a port recorded before all its settings were.
+    A retired file, comments to drop, or a port recorded before all its settings were;
+    rolling back a retired resource deletes it, whatever its ports.
     """
     if verb == "adopt":
         return None if stated else f"{comparison.key.label}: {_RETIRED}"
-    for port, problem in early_problems(comparison).items():
+    for port, problem in (early_problems(comparison) if stated else {}).items():
         unit = unit_of(comparison.key.kind, port)
         if any(
             starts_with(p, port) or (unit is not None and unit.covers(p)) for p in paths
