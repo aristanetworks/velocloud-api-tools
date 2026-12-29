@@ -4,14 +4,12 @@ from typing import Final
 import pytest
 from fill_helpers import row_named
 from lab_stages import ROOTS, profile_at, snapshot
-from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, dig, is_dict
+from pyvelo.core.json import ABSENT, Json, Value, copy_json, dig, is_dict
 from pyvelo.manage.bindings.helpers import module_data, rows_at
 from pyvelo.manage.bindings.vlans_get import networks
 from pyvelo.wire.routed_rows import IGNORED, MULTICAST_OFF, RADIUS_OFF
 from pyvelo.wire.row_tables import ROUTED_ROW, VLAN_ROW, Key, meanings
-
-type Path = tuple[str, ...]
-type Changes = Mapping[Path, Value]
+from row_values import Changes, Path, with_values
 
 
 def stored_ports(data: dict[str, Json]) -> Iterator[dict[str, Json]]:
@@ -19,18 +17,6 @@ def stored_ports(data: dict[str, Json]) -> Iterator[dict[str, Json]]:
     models = data.get("models")
     for family in models if is_dict(models) else ():
         yield from rows_at(models, family, "routedInterfaces")
-
-
-def with_values(row: Mapping[str, Json], changes: Changes) -> dict[str, Json]:
-    made = copy_json(dict(row))
-    for (*parents, last), value in changes.items():
-        holder = dig(made, *parents)
-        assert is_dict(holder)
-        if isinstance(value, Absent):
-            holder.pop(last, None)
-        else:
-            holder[last] = value
-    return made
 
 
 HUB: Final = profile_at("03-hub-ge4-routed", "ut1-hub")[0]
@@ -153,6 +139,16 @@ def test_a_value_in_effect_tells_rows_apart(
 ) -> None:
     row, other = port_pair(under, path, value)
     assert row != other
+
+
+@pytest.mark.parametrize(("disable_v6", "same"), [(True, True), (ABSENT, False)])
+def test_a_vlan_ipv6_block_counts_only_while_ipv6_is_on(
+    disable_v6: Value, *, same: bool
+) -> None:
+    row = with_values(VLAN, {("disableV6",): disable_v6})
+    other = with_values(row, {("v6Detail", "advertise"): False})
+    assert other != row
+    assert (meanings(row, VLAN_ROW) == meanings(other, VLAN_ROW)) is same
 
 
 def test_an_idle_key_with_no_absent_meaning_is_left_out() -> None:

@@ -21,13 +21,20 @@ class Required(Enum):
 
 
 class Modeled(Enum):
-    """The marker for a key the table checks no value of, such as a field's."""
+    """The marker for a key that a reader turns into a field or checks itself."""
 
     MODELED = auto()
 
 
+class Unchecked(Enum):
+    """The marker for a key no field holds, whose value on a profile is not checked."""
+
+    UNCHECKED = auto()
+
+
 REQUIRED: Final = Required.REQUIRED
 MODELED: Final = Modeled.MODELED
+UNCHECKED: Final = Unchecked.UNCHECKED
 
 
 class Idle(NamedTuple):
@@ -43,32 +50,35 @@ class Key(NamedTuple):
     path: tuple[str, ...]
     absent: Json | Required
     """What an absent or null key means."""
-    reads: Json | Modeled
-    """The one value pyvelo reads; any other makes the row unreadable."""
+    reads: Json | Modeled | Unchecked
+    """The one value pyvelo reads, any other making the row unreadable; or a marker."""
     idle: Idle | None = None
 
 
-_OSPF_OFF: Final[Json] = {"enabled": False}
+BLOCK_OFF: Final[Json] = {"enabled": False}
+"""A block of settings with a switch of its own, off."""
 _OSPF: Final = (
     Key(
         ("ospf",),
-        absent=_OSPF_OFF,
-        reads=MODELED,
+        absent=BLOCK_OFF,
+        reads=UNCHECKED,
         idle=Idle(("ospf", "enabled"), value=False),
     ),
     Key(("ospf", "enabled"), absent=False, reads=False),
 )
 _V6_DETAIL: Final = Key(
-    ("v6Detail",), absent=REQUIRED, reads=MODELED, idle=Idle(("disableV6",), value=True)
+    ("v6Detail",),
+    absent=REQUIRED,
+    reads=UNCHECKED,
+    idle=Idle(("disableV6",), value=True),
 )
 _AUTONEGOTIATED: Final = Idle(("l2", "autonegotiation"), value=True)
-_LLDP_OFF: Final[Json] = {"enabled": False}
 
 ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("name",), absent=REQUIRED, reads=MODELED),
     Key(("disabled",), absent=REQUIRED, reads=MODELED),
     Key(("override",), absent=False, reads=MODELED),
-    Key(("description",), absent="", reads=MODELED),
+    Key(("description",), absent="", reads=UNCHECKED),
     Key(("wanOverlay",), absent=REQUIRED, reads=MODELED),
     Key(("segmentId",), absent=REQUIRED, reads=MODELED),
     Key(("addressing", "type"), absent=REQUIRED, reads=MODELED),
@@ -78,8 +88,8 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("addressing", "gateway"), absent=None, reads=MODELED),
     Key(("addressing", "interfaceAddress"), absent=None, reads=None),
     Key(("addressing", "tagLogicalId"), absent=None, reads=None),
-    Key(("addressing", "username"), absent=None, reads=MODELED),
-    Key(("addressing", "password"), absent=None, reads=MODELED),
+    Key(("addressing", "username"), absent=None, reads=UNCHECKED),
+    Key(("addressing", "password"), absent=None, reads=UNCHECKED),
     Key(("advertise",), absent=False, reads=MODELED),
     Key(("natDirect",), absent=REQUIRED, reads=MODELED),
     Key(("dnsProxy",), absent=False, reads=False),
@@ -99,30 +109,30 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("disableV4",), absent=REQUIRED, reads=False),
     Key(("disableV6",), absent=REQUIRED, reads=True),
     Key(("vlanId",), absent=None, reads=None),
-    Key(("subinterfaces",), absent=[], reads=MODELED),
-    Key(("sfpType",), absent="standard", reads=MODELED),
+    Key(("subinterfaces",), absent=[], reads=UNCHECKED),
+    Key(("sfpType",), absent="standard", reads=UNCHECKED),
     Key(("l2", "autonegotiation"), absent=REQUIRED, reads=True),
-    Key(("l2", "speed"), absent=REQUIRED, reads=MODELED, idle=_AUTONEGOTIATED),
-    Key(("l2", "duplex"), absent=REQUIRED, reads=MODELED, idle=_AUTONEGOTIATED),
+    Key(("l2", "speed"), absent=REQUIRED, reads=UNCHECKED, idle=_AUTONEGOTIATED),
+    Key(("l2", "duplex"), absent=REQUIRED, reads=UNCHECKED, idle=_AUTONEGOTIATED),
     Key(("l2", "MTU"), absent=REQUIRED, reads=1500),
-    Key(("l2", "lldp"), absent=_LLDP_OFF, reads=_LLDP_OFF),
-    Key(("l2", "losDetection"), absent=False, reads=MODELED),
+    Key(("l2", "lldp"), absent=BLOCK_OFF, reads=BLOCK_OFF),
+    Key(("l2", "losDetection"), absent=False, reads=UNCHECKED),
     Key(
         ("l2", "probeInterval"),
         absent="3",
-        reads=MODELED,
+        reads=UNCHECKED,
         idle=Idle(("l2", "losDetection"), value=False),
     ),
     *_OSPF,
-    Key(("ospf", "override"), absent=False, reads=MODELED),
-    Key(("multicast",), absent=MULTICAST_OFF, reads=MODELED),
+    Key(("ospf", "override"), absent=False, reads=UNCHECKED),
+    Key(("multicast",), absent=MULTICAST_OFF, reads=UNCHECKED),
     Key(("radiusAuthentication",), absent=RADIUS_OFF, reads=RADIUS_OFF),
-    Key(("dhcpServer",), absent={"enabled": False}, reads=MODELED),
+    Key(("dhcpServer",), absent=BLOCK_OFF, reads=UNCHECKED),
     _V6_DETAIL,
-    Key(("cellular",), absent=None, reads=MODELED),
+    Key(("cellular",), absent=None, reads=UNCHECKED),
     Key(("slave",), absent=False, reads=False),
     # A row that holds lacp is a LAG port's, so an absent one is never filled.
-    Key(("lacp",), absent=REQUIRED, reads=MODELED),
+    Key(("lacp",), absent=REQUIRED, reads=UNCHECKED),
     Key(("slaveInterfaces",), absent=[], reads=[]),
 )
 """A routed port row's keys. `vnfInsertion` is ignored, so it is not one of them."""
@@ -131,8 +141,8 @@ VLAN_ROW: Final[tuple[Key, ...]] = (
     Key(("vlanId",), absent=REQUIRED, reads=MODELED),
     Key(("segmentId",), absent=REQUIRED, reads=MODELED),
     Key(("override",), absent=False, reads=False),
-    Key(("angularUpdate",), absent=None, reads=MODELED),
-    Key(("description",), absent="", reads=MODELED),
+    Key(("angularUpdate",), absent=None, reads=UNCHECKED),
+    Key(("description",), absent="", reads=UNCHECKED),
     Key(("pingResponse",), absent=False, reads=MODELED),
     Key(("dnsProxy",), absent=True, reads=MODELED),
     Key(("advertise",), absent=False, reads=MODELED),
@@ -144,7 +154,7 @@ VLAN_ROW: Final[tuple[Key, ...]] = (
     Key(("numDhcpAddr",), absent=REQUIRED, reads=MODELED),
     Key(("staticReserved",), absent=REQUIRED, reads=MODELED),
     Key(("fixedIp",), absent=[], reads=MODELED),
-    Key(("interfaces",), absent=None, reads=MODELED),
+    Key(("interfaces",), absent=None, reads=UNCHECKED),
     Key(("dhcp",), absent=REQUIRED, reads=MODELED),
     Key(("interfaceAddress",), absent=None, reads=None),
     Key(("tagLogicalId",), absent=None, reads=None),

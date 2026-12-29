@@ -12,6 +12,7 @@ from pyvelo.manage.bindings.vlan_dhcp_get import NO_RELAY
 from pyvelo.manage.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
 from pyvelo.manage.bindings.vlans_put import put_vlans
 from pyvelo.manage.model.vlan import Dhcp, DhcpRelay, Vlan
+from row_values import with_values
 
 STAGE: Final = "00-setup"
 PROFILE: Final = "chk-vlan-p"
@@ -60,8 +61,7 @@ def with_dhcp(dhcp: Dhcp) -> dict[str, Vlan]:
 
 
 def changed(row: dict[str, Json], fragment: Mapping[str, Value]) -> dict[str, Json]:
-    kept = {k: v for k, v in row.items() if k not in fragment}
-    return kept | {k: v for k, v in fragment.items() if not isinstance(v, Absent)}
+    return with_values(row, {(key,): value for key, value in fragment.items()})
 
 
 def row_changed(vlan_id: int, fragment: Mapping[str, Value]) -> Change:

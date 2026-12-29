@@ -1,8 +1,9 @@
 from typing import Final
 
 from lab_stages import snapshot
-from pyvelo.core.json import Json, copy_json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire import TemplateName
+from row_values import Path, with_values
 
 REDACTED: Final = "<redacted>"
 GLOBAL: Final = "segment.name=Global Segment"
@@ -75,11 +76,11 @@ TEMPLATES: Final[dict[TemplateName, tuple[str, str, str, tuple[str | int, ...]]]
         ("data", 0),
     ),
 }
-KEPT: Final[dict[str, tuple[tuple[str, ...], ...]]] = {
+KEPT: Final[dict[str, tuple[Path, ...]]] = {
     "edge_routed_first_address": (("dhcpServer",), ("v6Detail", "dhcpServer")),
 }
-NO_PASSPHRASE: Final[dict[tuple[str, ...], Json]] = {("ospf", "authPassphrase"): ""}
-SET: Final[dict[str, dict[tuple[str, ...], Json]]] = {
+NO_PASSPHRASE: Final[dict[Path, Json]] = {("ospf", "authPassphrase"): ""}
+SET: Final[dict[str, dict[Path, Json]]] = {
     "shared_vlan_row": {("advertise",): True},
     "routed_wan_port_edge6X0": NO_PASSPHRASE,
     "routed_lan_port_edge6X0": NO_PASSPHRASE,
@@ -122,7 +123,7 @@ def root(stage: str, resource: str, module: str) -> Json:
     return wire.modules[module]["data"]
 
 
-def _kept(item: Json, paths: tuple[tuple[str, ...], ...]) -> dict[str, Json]:
+def _kept(item: Json, paths: tuple[Path, ...]) -> dict[str, Json]:
     kept: dict[str, Json] = {}
     for path in paths:
         *parents, last = path
@@ -135,26 +136,15 @@ def _kept(item: Json, paths: tuple[tuple[str, ...], ...]) -> dict[str, Json]:
     return kept
 
 
-def _set(item: dict[str, Json], values: dict[tuple[str, ...], Json]) -> None:
-    for path, value in values.items():
-        *parents, last = path
-        place: Json = item
-        for key in parents:
-            place = place.get(key) if is_dict(place) else None
-        assert is_dict(place)
-        place[last] = value
-
-
 def captured(name: TemplateName) -> Json:
     stage, resource, module, path = TEMPLATES[name]
     item = root(stage, resource, module)
     for step in path:
         item = _step(item, step)
-    item = copy_json(item)
     if name in KEPT:
         item = _kept(item, KEPT[name])
     if is_dict(item):
-        _set(item, SET.get(name, {}))
+        item = with_values(item, SET.get(name, {}))
     return unredacted(item)
 
 
