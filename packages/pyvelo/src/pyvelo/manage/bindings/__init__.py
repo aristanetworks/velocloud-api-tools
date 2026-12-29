@@ -16,6 +16,7 @@ from pyvelo.manage.bindings.business_policy_get import (
 from pyvelo.manage.bindings.cloud_security_get import CLOUD_SECURITY
 from pyvelo.manage.bindings.edge_lan import (
     EDGE_INTERFACES,
+    EDGE_LAGS,
     EDGE_OVERRIDES,
     EDGE_VLANS,
     LOCAL_VLANS,
@@ -96,6 +97,7 @@ EDGE: Final = checked(
         EDGE_LICENCE,
         EDGE_VLANS,
         EDGE_INTERFACES,
+        EDGE_LAGS,
         LOCAL_VLANS,
         EDGE_OVERRIDES,
         WAN_LINKS,

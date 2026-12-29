@@ -19,6 +19,7 @@ from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.puts import (
     EDGE_INTERFACES_PUT,
+    EDGE_LAGS_PUT,
     EDGE_OVERRIDES_PUT,
     EDGE_PUTS,
     EDGE_VLANS_PUT,
@@ -79,6 +80,7 @@ def test_edge_puts_are_registered() -> None:
     assert EDGE_PUTS == (
         EDGE_VLANS_PUT,
         EDGE_INTERFACES_PUT,
+        EDGE_LAGS_PUT,
         LOCAL_VLANS_PUT,
         EDGE_OVERRIDES_PUT,
         WAN_LINKS_PUT,

@@ -11,7 +11,7 @@ from typing import Final
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.manage.model.edge_overrides import PortOverride
+from pyvelo.manage.model.edge_overrides import UNITS_TAKEN_OVER, PortOverride
 from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
 from pyvelo.manage.model.vlan import PerEdge, Shared, prefix_length
 from pyvelo.manage.problems import Problem
@@ -19,7 +19,7 @@ from pyvelo.manage.problems import Problem
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
 SHARED_VLAN_OVERRIDE: Final = "overriding a shared VLAN is not supported yet"
 PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
-_UNIT_FIELDS: Final[tuple[FieldPath, ...]] = (("overrides",), ("local_vlans",))
+_UNIT_FIELDS: Final = tuple(dict.fromkeys(at[:1] for at in UNITS_TAKEN_OVER))
 
 
 def unsupported(documents: Documents) -> Iterator[Problem]:
@@ -132,18 +132,12 @@ def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
 
 
 def _taken_over(edge: Edge) -> set[str]:
-    return {*edge.port_overrides, *edge.vlan_overrides}
+    ports = {port for _, taken in edge.port_maps for port in taken}
+    return ports | edge.vlan_overrides.keys()
 
 
 def _held_units(held: Collection[FieldPath]) -> set[str]:
-    found: set[str] = set()
-    for path in held:
-        match path:
-            case ("overrides", "interfaces" | "vlans", name) | ("local_vlans", name):
-                found.add(name)
-            case _:
-                pass
-    return found
+    return {path[-1] for path in held if path[:-1] in UNITS_TAKEN_OVER}
 
 
 def _edge_changes(
@@ -160,7 +154,7 @@ def _edge_changes(
     if desired.profile == observed.profile:
         return
     stated_units = (
-        ("while overriding", sorted(_taken_over(desired)), "no overrides"),
+        ("while overriding", sorted(_taken_over(desired)), "no overrides or lags"),
         ("with local VLANs", list(desired.local_vlans), "none"),
     )
     for held_as, names, remedy in stated_units:

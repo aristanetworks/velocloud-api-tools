@@ -8,6 +8,7 @@ from typing import Any, Final, get_args
 import pytest
 from lab_stages import LAB, ROOTS, snapshot
 from lab_vco import LabVco
+from lag_helpers import MEMBER_ROW
 from pyvelo.manage.bindings.override_rows import override_row
 from pyvelo.manage.model.edge_overrides import RoutedWanOverride
 from pyvelo.view import Answer, TenantView
@@ -139,7 +140,21 @@ async def test_a_lag_is_listed_only_where_the_edge_takes_it_over() -> None:
 
     lines = body(await asked(lab(edge=take_over), "interfaces"))
     [lag] = [line for line in lines if line.startswith("  LAG")]
-    assert lag.startswith("  LAG1: routed, addressing ")
+    assert lag.startswith("  LAG1: wan, addressing dhcp, ")
+
+
+async def test_a_lags_members_are_listed_as_its_members() -> None:
+    def join(modules: Any) -> None:
+        rows = settings(modules)["routedInterfaces"]
+        lag, port = named(rows, "LAG1"), named(rows, "GE3")
+        lag |= {"override": True, "slaveInterfaces": [{"name": "GE3"}]}
+        port.clear()
+        port |= MEMBER_ROW | {"name": "GE3"}
+
+    lines = body(await asked(lab(edge=join), "interfaces"))
+    assert "  GE3: member of LAG1 [edge]" in lines
+    [lag] = [line for line in lines if line.startswith("  LAG1")]
+    assert "members GE3" in lag
 
 
 async def test_the_vlans_join_the_profiles_vlan_and_the_edges_address() -> None:
@@ -408,7 +423,7 @@ def with_a_port_taken_over() -> LabVco:
             "address": "192.0.2.2/30",
         }
     )
-    own: Any = override_row(made, port, -1, sfp=False, stored={})
+    own: Any = override_row(made, port, -1, of="wired", stored={})
     rows = settings(configured(vco)["edge"])["routedInterfaces"]
     rows[:] = [own if row["name"] == "GE4" else row for row in rows]
     return vco

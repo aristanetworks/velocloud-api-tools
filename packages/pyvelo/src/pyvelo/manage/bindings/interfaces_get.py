@@ -13,12 +13,12 @@ from pyvelo.manage.bindings.helpers import (
 )
 from pyvelo.manage.bindings.interface_rows import (
     RowContext,
-    is_unstated,
+    is_not_listed,
     read_routed,
     read_switched,
 )
 from pyvelo.manage.bindings.vlans_get import vlan_names
-from pyvelo.manage.model.common import lan_ports, unstated_ports
+from pyvelo.manage.model.common import lan_ports, ports_not_listed
 from pyvelo.manage.model.profile import Disabled, Interface, ModelSettings
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.wire.families import FAMILIES, ignored
@@ -30,7 +30,7 @@ def read_ports(
     family: str, block: dict[str, Json], at: RowContext
 ) -> Iterator[tuple[str, Read[Interface]]]:
     """Each wired and SFP port row of *family*'s settings *block*, or why not."""
-    lan = lan_ports(family)
+    lan, not_listed = lan_ports(family), ports_not_listed(family)
     rows: list[tuple[dict[str, Json], _Reader]] = [
         *((row, read_switched) for row in rows_at(block, "lan", "interfaces")),
         *((row, read_routed) for row in rows_at(block, "routedInterfaces")),
@@ -40,7 +40,7 @@ def read_ports(
         port = row.get("name")
         label = f"models.{family} port {port}"
         if not isinstance(port, str) or port not in lan:
-            if not is_unstated(row, unstated_ports(family)):
+            if not is_not_listed(row, not_listed):
                 reason = f"{label}: no {family} port has this name"
                 yield str(port), Unrepresentable(reason)
         elif port in seen:

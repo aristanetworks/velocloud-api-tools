@@ -5,10 +5,11 @@ Take-over row: the profile's switched row for the port, `override: true`, with t
     profile's VLANs and sets `disabled: true`. Only take-over rows are stored, and
     the VCO lays each over the profile's row of its name whatever its `override`.
 Effective ports: the edge's switched rows, then the profile's rows it does not
-    take over; a VLAN row lists the enabled ones that carry its VLAN ID.
+    take over or join to a LAG; a VLAN row lists the enabled ones that carry its
+    VLAN ID.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Literal
 
 from pyvelo.core.json import Json, copy_json, dig, is_dict
@@ -20,6 +21,7 @@ from pyvelo.manage.bindings.helpers import (
     as_object,
     edge_profile_data,
     module_data,
+    named_row,
     override_change,
     rows_at,
     stored_models,
@@ -28,7 +30,11 @@ from pyvelo.manage.bindings.helpers import (
 )
 from pyvelo.manage.bindings.interface_rows import RowContext, read_switched
 from pyvelo.manage.bindings.interfaces_put import ROUTED, SWITCHED, set_switched
-from pyvelo.manage.bindings.override_rows import profile_row, take_over_refusal
+from pyvelo.manage.bindings.override_rows import (
+    hidden_refusal,
+    profile_row,
+    take_over_refusal,
+)
 from pyvelo.manage.bindings.put_helpers import edge_family_of
 from pyvelo.manage.bindings.vlans_get import (
     is_local,
@@ -36,7 +42,8 @@ from pyvelo.manage.bindings.vlans_get import (
     vlan_id_of,
     vlan_names,
 )
-from pyvelo.manage.model.edge_overrides import PortOverride, SwitchedOverride
+from pyvelo.manage.model.common import lag_ports
+from pyvelo.manage.model.edge_overrides import Lag, PortOverride, SwitchedOverride
 from pyvelo.manage.model.profile import Disabled, Routed
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 
@@ -54,6 +61,11 @@ def edge_switched_rows(data: dict[str, Json]) -> list[dict[str, Json]]:
 def edge_routed_overrides(data: dict[str, Json]) -> list[dict[str, Json]]:
     """The routed port rows that take over a profile port in an edge's *data*."""
     return [row for row in rows_at(data, *ROUTED) if row.get("override") is True]
+
+
+def lag_member_rows(data: dict[str, Json]) -> list[dict[str, Json]]:
+    """The routed rows of the ports that join a LAG in an edge's *data*."""
+    return [row for row in rows_at(data, *ROUTED) if row.get("slave") is True]
 
 
 def is_access_row(row: Mapping[str, Json] | None) -> bool:
@@ -93,14 +105,18 @@ def capability_refusal(
 
 
 def override_refusal(
-    wire: EdgeWire, family: str, port: str, mode: PortOverride
+    wire: EdgeWire, family: str, port: str, mode: PortOverride | Lag
 ) -> str | None:
     """Why *port* cannot be taken over as *mode*, or None when it can."""
-    stored = "routed" if isinstance(mode, Routed) else mode.mode
-    if reason := capability_refusal(wire, family, port, stored):
+    is_lag = port in lag_ports(family)
+    if not isinstance(mode, Routed) and not is_lag:
+        return capability_refusal(wire, family, port, mode.mode)
+    if reason := capability_refusal(wire, family, port, "routed"):
         return reason
-    made = profile_row(wire, family, port) if isinstance(mode, Routed) else None
-    return None if made is None else take_over_refusal(made)
+    made = profile_row(wire, family, port)
+    if made is None:
+        return "the profile has no routed row for this port"
+    return take_over_refusal(made) or (hidden_refusal(made) if is_lag else None)
 
 
 def port_vlan_names(wire: EdgeWire) -> dict[int, tuple[str, ...]]:
@@ -133,10 +149,10 @@ def put_switched_override(
     row = switched_override_row(made, mode, ids)
 
     _ = given_back_routed(module, port)
-    _ = _rewritten(module, SWITCHED, port, row)
+    _ = rewritten(module, SWITCHED, port, row)
 
 
-def _rewritten(
+def rewritten(
     module: dict[str, Json],
     path: tuple[str, ...],
     port: str,
@@ -162,12 +178,19 @@ def _rewritten(
 
 def given_back_switched(module: dict[str, Json], port: str) -> bool:
     """Drop *port*'s switched row from edge device settings *module*, if it has one."""
-    return _rewritten(module, SWITCHED, port, None)
+    return rewritten(module, SWITCHED, port, None)
 
 
 def given_back_routed(module: dict[str, Json], port: str) -> bool:
     """Drop *port*'s routed row from edge device settings *module*, if it has one."""
-    return _rewritten(module, ROUTED, port, None)
+    return rewritten(module, ROUTED, port, None)
+
+
+def given_back_other(module: dict[str, Json], port: str) -> bool:
+    """Drop *port*'s switched row, or its row as a LAG's member, if it has one."""
+    if named_row(lag_member_rows(as_object(module.get("data"))), port) is not None:
+        return given_back_routed(module, port)
+    return given_back_switched(module, port)
 
 
 def switched_override_row(
@@ -199,11 +222,24 @@ def read_switched_override(
     return override_change(label, row, expected, ()) or mode
 
 
+def _row_names(rows: Iterable[Mapping[str, Json]]) -> frozenset[str]:
+    return frozenset(name for row in rows if isinstance(name := row.get("name"), str))
+
+
+def names_taken_over(data: dict[str, Json]) -> frozenset[str]:
+    """The ports that rows of an edge's *data* take over, a LAG's members among them."""
+    return _row_names((*edge_switched_rows(data), *edge_routed_overrides(data)))
+
+
 def _effective(
-    profile_rows: Sequence[Mapping[str, Json]], edge_rows: Sequence[Mapping[str, Json]]
+    profile_rows: Sequence[Mapping[str, Json]], data: dict[str, Json]
 ) -> list[Mapping[str, Json]]:
-    taken = {name for row in edge_rows if isinstance(name := row.get("name"), str)}
-    return [*edge_rows, *(row for row in profile_rows if row.get("name") not in taken)]
+    own = edge_switched_rows(data)
+    taken = _row_names((*own, *lag_member_rows(data)))
+    return [
+        *own,
+        *(row for row in profile_rows if row.get("name") not in taken),
+    ]
 
 
 def _carrying(ports: Sequence[Mapping[str, Json]], vlan_id: int | None) -> list[str]:
@@ -219,8 +255,8 @@ def _carrying(ports: Sequence[Mapping[str, Json]], vlan_id: int | None) -> list[
 def vlan_ports(wire: EdgeWire, vlan_id: int) -> list[str]:
     """The edge's effective ports that carry *vlan_id*, its own rows first."""
     profile = _profile_switched_rows(wire, edge_family_of(wire))
-    edge = edge_switched_rows(module_data(wire, "deviceSettings"))
-    return _carrying(_effective(profile, edge), vlan_id)
+    data = module_data(wire, "deviceSettings")
+    return _carrying(_effective(profile, data), vlan_id)
 
 
 def profile_vlan_ports(wire: ProfileWire, family: str, vlan_id: int) -> list[str]:
@@ -236,7 +272,7 @@ def reconcile_vlan_ports(wire: EdgeWire, module: dict[str, Json]) -> None:
     profile = _profile_switched_rows(wire, edge_family_of(wire))
 
     data = as_object(module.get("data"))
-    ports = _effective(profile, edge_switched_rows(data))
+    ports = _effective(profile, data)
     for row in rows_at(data, "lan", "networks"):
         carried = _carrying(ports, vlan_id_of(row))
         if set(map(str, as_list(row.get("interfaces")))) != set(carried):

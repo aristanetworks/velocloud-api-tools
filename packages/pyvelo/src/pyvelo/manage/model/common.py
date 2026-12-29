@@ -30,6 +30,7 @@ from pyvelo.wire.families import (
     FAMILIES,
     SUPPORTED_FAMILIES,
     Port,
+    PortType,
     also_stored,
     ignored,
     ports,
@@ -41,8 +42,9 @@ _LONGEST_OBJECT_NAME: Final = 255
 _SHOWN: Final = {"h": 3600, "m": 60, "s": 1}
 _UNITS: Final = {"d": 86400, **_SHOWN}
 _DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
-_LAN_PORTS: Final = frozenset({"wired", "sfp"})
-_STEERING_PORTS: Final = _LAN_PORTS | {"lag"}
+_LAN_PORTS: Final = frozenset[PortType]({"wired", "sfp"})
+_LAG_PORTS: Final = frozenset[PortType]({"lag"})
+_STEERING_PORTS: Final = _LAN_PORTS | _LAG_PORTS
 _DOMAIN_LABEL: Final = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _DOMAIN_LENGTH: Final = 253
 _RANGE_TEXT: Final = re.compile(r"\s*([0-9]+)\s*-\s*([0-9]+)\s*")
@@ -310,19 +312,32 @@ def lan_ports(family: str) -> dict[str, Port]:
     return {p.name: p for p in ports(family) if p.type in _LAN_PORTS}
 
 
+def _ports_of(family: str, types: frozenset[PortType]) -> frozenset[str]:
+    return frozenset(p.name for p in ports(family) if p.type in types)
+
+
+def lag_ports(family: str) -> frozenset[str]:
+    """The LAGs of *family*: ports that join other ports, stated by an edge alone."""
+    return _ports_of(family, _LAG_PORTS)
+
+
+LAG_NAMES: Final = frozenset[str]().union(*map(lag_ports, FAMILIES))
+"""The LAGs of any family."""
+
+
 def steering_ports(family: str) -> frozenset[str]:
     """The ports of *family* that a business policy rule may steer to."""
-    return frozenset(p.name for p in ports(family) if p.type in _STEERING_PORTS)
+    return _ports_of(family, _STEERING_PORTS)
 
 
-def unstated_ports(family: str) -> frozenset[str]:
-    """The ports the VCO stores for *family* that no file names."""
+def ports_not_listed(family: str) -> frozenset[str]:
+    """The ports the VCO stores for *family* that a file's `interfaces` leave out."""
     stored = {p.name for p in ports(family)} | set(also_stored(family))
     return frozenset(stored - lan_ports(family).keys())
 
 
-UNSTATED_PORTS: Final = frozenset[str]().union(*map(unstated_ports, FAMILIES))
-"""The ports no file names, of any family; each family states none of them."""
+PORTS_NOT_LISTED: Final = frozenset[str]().union(*map(ports_not_listed, FAMILIES))
+"""The ports that `interfaces` leave out, of any family; no family lists one."""
 
 
 def port_problems(

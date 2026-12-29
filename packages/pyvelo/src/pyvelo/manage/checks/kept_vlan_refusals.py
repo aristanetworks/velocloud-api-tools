@@ -54,7 +54,7 @@ def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
             settings = stored.value.vlans[vlan]
             ports = profile_vlan_ports(wire, edge.model, settings.vlan_id)
             if isinstance(settings.addressing, PerEdge) and not (
-                edge.port_overrides.keys() >= {*ports}
+                edge.interfaces.keys().isdisjoint(ports)
             ):
                 yield Problem(
                     run.documents.files.get(key),

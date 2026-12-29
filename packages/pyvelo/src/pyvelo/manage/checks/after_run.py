@@ -25,6 +25,7 @@ from pyvelo.manage.flatten import (
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.edge_overrides import LAGS, PORTS_TAKEN_OVER, members_at
 from pyvelo.manage.model.profile import ROUTED_MODES, SWITCHED_MODES
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen, held_in, observed_flat
@@ -40,10 +41,24 @@ from pyvelo.manage.steps import (
 from pyvelo.wire.families import ports
 
 
-def ports_overridden(paths: Iterable[FieldPath]) -> frozenset[str]:
-    """The ports whose override *paths* lie in."""
-    ports = (entry_of(path, ("overrides", "interfaces")) for path in paths)
-    return frozenset(port for port in ports if port is not None)
+def members_in(paths: Iterable[FieldPath]) -> dict[str, FieldPath]:
+    """The ports that *paths* state as members of a LAG, each with its path."""
+    return {
+        path[-1]: path
+        for path in paths
+        if (lag := entry_of(path, LAGS)) and path[:-1] == members_at(lag)
+    }
+
+
+def ports_overridden(paths: Iterable[FieldPath]) -> dict[str, FieldPath]:
+    """The ports that *paths* take over, each with where: LAGs and members too."""
+    paths = tuple(paths)
+    return members_in(paths) | {
+        port: (*at, port)
+        for path in paths
+        for at in PORTS_TAKEN_OVER
+        if (port := entry_of(path, at)) is not None
+    }
 
 
 class PortRow(NamedTuple):
@@ -235,8 +250,11 @@ class AfterRun:
             if source_of(key.kind, binding_field(change.path)) == source
         )
 
-    def changed_port_overrides(self, edge: ResourceKey) -> frozenset[str]:
-        """The ports of *edge* whose override the run states, changes or removes."""
+    def changed_port_overrides(self, edge: ResourceKey) -> dict[str, FieldPath]:
+        """The ports of *edge* whose override the run states, changes or removes.
+
+        Each with where the override lies.
+        """
         return ports_overridden(change.path for change in self.changes(edge))
 
     def settings(self, key: ResourceKey) -> Flat:

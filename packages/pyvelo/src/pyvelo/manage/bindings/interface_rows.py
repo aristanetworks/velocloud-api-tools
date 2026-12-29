@@ -16,7 +16,7 @@ from pyvelo.manage.bindings.helpers import (
     unread_key,
 )
 from pyvelo.manage.flatten import render_value
-from pyvelo.manage.model.common import UNSTATED_PORTS
+from pyvelo.manage.model.common import PORTS_NOT_LISTED
 from pyvelo.manage.model.profile import (
     Access,
     Interface,
@@ -37,7 +37,7 @@ from pyvelo.wire.routed_rows import (
 )
 from pyvelo.wire.row_tables import ROUTED_ROW, made_at, meanings
 
-_UNSTATED_TYPES: Final = frozenset({"wireless", "usb"})
+_TYPES_NOT_LISTED: Final = frozenset({"wireless", "usb"})
 TYPICAL_L2: Final[dict[str, Json]] = {
     "MTU": 1500,
     "autonegotiation": True,
@@ -88,11 +88,11 @@ class _Setting(NamedTuple):
     """What those keys store, with the model's value for it."""
 
 
-def is_unstated(
-    row: Mapping[str, Json], unstated: Collection[str] = UNSTATED_PORTS
+def is_not_listed(
+    row: Mapping[str, Json], not_listed: Collection[str] = PORTS_NOT_LISTED
 ) -> bool:
-    """Whether *row* is of a port that no file names, by its type or *unstated*."""
-    return row.get("type") in _UNSTATED_TYPES or row.get("name") in unstated
+    """Whether *row* is of a port *not_listed* or of a type `interfaces` leave out."""
+    return row.get("type") in _TYPES_NOT_LISTED or row.get("name") in not_listed
 
 
 def _flag(*path: str) -> _Setting:

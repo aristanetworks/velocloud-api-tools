@@ -241,7 +241,7 @@ class _Ports(NamedTuple):
     wan: frozenset[str]
     """The edge's routed wan ports."""
     held: Mapping[str, str]
-    """Why each override port whose role cannot be told is held."""
+    """Why each LAG, and each override port whose role cannot be told, is held."""
 
 
 def _held_roles(wire: EdgeWire, held: Mapping[str, str]) -> dict[str, Read[PortRole]]:
@@ -261,11 +261,16 @@ def _wan_ports(lan: EdgeLan) -> Read[_Ports]:
     if isinstance(overrides, Unrepresentable):
         return overrides
     taken = by_key(overrides)
-    routed = effective_routed(ports, taken.value)
+    lags = lan.lags
+    if isinstance(lags, Unrepresentable):
+        return lags
+    joined = by_key(lags)
+    routed = effective_routed(ports, taken.value, joined.value)
     held = by_key(_held_roles(lan.wire, taken.held))
     roles = {port: mode.mode for port, mode in routed.items()} | held.value
     return _Ports(
-        frozenset(port for port, role in roles.items() if role == "wan"), held.held
+        frozenset(port for port, role in roles.items() if role == "wan"),
+        {**held.held, **joined.held},
     )
 
 

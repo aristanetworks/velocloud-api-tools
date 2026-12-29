@@ -17,6 +17,7 @@ type TemplateName = Literal[
     "default_rule_action",
     "edge_routed_first_address",
     "firewall_rule",
+    "lag_member_row",
     "per_edge_vlan_row",
     "routed_lan_port_edge6X0",
     "routed_wan_port_edge6X0",

@@ -28,6 +28,7 @@ from pyvelo.manage.bindings.helpers import (
     override_change,
     rows_at,
     typed,
+    unread_key,
 )
 from pyvelo.manage.bindings.interface_rows import (
     ADDRESSING,
@@ -42,21 +43,23 @@ from pyvelo.manage.bindings.interface_rows import (
 from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
 from pyvelo.manage.flatten import FieldPath, render_value
-from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import (
     AnyRoutedOverride,
     EdgeInterface,
     RoutedLanOverride,
     RoutedWanOverride,
 )
+from pyvelo.manage.model.profile import Disabled
 from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.wire.families import PortType
 from pyvelo.wire.routed_rows import (
+    DEFAULT_LACP,
     EDGE_DHCP,
     IGNORED,
     OVERLAYS,
-    SFP_TYPE,
     TAKE_OVER,
     TAKE_OVER_DROPS,
+    TAKE_OVER_OF,
 )
 from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
@@ -75,12 +78,6 @@ def profile_row(
     """The row of *port* in the profile's *rows* for *family*, if it has one."""
     data = edge_profile_data(wire, "deviceSettings")
     return named_row(rows_at(data, "models", family, *rows), port)
-
-
-def is_sfp(family: str, port: str) -> bool:
-    """Whether *port* of *family* is an SFP port."""
-    found = lan_ports(family).get(port)
-    return found is not None and found.type == "sfp"
 
 
 def address_row(addressing: dict[str, Json], interface: EdgeInterface) -> None:
@@ -154,27 +151,40 @@ def _keep_edge_local(
             target[key] = copy_json(source[key])
 
 
+def _taken_over(made: Mapping[str, Json], *, of: PortType) -> dict[str, Json]:
+    """Profile row *made* with the keys that every take-over adds and drops."""
+    row = copy_json(dict(made))
+    fill_absent(row, TAKE_OVER)
+    fill_absent(row, TAKE_OVER_OF.get(of, {}))
+    *parent, dropped = TAKE_OVER_DROPS
+    if is_dict(under := dig(row, *parent)):
+        under.pop(dropped, None)
+    return row | {"override": True, "disabled": False}
+
+
+def disabled_row(
+    made: Mapping[str, Json], *, of: PortType, stored: Mapping[str, Json]
+) -> dict[str, Json]:
+    """The row that takes profile row *made* over to disable it, over edge *stored*."""
+    row = _taken_over(made, of=of) | {"disabled": True}
+    _keep_edge_local(row, stored, given_back=False)
+    return row
+
+
 def override_row(
     made: Mapping[str, Json],
     port: AnyRoutedOverride,
     segment_id: int,
     *,
-    sfp: bool,
+    of: PortType,
     stored: Mapping[str, Json],
 ) -> dict[str, Json]:
     """The take-over row of profile row *made* stating *port*, over edge *stored*."""
-    row = copy_json(dict(made))
-    fill_absent(row, TAKE_OVER)
-    if sfp:
-        fill_absent(row, SFP_TYPE)
-    *parent, dropped = TAKE_OVER_DROPS
-    if is_dict(under := dig(row, *parent)):
-        under.pop(dropped, None)
+    row = _taken_over(made, of=of)
     own_dhcp = "dhcpServer" in stored
     if not own_dhcp and port.address is not None:
         fill_absent(row, stamped("edge_routed_first_address"))
     row |= {
-        "override": True,
         "segmentId": segment_id,
         "wanOverlay": wire_overlay(port),
     }
@@ -217,7 +227,52 @@ def take_over_refusal(row: Mapping[str, Json]) -> str | None:
         return f"a VLAN tag (vlanId {render_value(tag)}) {NOT_YET}"
     if row.get("subinterfaces"):
         return f"a port with subinterfaces {NOT_YET}"
+    if "lacp" in row and not same_json(row["lacp"], DEFAULT_LACP):
+        return f"a LAG with LACP settings of its own {NOT_YET}"
     return None
+
+
+def hidden_refusal(made: Mapping[str, Json]) -> str | None:
+    """Why the row *made* of a port that a profile does not show cannot be taken over.
+
+    A take-over copies every key of it, and no profile states those not read.
+    """
+    problem = unread_key(
+        "its row in the profile", meanings(made, ROUTED_ROW), ROUTED_ROW
+    )
+    return None if problem is None else problem.reason
+
+
+def _takes_over(
+    label: str, row: Mapping[str, Json], made: Mapping[str, Json] | None
+) -> Read[Mapping[str, Json]]:
+    """Profile row *made* that edge row *row* takes over, or why it cannot be read."""
+    if made is None:
+        return Unrepresentable(f"{label}: the profile has no routed row for this port")
+    if reason := take_over_refusal(row):
+        return Unrepresentable(f"{label}: {reason}")
+    return made
+
+
+def read_disabled(
+    label: str,
+    row: Mapping[str, Json],
+    made: Mapping[str, Json] | None,
+    *,
+    of: PortType,
+) -> Read[Disabled]:
+    """Edge row *row*, which takes profile row *made* over to disable it, or why not."""
+    profile = _takes_over(label, row, made)
+    if isinstance(profile, Unrepresentable):
+        return profile
+    expected = disabled_row(profile, of=of, stored=row)
+    return override_change(
+        f"{label}, disabled with settings of its own",
+        row,
+        expected,
+        ROUTED_ROW,
+        ignored=IGNORED,
+    ) or Disabled(mode="disabled")
 
 
 def read_override(
@@ -226,13 +281,12 @@ def read_override(
     made: Mapping[str, Json] | None,
     segments: Mapping[int, str],
     *,
-    sfp: bool,
+    of: PortType,
 ) -> Read[AnyRoutedOverride]:
     """Edge row *row*, which takes over profile row *made*, or why not."""
-    if made is None:
-        return Unrepresentable(f"{label}: the profile has no routed row for this port")
-    if reason := take_over_refusal(row):
-        return Unrepresentable(f"{label}: {reason}")
+    profile = _takes_over(label, row, made)
+    if isinstance(profile, Unrepresentable):
+        return profile
     meant = meanings(row, ROUTED_ROW)
     addressing = as_object(meant.get("addressing"))
     static = ADDRESSING.get(addressing.get("type")) == "static"
@@ -256,10 +310,10 @@ def read_override(
     segment_id = whole(meant["segmentId"]) if port.mode == "lan" else None
     try:
         expected = override_row(
-            made,
+            profile,
             port,
             WAN_SEGMENT_ID if segment_id is None else segment_id,
-            sfp=sfp,
+            of=of,
             stored=row,
         )
     except PutError as error:

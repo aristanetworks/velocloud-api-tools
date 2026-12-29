@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from pyvelo.manage.model.common import UNSTATED_PORTS, lan_ports
+from pyvelo.manage.model.common import PORTS_NOT_LISTED, lan_ports
 from pyvelo.wire.families import (
     FAMILIES,
     Port,
@@ -90,8 +90,8 @@ def test_an_unknown_family_has_no_ports() -> None:
         _ = ports("edge9x9")
 
 
-def test_no_family_states_a_port_that_another_leaves_unstated() -> None:
-    assert not UNSTATED_PORTS & {port for f in FAMILIES for port in lan_ports(f)}
+def test_no_family_lists_a_port_that_another_leaves_out() -> None:
+    assert not PORTS_NOT_LISTED & {port for f in FAMILIES for port in lan_ports(f)}
 
 
 def test_a_port_only_stored_in_a_block_is_no_port_of_the_family() -> None:

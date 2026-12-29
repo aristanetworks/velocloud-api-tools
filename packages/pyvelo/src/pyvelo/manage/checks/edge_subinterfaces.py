@@ -110,11 +110,11 @@ def override_subinterface_problems(
         if edge is None:
             continue
         own_by_port = _own_subinterfaces(edge, on_overridden_ports=True)
-        for port in sorted(after.changed_port_overrides(key)):
+        for port, at in sorted(after.changed_port_overrides(key).items()):
             if own := own_by_port.get(port):
                 yield Problem(
                     documents.files.get(key),
-                    render_path(("overrides", "interfaces", port)),
+                    render_path(at),
                     _would_delete(f"writing the override of {port}", own),
                 )
 

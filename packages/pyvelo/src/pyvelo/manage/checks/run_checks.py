@@ -29,7 +29,7 @@ def _profile_problems(run: ProposedRun) -> Iterator[Problem]:
 
 
 CHECKS: Final[tuple[Check, ...]] = (
-    reads_nothing(lambda run: port_take_over_problems(run.documents, run.snapshot)),
+    reads_nothing(port_take_over_problems),
     reads_nothing(port_use_problems),
     reads_nothing(_profile_problems),
     reads_nothing(

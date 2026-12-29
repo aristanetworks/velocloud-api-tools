@@ -34,6 +34,7 @@ from pyvelo.manage.plan import render_plan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.selection import Named, SelectionRefused
 from pyvelo.manage.state_files import opened_store
+from pyvelo.manage.state_text import leaves_of
 from schedule_documents import DOCS, retiring
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import (
@@ -247,6 +248,11 @@ async def test_adopting_a_port_whose_file_changed_side_states_no_setting_of_that
     port = file["overrides"]["interfaces"]["GE3"]
     assert port["mode"] == "wan"
     assert "segment" not in port
+
+
+def test_the_state_of_a_kind_of_port_that_is_no_lag_is_kept() -> None:
+    line = {"overrides.interfaces.CELL1.mode": "wan"}
+    assert leaves_of(line) == {("overrides", "interfaces", "CELL1", "mode"): "wan"}
 
 
 async def test_an_edit_beside_a_port_recorded_earlier_is_written_alone(

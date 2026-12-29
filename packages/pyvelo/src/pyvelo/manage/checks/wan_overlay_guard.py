@@ -19,8 +19,8 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.core.filters import F, Filter
 from pyvelo.core.json import Json, is_dict
-from pyvelo.manage.bindings.base import Unrepresentable
-from pyvelo.manage.bindings.edge_interfaces_get import override_ports
+from pyvelo.manage.bindings.helpers import module_data
+from pyvelo.manage.bindings.switched_rows import names_taken_over
 from pyvelo.manage.bindings.wan_links_get import (
     LinkDiscovery,
     link_ports,
@@ -99,7 +99,7 @@ class _Written(NamedTuple):
 def _written(after: AfterRun, name: str) -> _Written:
     key = ResourceKey("Edge", name)
     leaves = after.settings(key).leaves
-    overridden = ports_overridden(leaves)
+    overridden = frozenset(ports_overridden(leaves))
     links: set[str] = set()
     for path in leaves:
         match path:
@@ -109,7 +109,7 @@ def _written(after: AfterRun, name: str) -> _Written:
                 pass
     return _Written(
         overridden,
-        after.changed_port_overrides(key) - overridden,
+        frozenset(after.changed_port_overrides(key)) - overridden,
         frozenset(links) if after.writes(key, ("wan_links",)) else None,
     )
 
@@ -330,11 +330,9 @@ class _Evidence(NamedTuple):
 
 def _evidence(edge: _Reached, wire: EdgeWire | None) -> _Evidence:
     rows = wan_link_rows(wire) if wire is not None else []
-    overrides = override_ports(wire) if wire is not None else {}
-    if isinstance(overrides, Unrepresentable):
-        overrides = {}
+    data = module_data(wire, "deviceSettings") if wire is not None else {}
     return _Evidence(
-        frozenset(overrides.keys() - edge.written.given_back),
+        names_taken_over(data) - edge.written.given_back,
         link_ports(rows, "USER_DEFINED"),
         link_ports(rows, "AUTO_DISCOVERED"),
     )

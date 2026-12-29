@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Final, Literal, NamedTuple, get_args
 
 from pyvelo.core.json import Json
+from pyvelo.wire.families import PortType
 
 type PortRole = Literal["wan", "lan"]
 type WanOverlay = Literal["auto_detected", "user_defined"]
@@ -52,6 +53,12 @@ IGNORED: Final = frozenset({"vnfInsertion"})
 EDGE_DHCP: Final = (("dhcpServer",), ("v6Detail", "dhcpServer"))
 """The edge's own DHCP server and relay settings on a routed row: a write keeps them."""
 LAG_ONLY: Final = frozenset({"lacp", "slaveInterfaces"})
+DEFAULT_LACP: Final[Json] = {
+    "mode": "Active",
+    "sysPriority": 65535,
+    "lacpRate": 0,
+}
+"""The LACP settings of a LAG that nobody has changed, the only ones pyvelo reads."""
 _UNSET_ADDRESSING: Final[Json] = {"interfaceAddress": None, "tagLogicalId": None}
 ROUTED_COMMON: Final[Mapping[str, Json]] = {
     "multicast": MULTICAST_OFF,
@@ -81,5 +88,8 @@ TAKE_OVER: Final[Mapping[str, Json]] = {
 """The keys the take-over adds where the profile's row lacks them."""
 TAKE_OVER_DROPS: Final = ("v6Detail", "clientPrefixDelegation", "tag")
 """The key the take-over removes from the profile's row."""
-SFP_TYPE: Final[Mapping[str, Json]] = {"sfpType": "standard"}
-"""The key the take-over adds to an SFP port's row where it lacks it."""
+TAKE_OVER_OF: Final[Mapping[PortType, Mapping[str, Json]]] = {
+    "sfp": {"sfpType": "standard"},
+    "lag": {"lacp": DEFAULT_LACP},
+}
+"""The keys the take-over adds to a port of one type where the row lacks them."""

@@ -27,12 +27,12 @@ from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.helpers import rows_at
 from pyvelo.manage.bindings.interface_rows import wire_overlay
 from pyvelo.manage.bindings.override_rows import (
-    is_sfp,
     override_row,
     read_override,
 )
 from pyvelo.manage.bindings.puts import EDGE_OVERRIDES_PUT
 from pyvelo.manage.bindings.wan_links_get import WAN_LINKS, read_link
+from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.edge_overrides import (
     AnyRoutedOverride,
@@ -132,17 +132,17 @@ def hub() -> tuple[EdgeWire, Edge]:
 def test_a_ui_take_over_reads_and_is_rebuilt_as_the_ui_wrote_it(
     case: UiTakeover,
 ) -> None:
-    sfp = is_sfp(case["family"], case["port"])
-    found = read_override("port", case["ui"], case["profile"], {}, sfp=sfp)
+    of = lan_ports(case["family"])[case["port"]].type
+    found = read_override("port", case["ui"], case["profile"], {}, of=of)
     assert found == UI_WAN_DHCP
     assert isinstance(found, RoutedOverride)
-    built = override_row(case["profile"], found, -1, sfp=sfp, stored=case["ui"])
+    built = override_row(case["profile"], found, -1, of=of, stored=case["ui"])
     assert built == case["ui"]
 
 
 def test_an_addressed_ui_take_over_reads_and_is_rebuilt() -> None:
     profile, ui = UI_ADDRESSED["profile"], UI_ADDRESSED["ui"]
-    found = read_override("port", ui, profile, {0: "Global Segment"}, sfp=False)
+    found = read_override("port", ui, profile, {0: "Global Segment"}, of="wired")
     assert found == RoutedLanOverride(
         mode="lan",
         addressing="static",
@@ -152,15 +152,15 @@ def test_an_addressed_ui_take_over_reads_and_is_rebuilt() -> None:
         gateway=IPv4Address("192.0.2.5"),
     )
     assert isinstance(found, RoutedOverride)
-    assert override_row(profile, found, 0, sfp=False, stored=ui) == ui
+    assert override_row(profile, found, 0, of="wired", stored=ui) == ui
 
 
 def test_a_ui_user_defined_overlay_reads_and_is_rebuilt_with_its_link() -> None:
     profile, ui = UI_USER_OVERLAY["profile"], UI_USER_OVERLAY["ui"]
-    found = read_override("port", ui, profile, {}, sfp=False)
+    found = read_override("port", ui, profile, {}, of="wired")
     assert found == USER_DEFINED
     assert isinstance(found, RoutedOverride)
-    assert override_row(profile, found, -1, sfp=False, stored=ui) == ui
+    assert override_row(profile, found, -1, of="wired", stored=ui) == ui
     link = read_link(UI_USER_OVERLAY["link"])
     assert not isinstance(link, Unrepresentable)
     assert link[1].interfaces == ("GE3",)
@@ -169,7 +169,7 @@ def test_a_ui_user_defined_overlay_reads_and_is_rebuilt_with_its_link() -> None:
 def test_an_addressed_take_over_with_null_dhcp_options_reads() -> None:
     profile, ui = UI_ADDRESSED["profile"], copy.deepcopy(UI_ADDRESSED["ui"])
     ui["dhcpServer"]["options"] = None
-    found = read_override("port", ui, profile, {0: "Global Segment"}, sfp=False)
+    found = read_override("port", ui, profile, {0: "Global Segment"}, of="wired")
     assert isinstance(found, RoutedOverride)
 
 
@@ -235,7 +235,7 @@ def test_an_override_turned_off_writes_the_profile_row_with_the_edge_address() -
 
 def pppoe_ge5(wire: EdgeWire) -> EdgeWire:
     ui: Row = override_row(
-        profile_routed(wire, "GE5"), UI_WAN_DHCP, -1, sfp=False, stored={}
+        profile_routed(wire, "GE5"), UI_WAN_DHCP, -1, of="wired", stored={}
     )
     ui["addressing"]["type"] = "PPPOE"
 
@@ -312,7 +312,7 @@ def test_the_fill_adds_nothing_to_an_override_row_the_put_builds() -> None:
     assert wire.profile is not None
     profile = completed("deviceSettings", device_settings(wire.profile), fill)
     made = row_named(rows_at(profile, "models", "edge6X0", "routedInterfaces"), "GE3")
-    built = override_row(made, LAN_STATIC, 0, sfp=False, stored={})
+    built = override_row(made, LAN_STATIC, 0, of="wired", stored={})
     as_inherited: dict[str, Json] = {**built, "override": False}
     data: dict[str, Json] = {"routedInterfaces": [as_inherited]}
     assert completed_edge("deviceSettings", data, profile, fill) == data
@@ -574,7 +574,7 @@ def test_an_override_over_a_profile_row_with_unusable_lldp_is_held() -> None:
 def test_a_take_over_of_a_profile_row_with_unusable_lldp_is_not_written() -> None:
     made = with_values(profile_routed(hub()[0], "GE3"), {("l2", "lldp"): True})
     with pytest.raises(PutError) as refused:
-        _ = override_row(made, UI_WAN_DHCP, -1, sfp=False, stored={})
+        _ = override_row(made, UI_WAN_DHCP, -1, of="wired", stored={})
     assert str(refused.value) == UNUSABLE_LLDP
 
 

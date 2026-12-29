@@ -59,7 +59,7 @@ def ui_take_over(fake: FakeVco, state: Path, port: str) -> None:
     made = row_named(spoke_profile_family(fake, state)["routedInterfaces"], port)
     rows = spoke_2_rows(fake, state)
     row = row_named(rows, port)
-    rows[rows.index(row)] = override_row(made, UI_WAN_DHCP, -1, sfp=False, stored=row)
+    rows[rows.index(row)] = override_row(made, UI_WAN_DHCP, -1, of="wired", stored=row)
 
 
 def ui_give_back(fake: FakeVco, state: Path, port: str) -> None:
@@ -343,7 +343,7 @@ async def test_a_wanted_change_under_a_held_port_is_stuck(tmp_path: Path) -> Non
     assert len(writes(fake)) == sent
 
 
-async def test_an_edge_that_takes_a_lag_over_keeps_it_and_its_other_ports_are_written(
+async def test_a_lag_taken_over_in_the_vco_drifts_and_other_ports_are_written(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -351,10 +351,12 @@ async def test_an_edge_that_takes_a_lag_over_keeps_it_and_its_other_ports_are_wr
     lag = copy.deepcopy(row_named(spoke_2_rows(fake, state), "LAG1"))
     docs = overriding_ge3(copy_hub_and_spokes(tmp_path))
     report = await run(fake, docs, state)
-    assert report.ok
+    assert (report.refused, report.stuck) == (None, ())
     assert ge3_row(fake, state)["override"] is True
     assert row_named(spoke_2_rows(fake, state), "LAG1") == lag
-    assert await converged(fake, docs, state)
+    drifted = await lines(fake, docs, state)
+    assert drifted
+    assert all(f"{SPOKE_2_FILE} lags.LAG1" in line for line in drifted)
 
 
 def give_own_subinterface(fake: FakeVco, state: Path, port: str) -> None:
