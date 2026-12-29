@@ -360,6 +360,7 @@ def own_port(port: str) -> str:
 
 
 ON_GUEST: Final = own_port("{mode: access, vlan: guest}")
+GUEST_UNTAGGED: Final = "{mode: trunk, vlans: [corp, guest], untagged: guest}"
 
 
 async def with_own_port(tmp_path: Path, port: str) -> tuple[FakeVco, Path, Path]:
@@ -437,12 +438,105 @@ async def test_two_vlans_swap_their_ids_where_an_edges_own_port_carries_both(
     assert await converged(fake, load(folder), state)
 
 
-@pytest.mark.parametrize("other", ["corp", "voice"])
-async def test_two_vlans_swap_their_ids_as_an_edges_own_port_leaves_one(
-    tmp_path: Path, other: str
+UNTAGGED: Final = (
+    "refused: profiles/ut1-spoke.yaml:vlans.guest.vlan_id: changing the VLAN ID of"
+    " VLAN guest from 20 to 10 is refused while port GE1 of edge ut1-spoke-2 carries"
+    " VLAN ID 20 untagged in the VCO, which would then be VLAN corp; "
+)
+DROP_FIRST: Final = (
+    "have GE1 drop untagged traffic on the edge first, or name corp as its untagged"
+    " VLAN"
+)
+
+
+@pytest.mark.parametrize("after", ["guest", "drop"])
+async def test_the_vlan_id_that_an_edges_own_trunk_carries_untagged_is_not_passed(
+    tmp_path: Path, after: str
 ) -> None:
-    fake, state, folder = await with_own_port(tmp_path, ON_GUEST)
-    edit(folder, SPOKE_2_FILE, "vlan: guest}", f"vlan: {other}}}")
+    fake, state, folder = await with_own_port(tmp_path, own_port(GUEST_UNTAGGED))
+    edit(folder, SPOKE_2_FILE, "untagged: guest", f"untagged: {after}")
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).refused == UNTAGGED + DROP_FIRST
+    assert writes(fake, since) == []
+
+
+async def test_an_edges_own_trunk_names_the_vlan_its_untagged_id_passes_to(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_own_port(tmp_path, own_port(GUEST_UNTAGGED))
+    edit(folder, SPOKE_2_FILE, "untagged: guest", "untagged: corp")
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
+
+
+async def with_disabled_port(
+    tmp_path: Path, on_profile: str
+) -> tuple[FakeVco, Path, Path]:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    edit(folder, SPOKE_FILE, "{mode: access, vlan: corp}", on_profile)
+    edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
+    docs = stated(folder, add=own_port("{mode: disabled}"))
+    assert (await run(fake, docs, state)).ok
+    renumber(folder, corp=20, guest=10)
+    return fake, state, folder
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "{mode: disabled}",
+        GUEST_UNTAGGED.replace("untagged: guest", "untagged: corp"),
+        "{mode: access, vlan: corp}",
+        "{mode: access, vlan: voice}",
+    ],
+)
+@pytest.mark.parametrize("untagged", [True, False])
+async def test_a_vlan_id_is_not_passed_under_a_port_that_an_edge_has_disabled(
+    tmp_path: Path, after: str, *, untagged: bool
+) -> None:
+    on_profile = GUEST_UNTAGGED if untagged else "{mode: access, vlan: guest}"
+    fake, state, folder = await with_disabled_port(tmp_path, on_profile)
+    edit(folder, SPOKE_2_FILE, "{mode: disabled}", after)
+    since = len(fake.calls)
+    refused = (await run(fake, load(folder), state)).refused or ""
+    if untagged:
+        assert refused.startswith(UNTAGGED)
+    assert refused.endswith("give GE1 back on the edge first, which enables it")
+    assert writes(fake, since) == []
+
+
+@pytest.mark.parametrize("after", ["{mode: disabled}", "{mode: access, vlan: voice}"])
+async def test_a_profiles_trunk_names_the_vlan_its_untagged_id_passes_to(
+    tmp_path: Path, after: str
+) -> None:
+    fake, state, folder = await with_disabled_port(tmp_path, GUEST_UNTAGGED)
+    edit(folder, SPOKE_FILE, "untagged: guest", "untagged: corp")
+    edit(folder, SPOKE_2_FILE, "{mode: disabled}", after)
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
+
+
+async def test_two_vlans_swap_their_ids_once_the_edge_gives_its_disabled_port_back(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_disabled_port(tmp_path, GUEST_UNTAGGED)
+    renumber_back(folder)
+    edit(folder, SPOKE_2_FILE, own_port("{mode: disabled}"), "")
+    edit(folder, SPOKE_2_FILE, "  GE2: {}\n", "  GE1: {}\n  GE2: {}\n")
+    assert (await run(fake, load(folder), state)).ok
+    renumber(folder, corp=20, guest=10)
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
+
+
+@pytest.mark.parametrize("other", ["corp", "voice"])
+@pytest.mark.parametrize("before", ["{mode: access, vlan: guest}", GUEST_UNTAGGED])
+async def test_two_vlans_swap_their_ids_as_an_edges_own_port_leaves_one(
+    tmp_path: Path, before: str, other: str
+) -> None:
+    fake, state, folder = await with_own_port(tmp_path, own_port(before))
+    edit(folder, SPOKE_2_FILE, before, f"{{mode: access, vlan: {other}}}")
     assert (await run(fake, load(folder), state)).ok
     assert await converged(fake, load(folder), state)
 
