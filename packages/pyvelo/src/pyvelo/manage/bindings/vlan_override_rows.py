@@ -114,9 +114,9 @@ def taken_over_row(
 def local_base(name: str, vlan_id: int, stored: Mapping[str, Json]) -> dict[str, Json]:
     """The row a local VLAN is built on: a new per-edge row, named, with its ID."""
     row = stamped("per_edge_vlan_row") | {"name": name, "vlanId": vlan_id}
-    v6 = dig(dict(stored), *_LOCAL_V6_PREFIX) if stored else _UI_LOCAL_V6_PREFIX
-    addressing = as_object(dig(row, *_LOCAL_V6_PREFIX[:-1]))
-    addressing[_LOCAL_V6_PREFIX[-1]] = copy_json(v6)
+    *parents, prefix = _LOCAL_V6_PREFIX
+    own = as_object(dig(dict(stored), *parents))
+    as_object(dig(row, *parents))[prefix] = own.get(prefix, _UI_LOCAL_V6_PREFIX)
     return row
 
 

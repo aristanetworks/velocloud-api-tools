@@ -1,7 +1,7 @@
 import copy
 import dataclasses
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from ipaddress import IPv4Interface
 from pathlib import Path
@@ -103,16 +103,54 @@ def put_all(
     return LOCAL_VLANS_PUT.put(wire, local, ctx)
 
 
+def dns_turned[V: VlanOverride](vlans: Mapping[str, V]) -> dict[str, V]:
+    return {
+        name: vlan.model_copy(update={"dns_proxy": not vlan.dns_proxy})
+        for name, vlan in vlans.items()
+    }
+
+
 def rows_by_id(wire: EdgeWire) -> dict[Json, Row]:
     return {row["vlanId"]: row for row in networks(wire)}
 
 
 @pytest.mark.parametrize("case", READ)
-def test_writing_what_a_captured_edge_reads_rebuilds_each_row(case: str) -> None:
+def test_a_setting_changed_and_changed_back_restores_each_captured_row(
+    case: str,
+) -> None:
     wire, names = wire_of(case)
     vlans = readable(EdgeLan(wire, names).addresses)
     _, taken_over, local = READ[case]
-    assert rows_by_id(put_all(wire, vlans, taken_over, local)) == rows_by_id(wire)
+    turned = put_all(wire, vlans, dns_turned(taken_over), dns_turned(local))
+    assert (rows_by_id(turned) != rows_by_id(wire)) is bool(taken_over or local)
+    assert rows_by_id(put_all(turned, vlans, taken_over, local)) == rows_by_id(wire)
+
+
+def test_an_unchanged_vlan_keeps_its_row_while_another_is_written() -> None:
+    wire, names = wire_of(TAKE_OVER)
+    unused: Changes = {("ospf", "area"): 7, ("v6Detail", "advertise"): "kept"}
+    stored = with_vlan_row(with_vlan_row(wire, 20, unused), 40, unused)
+    vlans = readable(EdgeLan(stored, names).addresses)
+    before = rows_by_id(stored)
+    written = rows_by_id(
+        put_all(stored, vlans, dns_turned({"guest": GUEST}), {"cams": CAMS})
+    )
+    assert written[20] != before[20]
+    assert written[40] == before[40]
+    written = rows_by_id(
+        put_all(stored, vlans, {"guest": GUEST}, dns_turned({"cams": CAMS}))
+    )
+    assert written[20] == before[20]
+    assert written[40] != before[40]
+
+
+def test_an_edges_own_vlan_without_an_ipv6_block_gets_a_new_vlans_prefix() -> None:
+    wire, names = wire_of(TAKE_OVER)
+    stored = with_vlan_row(wire, 40, {("v6Detail",): ABSENT})
+    vlans = readable(EdgeLan(stored, names).addresses)
+    written = put_all(stored, vlans, {"guest": GUEST}, dns_turned({"cams": CAMS}))
+    v6 = rows_by_id(written)[40]["v6Detail"]
+    assert v6["addressing"]["cidrPrefix"] == 64
 
 
 def test_a_take_over_writes_the_row_the_api_stored() -> None:

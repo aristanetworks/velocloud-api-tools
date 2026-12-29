@@ -243,6 +243,33 @@ def test_a_held_override_is_left_as_it_is_while_another_port_is_written() -> Non
     assert edge_in(read_back(after)).port_overrides == {"GE3": LAN_STATIC}
 
 
+def test_an_unchanged_override_keeps_its_row_while_another_port_is_written() -> None:
+    wire, edge = hub()
+    value = taking_over(edge, GE3=LAN_STATIC)
+    unused: Changes = {
+        ("l2", "speed"): "1G",
+        ("l2", "losDetection"): False,
+        ("rpf",): "LOOSE",
+        ("v6Detail", "natDirect"): "kept",
+    }
+
+    def as_the_ui_left_it(modules: Row) -> None:
+        row = routed_in(modules, "GE3")
+        row |= with_values(row, unused)
+
+    stored = edited(written_at(STAGE, wire, value), as_the_ui_left_it)
+    assert edge_in(read_back(stored)) == value
+    moved = EdgeInterface(
+        address=IPv4Interface("192.0.2.130/30"), gateway=IPv4Address("192.0.2.129")
+    )
+    interfaces = {**value.interfaces, "GE4": moved}
+    after = written_at(
+        STAGE, stored, value.model_copy(update={"interfaces": interfaces})
+    )
+    assert routed(after, "GE4")["addressing"]["cidrIp"] == "192.0.2.130"
+    assert routed(after, "GE3") == routed(stored, "GE3")
+
+
 def test_a_static_override_needs_its_address_to_read() -> None:
     wire, edge = hub()
     after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
