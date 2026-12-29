@@ -81,9 +81,13 @@ def save_token(
             progress.done(result, old)
     except KeyboardInterrupt:
         # A second Ctrl-C stops the save anywhere; the first one only asks to stop.
-        file.read_again()
-        if file.tokens.kept_for(host) == kept:
-            progress.done(result, old)
+        try:
+            file.read_again()
+        except (TokenFileError, KeyboardInterrupt):
+            progress.may_be_saved(old)
+        else:
+            if file.tokens.kept_for(host) == kept:
+                progress.done(result, old)
         raise
     if failure is not None:
         raise CommandEndedError(NOT_DONE if in_place else 1, str(failure))

@@ -97,13 +97,21 @@ class _CreationProgress(Progress):
     def lines(self) -> list[str]:
         lines: list[str] = []
         if self.revoked is not None:
-            lines.append(f'the new token "{printable(self.revoked)}" was revoked')
+            lines.append(f"{self.new_token} was revoked")
         if self.unused is not None:
             lines.append(
-                f'the new token "{printable(self.unused.name)}" may be in the VCO,'
-                f" and is not saved: {self.by_hand()}"
+                f"{self.new_token} may be in the VCO, and is not saved:"
+                f" {self.by_hand()}"
             )
         return [*lines, *super().lines()]
+
+    @property
+    @override
+    def new_token(self) -> str:
+        name = self.revoked if self.unused is None else self.unused.name
+        return (
+            super().new_token if name is None else f'the new token "{printable(name)}"'
+        )
 
     @property
     @override

@@ -45,6 +45,7 @@ from token_vco import (
     LevelName,
     Token,
     TokenVco,
+    leaked,
 )
 
 if TYPE_CHECKING:
@@ -91,6 +92,8 @@ class Commands:
         self.secrets = [PASSWORD, COOKIE_START, PASSWORD_HASH, SALT]
         self.shown: list[str] = []
         self.printed: str | None = None
+        self.child = 0
+        self.piped = PASSWORD.encode()
         self._capsys = capsys
         self._monkeypatch = monkeypatch
         monkeypatch.setattr(getpass, "getpass", self._typed)
@@ -143,29 +146,36 @@ class Commands:
         trusting = ["--trust-certificate", accepted] if accepted else []
         return self.run("add", self.host, *trusting, *words)
 
-    def process(self, redirected: str, *words: str) -> Ran:
+    def process(self, redirected: str, *words: str, before: str = "") -> Ran:
         return self.command(
             redirected,
             *("create", self.host, "--username", USER, "--operator"),
             *("--password-stdin", "--trust-certificate", self.trusted, *words),
+            before=before,
         )
 
     def command(
-        self, redirected: str, *words: str, stdout: int = subprocess.PIPE
+        self,
+        redirected: str,
+        *words: str,
+        before: str = "",
+        stdout: int = subprocess.PIPE,
     ) -> Ran:
-        done = subprocess.run(  # noqa: S603  # the command itself, with invented values
+        with subprocess.Popen(  # noqa: S603  # the command itself, with invented values
             [  # each system keeps sh elsewhere
-                *("sh", "-c", f'exec "$@" {redirected}', "sh"),
+                *("sh", "-c", f'{before} exec "$@" {redirected}', "sh"),
                 *(sys.executable, "-m", "pyvelo.manage", "token", *words),
             ],
-            check=False,
+            stdin=subprocess.PIPE,
             stdout=stdout,
             stderr=subprocess.PIPE,
-            input=PASSWORD.encode(),
-            timeout=3 * LIMIT,
-        )
-        out = (done.stdout or b"").decode()
-        ran = Ran(done.returncode, out, done.stderr.decode())
+        ) as child:
+            self.child = child.pid
+            try:
+                out, err = child.communicate(self.piped, timeout=3 * LIMIT)
+            finally:
+                child.kill()
+        ran = Ran(child.returncode, (out or b"").decode(), err.decode())
         self.shown += ran[1:]
         return ran
 
@@ -225,7 +235,7 @@ class Commands:
             assert text.count(self.printed) == 1
             text = text.replace(self.printed, "")
         values = [value for one in self.vco.tokens.values() for value in one.values]
-        assert not [secret for secret in (*self.secrets, *values) if secret in text]
+        assert not leaked(text, *self.secrets, *values)
 
     @property
     def new(self) -> Token:
@@ -257,12 +267,16 @@ def signers_of_revokes(commands: Commands) -> list[tuple[str | None, Json]]:
     ]
 
 
-def stopped_in_the_save(monkeypatch: pytest.MonkeyPatch, *, replaced: bool) -> None:
+def stopped_in_the_save(
+    monkeypatch: pytest.MonkeyPatch, *, replaced: bool, readable: bool = True
+) -> None:
     replace = os.replace
 
     def stopped(source: str, target: Path) -> None:
         if replaced:
             replace(source, target)
+        if not readable:
+            target.chmod(0o644)
         interrupt()
         interrupt()
 

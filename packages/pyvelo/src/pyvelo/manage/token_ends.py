@@ -1,10 +1,12 @@
 """How a token command ends: what it did, told in lines, and its exit status."""
 
 import asyncio
+import signal
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 
-from pyvelo.manage.exit_codes import INTERRUPTED, NOT_DONE
+from pyvelo.manage.ending_signals import ending_like_ctrl_c
+from pyvelo.manage.exit_codes import NOT_DONE, STOPPED
 from pyvelo.manage.token_common import (
     VCO_FAILURES,
     CommandEndedError,
@@ -53,6 +55,15 @@ class Progress:
         self.result = result
         self.replaced = old
 
+    def may_be_saved(self, old: SavedToken | None) -> None:
+        """Keep that nobody knows whether the token is saved, in the place of *old*."""
+        self.done(f"{self.new_token} may be saved: see token list", old)
+
+    @property
+    def new_token(self) -> str:
+        """The token of this command, as a line names it."""
+        return "the new token"
+
     def by_hand(self) -> str:
         """What the user does about the token that is left."""
         by_hand = "revoke it in the VCO's web interface"
@@ -78,13 +89,19 @@ def carried_out(
 
     With *only_notes* nothing is told on standard output.
     """
+    with ending_like_ctrl_c() as came:
+        try:
+            return _told_end(work, progress, only_notes=only_notes)
+        except KeyboardInterrupt:
+            done = "\n".join(progress.lines() or [progress.nothing])
+            note(f"stopped: {done}\n")
+            return STOPPED + (came[0] if came else signal.SIGINT)
+
+
+def _told_end(work: Callable[[], None], progress: Progress, *, only_notes: bool) -> int:
     status, lines = 0, list[str]()
     try:
         work()
-    except KeyboardInterrupt:
-        done = "\n".join(progress.lines() or [progress.nothing])
-        note(f"stopped: {done}\n")
-        return INTERRUPTED
     except CommandEndedError as ended:
         status, lines = ended.status, [str(ended)]
     except (LoginRefused, TokenFileError) as error:

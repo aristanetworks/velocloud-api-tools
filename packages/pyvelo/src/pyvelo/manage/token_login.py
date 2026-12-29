@@ -23,6 +23,7 @@ from pyvelo.manage.token_calls import (
     connection_error,
     seen_through,
 )
+from pyvelo.manage.token_common import printable
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,10 @@ _SESSION_COOKIE: Final = "velocloud.session"
 
 @final
 class _WireLog:
-    """Keeps httpcore2 from logging, at DEBUG, the headers that carry the cookie."""
+    """Keeps httpcore2 from logging, at DEBUG, the headers that carry the cookie.
+
+    A level that is set on a logger below `httpcore2` is not touched.
+    """
 
     def __init__(self) -> None:
         self._logger = logging.getLogger("httpcore2")
@@ -153,7 +157,11 @@ async def _log_in(
             else "An operator's user logs in with --operator."
         )
         message = dig(error, "message")
-        told = message if isinstance(message, str) else "The VCO refused the login"
+        told = (
+            printable(message)
+            if isinstance(message, str)
+            else "The VCO refused the login"
+        )
         raise LoginRefused(f"{told}. {advice}")
     if not _has_session(client):
         raise LoginRefused(

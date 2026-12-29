@@ -22,8 +22,9 @@ from pyvelo.client.certificates import (
     same_fingerprint,
     untrusted_certificate,
 )
-from pyvelo.client.exceptions import VcoHttpError
+from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.core.errors import VcoError
+from pyvelo.core.json import Json
 from pyvelo.manage.exit_codes import REFUSED
 from pyvelo.manage.token_calls import CertificateCheck, UnreadableAnswerError
 from pyvelo.manage.token_file import (
@@ -37,6 +38,8 @@ _LONGEST_SECRET: Final = 4096
 _HOST: Final = re.compile(r"([a-z0-9._-]+|\[[0-9a-f:.]+\])(:[0-9]+)?")
 _DEFAULT_PORT: Final = 443
 _LAST_PORT: Final = 65535
+_LONGEST_NAME: Final = 253
+_LONGEST_LABEL: Final = 63
 
 
 class CommandEndedError(Exception):
@@ -63,14 +66,33 @@ VCO_FAILURES: Final = (
 
 
 def told(error: Exception) -> str:
-    """One of `VCO_FAILURES` as text that quotes no request and no answer."""
+    """One of `VCO_FAILURES` as text that quotes no request, and escapes the VCO's."""
     match error:
         case VcoHttpError():
             return f"the VCO answered with HTTP {error.status_code}"
         case ValidationError():
             return "an answer of the VCO cannot be read"
+        case VcoOperationError():
+            # Built again, because its text has line breaks that are not the VCO's.
+            shown = VcoOperationError(
+                error.operation,
+                printable(error.error),
+                code=error.code,
+                data=_printable_json(error.data),
+            )
+            return str(shown)
         case _:
-            return str(error)
+            return printable(str(error))
+
+
+def _printable_json(value: Json) -> Json:
+    if isinstance(value, str):
+        return printable(value)
+    if isinstance(value, list):
+        return [_printable_json(one) for one in value]
+    if isinstance(value, dict):
+        return {name: _printable_json(one) for name, one in value.items()}
+    return value
 
 
 def printable(name: str) -> str:
@@ -163,7 +185,11 @@ def _vco_host(text: str) -> str:
         url = httpx2.URL()
     name = url.netloc.decode("ascii")
     port = _DEFAULT_PORT if url.port is None else url.port
-    if not _HOST.fullmatch(name) or not 1 <= port <= _LAST_PORT:
+    if (
+        not _HOST.fullmatch(name)
+        or not 1 <= port <= _LAST_PORT
+        or _too_long(url.raw_host.decode("ascii"))
+    ):
         raise refusal(
             "HOST is not the name of a VCO; write it like vco.example.net, or"
             " vco.example.net:8443 when it has a port"
@@ -173,6 +199,12 @@ def _vco_host(text: str) -> str:
             f"HOST is the name of the VCO and nothing else; write it as {name}"
         )
     return name
+
+
+def _too_long(name: str) -> bool:
+    """Whether DNS allows no name like *name*, which is then perhaps an API token."""
+    name = name.removesuffix(".")
+    return len(name) > _LONGEST_NAME or max(map(len, name.split("."))) > _LONGEST_LABEL
 
 
 class SecretKind(NamedTuple):

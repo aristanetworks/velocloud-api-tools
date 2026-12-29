@@ -13,8 +13,10 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 import pytest
+from api_tokens import jwt_with
 from manage_testing import RpcError
 from pyvelo.manage import token_create
 from pyvelo.manage.token_file import (
@@ -63,6 +65,7 @@ from token_vco import (
     Failure,
     LevelName,
     TokenVco,
+    as_json,
 )
 
 DAY_MS: Final = 24 * 60 * 60 * 1000
@@ -768,7 +771,7 @@ def test_ctrl_c_while_the_old_token_is_revoked_tells_what_was_saved(
 def test_ctrl_c_does_not_wait_for_a_revoke_without_an_answer(
     commands: Commands, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
-    monkeypatch.setattr(token_create, "_REVOKE_LIMIT", 0.1, raising=False)
+    monkeypatch.setattr(token_create, "_REVOKE_LIMIT", 0.1)
     ended = threading.Event()
 
     def held() -> None:
@@ -788,6 +791,119 @@ def test_ctrl_c_does_not_wait_for_a_revoke_without_an_answer(
         " no answer in time\n"
     )
     assert commands.vco.sessions == {}
+
+
+FETCH: Final = "network/downloadApiToken"
+
+
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("before", ["", "trap '' INT;"], ids=["", "Ctrl-C ignored"])
+def test_a_signal_that_ends_the_command_leaves_no_token(
+    commands: Commands, stop: signal.Signals, before: str
+) -> None:
+    def send() -> None:
+        os.kill(commands.child, stop)
+
+    commands.at[FETCH] = send
+    # A closed terminal can send its signal twice.
+    commands.at[REVOKE] = send
+    ran = commands.process("", "--name", "mine", before=before)
+    told = f'{STOPPING}stopped: the new token "mine" was revoked\n'
+    assert ran == (128 + stop, "", told)
+    assert commands.live == []
+    assert commands.vco.sessions == {}
+
+
+def test_a_signal_that_was_ignored_stays_ignored(commands: Commands) -> None:
+    commands.at[FETCH] = lambda: os.kill(commands.child, signal.SIGHUP)
+    ran = commands.process("", before="trap '' HUP;")
+    assert ran[::2] == (0, "")
+    assert commands.live == [commands.new]
+
+
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("ignored", [True, False])
+def test_the_former_signal_handlers_are_put_back(
+    commands: Commands, stop: signal.Signals, *, ignored: bool
+) -> None:
+    during: list[object] = []
+    commands.at_prompt = lambda: during.append(signal.getsignal(stop))
+    former = signal.SIG_IGN if ignored else signal.SIG_DFL
+    own = signal.signal(stop, former)
+    try:
+        assert commands.create().status == 0
+        assert signal.getsignal(stop) is former
+    finally:
+        signal.signal(stop, own)
+    assert (during == [former]) is ignored
+
+
+ODD: Final = "odd\x1b[2J\nrefused: ä"
+ODD_SHOWN: Final = "odd\\x1b[2J\\nrefused: ä"
+
+
+@pytest.mark.parametrize(
+    ("method", "old", "shown"),
+    [
+        ("login/operatorLogin", WRONG_LOGIN, f"refused: {ODD_SHOWN}. The user of"),
+        (
+            CREATE,
+            NAME_TAKEN.message,
+            f"refused: {CREATE} failed: {ODD_SHOWN}\n  - Cannot create",
+        ),
+        (
+            CREATE,
+            "Cannot create API token",
+            f"{NAME_TAKEN.message}\n  - {ODD_SHOWN} due to",
+        ),
+    ],
+    ids=["login", "refusal", "details"],
+)
+def test_what_the_vco_says_is_escaped(
+    commands: Commands, method: str, old: str, shown: str
+) -> None:
+    _ = commands.vco.add_token("operator", name="mine")
+    if method != CREATE:
+        commands.typed = "another-password"
+    commands.rewritten[method] = (old.encode(), as_json(ODD).encode())
+    ran = commands.create("--name", "mine")
+    assert ran.status == 3
+    assert shown in ran.out
+
+
+def test_what_the_vco_says_of_a_login_of_no_level_is_escaped(
+    commands: Commands,
+) -> None:
+    method = "enterprise/getEnterprise"
+    commands.vco.failing(method, "refused")
+    commands.rewritten[method] = (REFUSED_ON_PURPOSE.encode(), as_json(ODD).encode())
+    ran = commands.create(level="enterprise")
+    assert ran.status == 3
+    assert ran.out.endswith(f"; {method} failed: {ODD_SHOWN}\n")
+
+
+@pytest.mark.usefixtures("interrupts")
+@pytest.mark.parametrize("replaced", [True, False])
+@pytest.mark.parametrize("has_old", [True, False])
+def test_a_new_token_that_may_be_saved_is_not_revoked(
+    commands: Commands,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    replaced: bool,
+    has_old: bool,
+) -> None:
+    olds = [commands.save_old("operator")] if has_old else []
+    if not has_old:
+        commands.keep(VcoTokens(certificate="invented"))
+    stopped_in_the_save(monkeypatch, replaced=replaced, readable=False)
+    ran = commands.create("--replace", "--name", "mine")
+    assert ran[:2] == (130, "")
+    first, *left = ran.err.removeprefix(STOPPING).splitlines()
+    assert first == 'stopped: the new token "mine" may be saved: see token list'
+    assert [line.partition(",")[0] for line in left] == [
+        f"the old token (ID {old.id_}" for old in olds
+    ]
+    assert commands.live == [*olds, commands.new]
 
 
 def test_ctrl_c_at_the_prompt_sends_nothing(commands: Commands) -> None:
@@ -989,6 +1105,9 @@ def test_a_tokens_file_with_a_mistake_is_refused_first(
         (f"https://user:{PASSWORD}@VCO.example.net:8443/x", "vco.example.net:8443"),
         ("vco.example.net/x", "vco.example.net"),
         ("vco.example.net?x", "vco.example.net"),
+        (f"https://{'a' * 63}.example.net/", f"{'a' * 63}.example.net"),
+        (f"https://{'a.' * 126}a./", f"{'a.' * 126}a."),
+        ("https://[2001:db8::1]:8443/", "[2001:db8::1]:8443"),
     ],
 )
 def test_a_url_is_refused_with_the_name_to_use(
@@ -1007,6 +1126,10 @@ def test_a_url_is_refused_with_the_name_to_use(
 @pytest.mark.parametrize(
     "host",
     [
+        jwt_with({"tokenUuid": str(UUID(int=1))}),
+        f"https://{jwt_with({'tokenUuid': str(UUID(int=1))})}/",
+        f"{'a' * 64}.example.net",
+        f"{'a.' * 126}ab",
         "",
         "vco example",
         f"vco:{PASSWORD}",

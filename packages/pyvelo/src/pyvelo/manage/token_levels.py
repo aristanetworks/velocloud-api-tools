@@ -94,7 +94,8 @@ async def login_level(session: Sender, username: str, *, operator: bool) -> Leve
         user = await session.send(ENTERPRISE_USER_BY_NAME, by_name)
         return _enterprise_level(enterprise, user.id_)
     raise LoginRefused(
-        f"the VCO names no MSP and no enterprise for this login: {msp}; {enterprise}"
+        f"the VCO names no MSP and no enterprise for this login: {told(msp)};"
+        f" {told(enterprise)}"
     )
 
 
@@ -166,14 +167,19 @@ def saved_token(kept: VcoTokens, level: Level) -> SavedToken | None:
 
 
 def with_token(kept: VcoTokens, level: Level, token: SavedToken) -> VcoTokens:
-    """*kept* with *token* as the one of *level*."""
+    """*kept* with *token* as the one of *level*.
+
+    Raises `TypeError` for the token of an operator at another level, and the reverse.
+    """
     match level, token:
         case MspLevel(), OwnedToken():
             return kept.with_owned("msps", level.owner_id, token)
         case EnterpriseLevel(), OwnedToken():
             return kept.with_owned("enterprises", level.owner_id, token)
-        case _:
+        case OperatorLevel(), SavedToken() if not isinstance(token, OwnedToken):
             return kept.with_operator(token)
+        case _:
+            raise TypeError(f"{type(level).__name__} has no {type(token).__name__}")
 
 
 def is_login_of(level: Level, owner: TokenOwner, username: str) -> bool:
@@ -265,7 +271,9 @@ async def revoked(sender: Sender, level: Level, token_id: int) -> Revocation:
             return Revocation(was_dead=True)
         return Revocation(told(error))
     if answer.error or answer.rows != 1:
-        return Revocation(answer.error or "the VCO did not confirm it")
+        return Revocation(
+            printable(answer.error) if answer.error else "the VCO did not confirm it"
+        )
     return Revocation()
 
 

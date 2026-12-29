@@ -48,6 +48,7 @@ from token_vco import (
     Failure,
     LevelName,
     TokenVco,
+    leaked,
 )
 
 DAY_MS: Final = int(timedelta(days=1).total_seconds() * 1000)
@@ -105,7 +106,7 @@ def chain(error: BaseException | None) -> Iterator[BaseException]:
 
 
 def assert_hidden(text: str, *secrets: str) -> None:
-    assert not [secret for secret in secrets if secret in text]
+    assert not leaked(text, *secrets)
 
 
 def assert_tells_nothing(error: BaseException, *secrets: str) -> None:
@@ -113,9 +114,7 @@ def assert_tells_nothing(error: BaseException, *secrets: str) -> None:
     for one in chain(error):
         assert not type(one).__module__.startswith(("httpx2", "pydantic"))
         text += f"{one!r} {vars(one)}"
-    assert not [
-        secret for secret in (PASSWORD, COOKIE_START, *secrets) if secret in text
-    ]
+    assert_hidden(text, PASSWORD, COOKIE_START, *secrets)
 
 
 @contextmanager

@@ -350,6 +350,14 @@ class TokenVco:
         raise NOT_ALLOWED
 
 
+def as_json(text: str) -> str:
+    return json.dumps(text)[1:-1]
+
+
+def leaked(text: str, *secrets: str) -> list[str]:
+    return [one for one in secrets if one in text or as_json(one) in text]
+
+
 def _cookie(request: httpx2.Request) -> str | None:
     name, _, value = request.headers.get("Cookie", "").partition("=")
     return value if name == COOKIE_NAME else None

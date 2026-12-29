@@ -1,6 +1,6 @@
 import getpass
-import json
 import os
+import signal
 import stat
 import warnings
 from datetime import timedelta
@@ -41,6 +41,7 @@ from token_command_helpers import (
 from token_vco import (
     EXPIRED,
     LEVELS,
+    NOT_ALLOWED,
     OWNER_NAMES,
     PASSWORD,
     REFRESHED,
@@ -50,6 +51,7 @@ from token_vco import (
     LevelName,
     Token,
     TokenVco,
+    as_json,
 )
 
 
@@ -519,14 +521,14 @@ def test_ctrl_c_in_the_save_of_add_tells_what_is_in_the_file(
 
 
 def test_names_that_cannot_be_printed_are_escaped(commands: Commands) -> None:
-    def as_json(name: str) -> bytes:
-        return json.dumps(name)[1:-1].encode()
-
     odd, shown = "Zürich\x1b[2J\n株", "Zürich\\x1b[2J\\n株"
     level = LEVELS["enterprise"]
     name, user = OWNER_NAMES["enterprise"], level.username
-    commands.rewritten["enterprise/getEnterprise"] = (name.encode(), as_json(odd))
-    commands.rewritten[level.read_user] = (user.encode(), as_json("e\r@x"))
+    commands.rewritten["enterprise/getEnterprise"] = (
+        name.encode(),
+        as_json(odd).encode(),
+    )
+    commands.rewritten[level.read_user] = (user.encode(), as_json("e\r@x").encode())
     commands.rewritten["enterprise/revokeApiToken"] = (b'"rows":1', b'"rows":0')
     who = f"the enterprise {shown} (e\\r@x)"
     first = commands.add(commands.vco.add_token("enterprise").value)
@@ -543,6 +545,50 @@ def test_names_that_cannot_be_printed_are_escaped(commands: Commands) -> None:
     commands.typed = PASSWORD
     ran = commands.create("--name", "two\nlines")
     assert ran.err.endswith('\nthe new token "two\\nlines" was revoked\n')
+
+
+def test_what_the_vco_says_of_an_added_token_is_escaped(commands: Commands) -> None:
+    odd, shown = as_json("odd\x1b[2J\nä").encode(), "odd\\x1b[2J\\nä"
+    old = commands.save_old("operator")
+    commands.rewritten[REVOKE] = (b'"rows":1', b'"rows":1,"error":"%s"' % odd)
+    ran = commands.add(commands.vco.add_token("operator").value, "--replace")
+    assert ran.status == 5
+    assert ran.out.splitlines()[1].startswith(f"the old token (ID {old.id_}, ")
+    assert ran.out.endswith(f"; the command could not: {shown}\n")
+    token = commands.vco.add_token("enterprise")
+    uuid = token.uuid.encode()
+    commands.rewritten["enterprise/getApiTokens"] = (uuid, uuid.replace(b"0", b"1"))
+    commands.rewritten["network/getApiTokens"] = (NOT_ALLOWED.message.encode(), odd)
+    unknown = commands.add(token.value)
+    assert unknown.status == 3
+    assert f"network: {shown}; " in unknown.out
+
+
+@pytest.mark.usefixtures("interrupts")
+@pytest.mark.parametrize("replaced", [True, False])
+def test_an_added_token_that_may_be_saved_is_told(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, replaced: bool
+) -> None:
+    old = commands.save_old("operator")
+    new = commands.vco.add_token("operator")
+    stopped_in_the_save(monkeypatch, replaced=replaced, readable=False)
+    ran = commands.add(new.value, "--replace")
+    assert ran[:2] == (130, "")
+    first, left = ran.err.splitlines()
+    assert first == "stopped: the new token may be saved: see token list"
+    assert left.startswith(f"the old token (ID {old.id_}, ")
+    assert commands.live == [old, new]
+
+
+def test_a_signal_that_ends_add_saves_nothing(commands: Commands) -> None:
+    commands.piped = commands.vco.add_token("operator").value.encode()
+    commands.at["network/getApiTokens"] = lambda: os.kill(
+        commands.child, signal.SIGTERM
+    )
+    trusting = ("--trust-certificate", commands.trusted)
+    ran = commands.command("", "add", commands.host, "--token-stdin", *trusting)
+    assert ran == (143, "", "stopped: nothing was saved\n")
+    assert not commands.path.exists()
 
 
 @pytest.mark.usefixtures("interrupts")

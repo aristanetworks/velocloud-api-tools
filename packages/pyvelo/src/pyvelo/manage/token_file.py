@@ -58,8 +58,8 @@ type _Moment = Annotated[
     AfterValidator(_utc_second),
     PlainSerializer(datetime.isoformat),
 ]
-type OwnedLevel = Literal["msps", "enterprises"]
-"""A level whose tokens are filed by the ID of the MSP or enterprise."""
+type OwnedSection = Literal["msps", "enterprises"]
+"""A part of the file that has its tokens by the ID of the MSP or enterprise."""
 
 
 class _Entry(BaseModel):
@@ -113,13 +113,13 @@ class VcoTokens(_Entry):
         return self.model_copy(update={"operator": token})
 
     def with_owned(
-        self, level: OwnedLevel, owner_id: int, token: OwnedToken | None
+        self, section: OwnedSection, owner_id: int, token: OwnedToken | None
     ) -> "VcoTokens":
-        """This VCO with *token* as the one of *owner_id* at *level*, or with none."""
-        kept = {"msps": self.msps, "enterprises": self.enterprises}[level]
+        """This VCO with *token* as the one of *owner_id* in *section*, or with none."""
+        kept = {"msps": self.msps, "enterprises": self.enterprises}[section]
         others = {key: value for key, value in kept.items() if key != owner_id}
         changed = others if token is None else {**kept, owner_id: token}
-        return self.model_copy(update={level: changed})
+        return self.model_copy(update={section: changed})
 
 
 class TokenFile(_Entry):
