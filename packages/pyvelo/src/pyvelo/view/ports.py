@@ -15,7 +15,13 @@ from pyvelo.manage.bindings.interface_rows import is_not_listed
 from pyvelo.manage.bindings.interfaces_get import read_ports, row_context
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.model.edge_overrides import PORTS_TAKEN_OVER
-from pyvelo.manage.model.profile import Interface, Routed, RoutedLan, RoutedWan
+from pyvelo.manage.model.profile import (
+    Interface,
+    Routed,
+    RoutedLan,
+    RoutedWan,
+    takes_edge_address,
+)
 from pyvelo.manage.snapshot import edge_record_family
 from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
 from pyvelo.view.layers import Subject
@@ -124,11 +130,12 @@ def _edge_lines(
             yield Line(port, text, whole=False, overridden=True)
         elif port in inherited:
             found = inherited[port]
-            own = _address(row)
+            unread = isinstance(found, Unrepresentable)
+            own = _address(row) if unread or takes_edge_address(found) else ""
             text = "; ".join(
                 [_profile_words(found), *([f"{own} {EDGE}"] if own else [])]
             )
-            yield Line(port, text, whole=not isinstance(found, Unrepresentable))
+            yield Line(port, text, whole=not unread)
         else:
             stated = ", ".join(filter(None, (_address(row), REST_NOT_SHOWN)))
             yield Line(port, f"{stated} {EDGE}", whole=False)

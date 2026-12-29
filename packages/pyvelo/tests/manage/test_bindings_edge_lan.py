@@ -4,6 +4,7 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edge_at, edited
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings import interfaces_get
 from pyvelo.manage.bindings.base import Binding, Names, PerKey, Read, Unrepresentable
 from pyvelo.manage.bindings.edge_lan import EdgeLan
@@ -255,14 +256,19 @@ def test_an_edge_vlan_row_of_another_shape_is_unrepresentable() -> None:
     )
 
 
-def test_an_address_on_a_dhcp_port_is_unrepresentable() -> None:
-    def ge4_named_ge3(data: Any) -> None:
-        row(data["routedInterfaces"], "name", "GE4")["name"] = "GE3"
+@pytest.mark.parametrize("flag", [{}, {"override": False}])
+def test_an_address_left_on_a_dhcp_port_is_no_address(flag: dict[str, Json]) -> None:
+    def addressed_ge3(data: Any) -> None:
+        rows = data["routedInterfaces"]
+        ge3 = row(rows, "name", "GE3")
+        ge3["addressing"] = row(rows, "name", "GE4")["addressing"]
+        ge3.pop("override", None)
+        ge3.update(flag)
 
     found = EdgeLan(
-        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", ge4_named_ge3)
+        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", addressed_ge3)
     ).interfaces
-    assert found == Unrepresentable('port GE3: cidrIp is "192.0.2.2", not null')
+    assert found == {**NO_ADDRESSES, "GE4": HUB_GE4}
 
 
 def test_an_inherited_row_keeps_no_addressing_type_of_its_own() -> None:

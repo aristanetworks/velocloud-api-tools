@@ -30,19 +30,21 @@ from pyvelo.manage.bindings.switched_rows import (
 )
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import EdgeInterface, PortOverride
-from pyvelo.manage.model.profile import Routed
+from pyvelo.manage.model.profile import Routed, takes_edge_address
 from pyvelo.manage.snapshot import EdgeWire
 
 
 def _addressed(row: dict[str, Json], port: str, interface: EdgeInterface) -> None:
+    addressing = row.get("addressing")
+    had_address = bool(as_object(addressing).get("cidrIp"))
     if interface.address is None:
-        if "override" in row and as_object(row.get("addressing")).get("cidrIp"):
+        if had_address:
             raise PutError(f"port {port}: removing its address is not supported yet")
         return
-    if not is_dict(addressing := row.get("addressing")):
+    if not is_dict(addressing):
         raise PutError(f"port {port} has no addressing")
     address_row(addressing, interface)
-    if "override" not in row:
+    if not had_address:
         row["override"] = False
         fill_absent(row, stamped("edge_routed_first_address"))
 
@@ -81,7 +83,7 @@ def inherit_port(
     made = ports.get(port)
     if made is None:
         raise PutError(f"the profile has no port {port}")
-    static = isinstance(made, Routed) and made.addressing == "static"
+    static = takes_edge_address(made)
     if not static and want != EdgeInterface():
         raise PutError(f"port {port}: the profile sets no static address")
     profile = profile_row(wire, family, port)
@@ -97,7 +99,7 @@ def inherit_port(
     if row.get("override") is True:
         replace_row(row, inherited_row(profile, want, stored=row))
         return
-    if not static or ("override" in row and read_port(port, row, made) == want):
+    if not static or read_port(port, row, made) == want:
         return
     _addressed(row, port, want)
 

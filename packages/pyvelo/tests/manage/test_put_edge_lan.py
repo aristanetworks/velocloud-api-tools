@@ -3,6 +3,7 @@ from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
+from fake_vco_ui import ui_drops_override
 from fill_helpers import edge_filled, row_named
 from lab_pair_rows import provisioned
 from lab_pairs import derived_before
@@ -204,6 +205,20 @@ def test_first_address_on_a_copied_row_is_stamped_as_the_ui_did() -> None:
     assert routed(written, "GE4") == routed(hub_1("05-hub-edge-ge4-bgp"), "GE4")
 
 
+def test_first_address_on_a_row_given_back_is_stamped_too() -> None:
+    stage = "04-hub-edge-provisioned"
+
+    def given_back(modules: Any) -> None:
+        rows = modules["deviceSettings"]["data"]["routedInterfaces"]
+        row_named(rows, "GE4")["override"] = False
+
+    wire = edited(hub_1(stage), given_back)
+    ge4 = EdgeInterface(address=IPv4Interface("192.0.2.2/30"))
+    value = interfaces_at(stage, GE4=ge4)
+    written = EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
+    assert routed(written, "GE4") == routed(hub_1("05-hub-edge-ge4-bgp"), "GE4")
+
+
 def test_ports_without_addresses_are_left_as_provisioning_copied() -> None:
     stage = "04-hub-edge-provisioned"
     wire = hub_1(stage)
@@ -214,11 +229,32 @@ def test_ports_without_addresses_are_left_as_provisioning_copied() -> None:
     assert found["routedInterfaces"] == data["routedInterfaces"]
 
 
-def test_removing_an_address_from_an_override_row_is_refused() -> None:
+def without_override(modules: Any) -> None:
+    ui_drops_override(modules["deviceSettings"]["data"]["routedInterfaces"])
+
+
+@pytest.mark.parametrize("ui_saved", [False, True])
+def test_removing_an_address_from_an_inherited_row_is_refused(
+    *, ui_saved: bool
+) -> None:
     stage = "05-hub-edge-ge4-bgp"
     value = interfaces_at(stage, GE4=EdgeInterface())
+    wire = edited(hub_1(stage), without_override) if ui_saved else hub_1(stage)
     with pytest.raises(PutError, match="GE4"):
-        EDGE_INTERFACES_PUT.put(hub_1(stage), value, desired_at(stage))
+        EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
+
+
+def test_a_changed_address_changes_only_the_addressing_of_a_row() -> None:
+    stage = "05-hub-edge-ge4-bgp"
+    wire = edited(hub_1(stage), without_override)
+    value = interfaces_at(
+        stage, GE4=EdgeInterface(address=IPv4Interface("192.0.2.6/30"))
+    )
+    written = EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
+    before, after = routed(wire, "GE4"), routed(written, "GE4")
+    assert after == before | {
+        "addressing": before["addressing"] | {"cidrIp": "192.0.2.6"}
+    }
 
 
 @pytest.mark.parametrize(

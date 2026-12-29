@@ -2,7 +2,7 @@
 
 import functools
 from collections.abc import Iterable, Sequence
-from typing import Final, NamedTuple
+from typing import Any, Final, NamedTuple
 
 from capture_export import EDGE_NAME, PROFILE_NAME, UI_EDIT_STAGES
 from fake_vco_behaviours import INSERT, SETTINGS, NotModelled
@@ -148,3 +148,9 @@ def ui_rename_profile(store: ModuleStore, config_id: int, name: str) -> None:
         )
     version = int(row.get("version") or 0) + 1
     row.update(name=name, modified=_UI_SAVED_AT, version=str(version))
+
+
+def ui_drops_override(routed_rows: Iterable[dict[str, Any]]) -> None:
+    for row in routed_rows:
+        if row.get("override") is False:
+            del row["override"]
