@@ -23,6 +23,7 @@ from pyvelo.manage.compare import FieldChange
 from pyvelo.manage.flatten import FieldPath, Leaves, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, ResourceKey
+from pyvelo.manage.model.edge_overrides import PORT_OVERRIDES
 from pyvelo.manage.model.high_availability import (
     HIGH_AVAILABILITY_FIELD,
     ActiveStandby,
@@ -84,7 +85,7 @@ def _fits_after(
     *inherited* says so for the profile the edge is then on.
     """
     if port in ports_overridden(after):
-        return after.get(("overrides", "interfaces", port, "mode")) == "access"
+        return after.get((*PORT_OVERRIDES, port, "mode")) == "access"
     was_own = port in ports_overridden(before)
     own = None if edge is None or was_own else _own_row_fits(edge, port)
     return inherited if own is None else own

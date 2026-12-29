@@ -6,11 +6,13 @@ from typing import NamedTuple
 
 import pytest
 import yaml
+from pydantic import BaseModel
 from pyvelo.manage.flatten import flatten, under, within
 from pyvelo.manage.load import load_documents
-from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import FirewallMatch
+from pyvelo.manage.model_path import without_tags
 from pyvelo.manage.problems import DocumentError, Problem
 from pyvelo.manage.yaml import load_yaml
 from schedule_documents import DOCS
@@ -102,8 +104,29 @@ def test_another_field_that_is_missing_is_said_to_be_required(root: Path) -> Non
         "GE3: {mode: wan, addressing: dhcp,",
         "GE3: {mode: wan,",
     )
-    location = "models.edge6X0.interfaces.GE3.wan.addressing"
+    location = "models.edge6X0.interfaces.GE3.addressing"
     assert problems_of(root)[0] == Problem(SPOKE, location, "Field required")
+
+
+@pytest.mark.parametrize(
+    ("model", "loc", "path"),
+    [
+        (Edge, "lags.LAG1.lan.address", "lags.LAG1.address"),
+        (Edge, "overrides.interfaces.GE3.wan.rpf", "overrides.interfaces.GE3.rpf"),
+        (Edge, "wan_links.a.bandwidth.manual.up_mbps", "wan_links.a.bandwidth.up_mbps"),
+        (
+            Edge,
+            "wan_links.a.bandwidth.measured.measured",
+            "wan_links.a.bandwidth.measured",
+        ),
+        (Profile, "vlans.v.addressing.shared.address", "vlans.v.addressing.address"),
+        (Profile, "vlans.shared.addressing", "vlans.shared.addressing"),
+    ],
+)
+def test_a_problem_path_names_no_union_member(
+    model: type[BaseModel], loc: str, path: str
+) -> None:
+    assert without_tags(model, tuple(loc.split("."))) == tuple(path.split("."))
 
 
 def test_untagged_off_is_a_string_not_a_boolean() -> None:
@@ -138,7 +161,7 @@ def test_sexagesimal_lease_is_refused(root: Path) -> None:
     edit(root, str(SPOKE), "lease: 4h", "lease: 1:30")
     [problem] = problems_of(root)
     assert problem.file == SPOKE
-    assert problem.location == "vlans.guest.dhcp.server.lease"
+    assert problem.location == "vlans.guest.dhcp.lease"
 
 
 def test_duplicate_key_names_its_line(root: Path) -> None:
@@ -229,7 +252,7 @@ def test_a_lease_the_vco_refuses_is_refused(root: Path) -> None:
     edit(root, str(SPOKE), "lease: 4h", "lease: 2h")
     [problem] = problems_of(root)
     assert (problem.location, problem.message) == (
-        "vlans.guest.dhcp.server.lease",
+        "vlans.guest.dhcp.lease",
         "a lease of 2h is refused by the VCO; write one of 15m, 1h, 4h, 12h, 24h, 168h",
     )
 

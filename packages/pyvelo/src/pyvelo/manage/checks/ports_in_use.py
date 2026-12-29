@@ -101,7 +101,7 @@ def _losses(before: _Ports, after: _Ports) -> Iterator[_Loss]:
     for port, was_wan in before.is_wan.items():
         lost = was_wan and after.is_wan.get(port) is False
         if lost and port not in joining and port not in emptied:
-            at = own.get(port, ("interfaces", port))
+            at = own.get(port, (*OWN_PORTS, port))
             change = f"{port} would be no routed wan port"
             yield _Loss(at, port, change, carries_nothing=False)
 

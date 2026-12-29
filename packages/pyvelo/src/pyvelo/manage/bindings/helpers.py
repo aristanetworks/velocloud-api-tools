@@ -296,9 +296,14 @@ def overrides(label: str, value: Json) -> Unrepresentable | None:
     )
 
 
-def refusal(error: ValidationError) -> str:
-    """The user model's reasons for refusing values, one per problem."""
-    return "; ".join(str(problem) for problem in validation_problems(error, None))
+def refusal(error: ValidationError, annotation: object = object) -> str:
+    """The user model's reasons for refusing a value, one per problem.
+
+    *annotation* is the value's, for its unions; object where it is not known.
+    """
+    return "; ".join(
+        str(problem) for problem in validation_problems(error, None, annotation)
+    )
 
 
 def built[M](label: str, make: Callable[[], M]) -> Read[M]:

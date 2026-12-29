@@ -11,7 +11,13 @@ from typing import Final
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.manage.model.edge_overrides import UNITS_TAKEN_OVER, PortOverride
+from pyvelo.manage.model.edge_overrides import (
+    OWN_PORTS,
+    PORT_OVERRIDES,
+    UNITS_TAKEN_OVER,
+    VLAN_OVERRIDES,
+    PortOverride,
+)
 from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
 from pyvelo.manage.model.vlan import PerEdge, Shared, prefix_length
 from pyvelo.manage.problems import Problem
@@ -68,7 +74,7 @@ def _override_problems(
         if vlan is not None and isinstance(vlan.addressing, Shared):
             yield Problem(
                 file,
-                render_path(("overrides", "vlans", vlan_name)),
+                render_path((*VLAN_OVERRIDES, vlan_name)),
                 f"VLAN {vlan_name} is shared on profile {profile.name};"
                 f" {SHARED_VLAN_OVERRIDE}",
             )
@@ -79,7 +85,7 @@ def _override_problems(
         if inherited is not None and _capability_changed(inherited, override):
             yield Problem(
                 file,
-                render_path(("overrides", "interfaces", port)),
+                render_path((*PORT_OVERRIDES, port)),
                 f"{port} is {inherited.mode} on profile {profile.name}; overriding"
                 f" it as {override.mode} is not supported yet",
             )
@@ -148,7 +154,7 @@ def _edge_changes(
         if was.address is not None and now is not None and now.address is None:
             yield Problem(
                 None,
-                render_path(("interfaces", port, "address")),
+                render_path((*OWN_PORTS, port, "address")),
                 f"{port}: removing an edge interface address is not supported yet",
             )
     if desired.profile == observed.profile:

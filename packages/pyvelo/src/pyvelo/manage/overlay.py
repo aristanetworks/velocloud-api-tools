@@ -26,7 +26,7 @@ from pyvelo.manage.load import field_problems
 from pyvelo.manage.location import Location
 from pyvelo.manage.model import RESOURCES, Resource, segments_of
 from pyvelo.manage.model.common import RENAMED_FROM, FieldProblem
-from pyvelo.manage.model_path import without_tags
+from pyvelo.manage.model_path import annotation_at
 from pyvelo.manage.owned import kept
 from pyvelo.manage.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagged
 from pyvelo.manage.read import field_adapter
@@ -68,8 +68,8 @@ def _checking(model: type[BaseModel], at: FieldPath) -> Generator[None]:
     except ValidationError as error:
         raise UnfitValue(
             tuple(
-                (without_tags(model, (*at, *path)), why)
-                for path, why in field_problems(error)
+                ((*at, *path), why)
+                for path, why in field_problems(error, annotation_at(model, at))
             )
         ) from error
 

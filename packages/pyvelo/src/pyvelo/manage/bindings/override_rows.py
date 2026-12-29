@@ -10,8 +10,8 @@ Inherited row: the profile's row for the port, `override: false`, with the
     take-over added is dropped.
 """
 
-from collections.abc import Mapping
-from ipaddress import IPv4Address
+from collections.abc import Callable, Mapping
+from ipaddress import IPv4Address, IPv4Interface
 from typing import TypedDict
 
 from pyvelo.core.json import Json, copy_json, dig, is_dict, same_json, whole
@@ -35,6 +35,8 @@ from pyvelo.manage.bindings.interface_rows import (
     TYPICAL_ADDRESSING,
     WAN_SEGMENT_ID,
     WIRE_ADDRESSING,
+    StatedPort,
+    port_overlay,
     read_routed_port,
     set_setting,
     wire_overlay,
@@ -57,11 +59,10 @@ from pyvelo.wire.routed_rows import (
     EDGE_DHCP,
     IGNORED,
     OVERLAYS,
-    TAKE_OVER,
-    TAKE_OVER_DROPS,
-    TAKE_OVER_OF,
+    WanOverlay,
 )
 from pyvelo.wire.row_tables import ROUTED_ROW, meanings
+from pyvelo.wire.take_over import TAKE_OVER, TAKE_OVER_DROPS, TAKE_OVER_OF
 
 
 class _Addressing(TypedDict):
@@ -70,6 +71,13 @@ class _Addressing(TypedDict):
     cidrPrefix: int | str | None
     gateway: str | int | None
     netmask: str | None
+
+
+class StatedOverride(StatedPort):
+    """What a routed row that takes over a port states for either side."""
+
+    address: IPv4Interface | None
+    gateway: IPv4Address | None
 
 
 def profile_row(
@@ -275,15 +283,20 @@ def read_disabled(
     ) or Disabled(mode="disabled")
 
 
-def read_override(
+def read_override_as[P: AnyRoutedOverride](  # noqa: PLR0913 (the row, and what it builds)
     label: str,
     row: Mapping[str, Json],
     made: Mapping[str, Json] | None,
     segments: Mapping[int, str],
     *,
     of: PortType,
-) -> Read[AnyRoutedOverride]:
-    """Edge row *row*, which takes over profile row *made*, or why not."""
+    wan: Callable[[WanOverlay, StatedOverride], P],
+    lan: Callable[[str, StatedOverride], P],
+) -> Read[P]:
+    """Edge row *row*, which takes over profile row *made*, as *wan* or *lan* builds it.
+
+    Or why it cannot be read.
+    """
     profile = _takes_over(label, row, made)
     if isinstance(profile, Unrepresentable):
         return profile
@@ -293,17 +306,20 @@ def read_override(
     own = read_address(label, addressing) if static else EdgeInterface()
     if isinstance(own, Unrepresentable):
         return own
-    address, gateway = own.address, own.gateway
+    side = port_overlay(label, meant)
+    if isinstance(side, Unrepresentable):
+        return side
+
+    def with_address(stated: StatedPort) -> StatedOverride:
+        return StatedOverride(address=own.address, gateway=own.gateway, **stated)
+
     port = read_routed_port(
         label,
         meant,
+        side,
         segments,
-        wan=lambda overlay, stated: RoutedWanOverride(
-            mode="wan", overlay=overlay, address=address, gateway=gateway, **stated
-        ),
-        lan=lambda segment, stated: RoutedLanOverride(
-            mode="lan", segment=segment, address=address, gateway=gateway, **stated
-        ),
+        wan=lambda overlay, stated: wan(overlay, with_address(stated)),
+        lan=lambda segment, stated: lan(segment, with_address(stated)),
     )
     if isinstance(port, Unrepresentable):
         return port
@@ -322,4 +338,28 @@ def read_override(
     _options_listed(as_stored)
     return (
         override_change(label, as_stored, expected, ROUTED_ROW, ignored=IGNORED) or port
+    )
+
+
+def read_override(
+    label: str,
+    row: Mapping[str, Json],
+    made: Mapping[str, Json] | None,
+    segments: Mapping[int, str],
+    *,
+    of: PortType,
+) -> Read[AnyRoutedOverride]:
+    """Edge row *row*, which takes over profile row *made*, or why not."""
+    return read_override_as(
+        label,
+        row,
+        made,
+        segments,
+        of=of,
+        wan=lambda overlay, stated: RoutedWanOverride(
+            mode="wan", overlay=overlay, **stated
+        ),
+        lan=lambda segment, stated: RoutedLanOverride(
+            mode="lan", segment=segment, **stated
+        ),
     )

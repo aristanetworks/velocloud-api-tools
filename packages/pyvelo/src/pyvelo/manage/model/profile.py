@@ -209,7 +209,7 @@ type Interface = Annotated[
 ]
 
 SWITCHED_MODES: Final = ("access", "trunk")
-ROUTED_MODES: Final = get_args(PortRole.__value__)
+ROUTED_MODES: Final[tuple[PortRole, ...]] = get_args(PortRole.__value__)
 _MODES: Final[dict[PortMode, tuple[str, ...]]] = {
     "SWITCHED": SWITCHED_MODES,
     "ROUTED": ROUTED_MODES,

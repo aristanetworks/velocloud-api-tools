@@ -35,13 +35,13 @@ from pyvelo.wire.routed_rows import (
     PortOverlay,
     WanOverlay,
 )
-from pyvelo.wire.row_tables import ROUTED_ROW, made_at, meanings
+from pyvelo.wire.row_tables import BLOCK_OFF, ROUTED_ROW, made_at, meanings
 
 _TYPES_NOT_LISTED: Final = frozenset({"wireless", "usb"})
 TYPICAL_L2: Final[dict[str, Json]] = {
     "MTU": 1500,
     "autonegotiation": True,
-    "lldp": {"enabled": False},
+    "lldp": BLOCK_OFF,
 }
 TYPICAL_SWITCHED: Final[dict[str, Json]] = {"cwp": False}
 TYPICAL_ADDRESSING: Final[dict[str, Json]] = {
@@ -286,7 +286,8 @@ def _addressing(label: str, row: Mapping[str, Json]) -> Read[PortAddressing]:
     return kind
 
 
-def _port_overlay(label: str, row: Mapping[str, Json]) -> Read[PortOverlay]:
+def port_overlay(label: str, row: Mapping[str, Json]) -> Read[PortOverlay]:
+    """The role and overlay of routed row *row*, or why they cannot be read."""
     side = PORT_OVERLAYS.get(row.get("wanOverlay"))
     if side is None:
         shown = render_value(row.get("wanOverlay", ABSENT))
@@ -294,9 +295,10 @@ def _port_overlay(label: str, row: Mapping[str, Json]) -> Read[PortOverlay]:
     return side
 
 
-def read_routed_port[P: Routed](
+def read_routed_port[P: Routed](  # noqa: PLR0913 (the row, and what it builds)
     label: str,
     meant: Mapping[str, Json],
+    side: PortOverlay,
     segments: Mapping[int, str],
     *,
     wan: Callable[[WanOverlay, StatedPort], P],
@@ -304,14 +306,12 @@ def read_routed_port[P: Routed](
 ) -> Read[P]:
     """Routed row *meant*, a row's `meanings`, as *wan* or *lan* builds it, or why not.
 
-    They get the port's overlay or segment, and the settings either side states.
+    *side* is its `port_overlay`. *wan* gets the port's overlay and *lan* its segment,
+    both with the settings either side states.
     """
     addressing = _addressing(label, meant)
     if isinstance(addressing, Unrepresentable):
         return addressing
-    side = _port_overlay(label, meant)
-    if isinstance(side, Unrepresentable):
-        return side
     segment_id = whole(meant.get("segmentId"))
     segment = None if segment_id is None else segments.get(segment_id)
     if segment_id is None or (side.role == "lan" and segment is None):
@@ -332,7 +332,7 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     row = typed(label, meant, _Routed)
     if isinstance(row, Unrepresentable):
         return row
-    side = _port_overlay(label, meant)
+    side = port_overlay(label, meant)
     if isinstance(side, Unrepresentable):
         return side
     if problem := (
@@ -344,6 +344,7 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     return read_routed_port(
         label,
         meant,
+        side,
         at.segments,
         wan=lambda overlay, stated: RoutedWan(mode="wan", overlay=overlay, **stated),
         lan=lambda segment, stated: RoutedLan(mode="lan", segment=segment, **stated),

@@ -28,6 +28,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.wire.row_tables import BLOCK_OFF
 
 DIGITS: Final = re.compile(r"[0-9]+")
 TYPICAL: Final[dict[str, Json]] = {
@@ -42,7 +43,6 @@ TYPICAL_DEFAULT_ROUTE: Final[dict[str, Json]] = {
     "enabled": False,
     "defaultRouteFilterIds": ["sameAsOutbound"],
 }
-TYPICAL_OSPF: Final[dict[str, Json]] = {"enabled": False}
 TYPICAL_NEIGHBOR: Final[dict[str, Json]] = {
     "maxHop": "1",
     "defaultRouteFilterIds": ["sameAsOutbound"],
@@ -248,7 +248,7 @@ def _bgp(block: dict[str, Json]) -> Read[Bgp]:
     if problem := (
         expect("BGP", block, {}, TYPICAL)
         or _sub_block_problem(block, "defaultRoute", TYPICAL_DEFAULT_ROUTE)
-        or _sub_block_problem(block, "ospf", TYPICAL_OSPF)
+        or _sub_block_problem(block, "ospf", BLOCK_OFF)
     ):
         return problem
     filters = _filters(block.get("filters"))

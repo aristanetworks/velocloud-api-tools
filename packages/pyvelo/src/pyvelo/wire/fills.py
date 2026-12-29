@@ -27,8 +27,8 @@ from typing import Final, Literal, NamedTuple, TypeIs, get_args
 
 from pyvelo.core.json import Json, copy_json, dig, is_dict, is_list, same_json, whole
 from pyvelo.wire import resource_json
-from pyvelo.wire.routed_rows import LAG_ONLY, ROUTED_COMMON
-from pyvelo.wire.row_tables import ROUTED_ROW, meanings
+from pyvelo.wire.routed_rows import LAG_ONLY
+from pyvelo.wire.take_over import ROUTED_ABSENT, ROUTED_COMMON
 
 type FilledModule = Literal["deviceSettings", "QOS", "firewall"]
 type EdgeModule = Literal["deviceSettings"]
@@ -75,9 +75,8 @@ _ROUTED_KEY: Final = "routed_rows"
 _ROUTED_MODULE: Final = "deviceSettings"
 # GE and SFP rows store a null clientPrefixDelegation where newer rows hold the object.
 _NULL_IS_ABSENT: Final = frozenset({"clientPrefixDelegation"})
-_ROUTED_ABSENT: Final = meanings({}, ROUTED_ROW)
 _ROUTED_KEYS: Final[Mapping[str, Json]] = {
-    key: _ROUTED_ABSENT[key]
+    key: ROUTED_ABSENT[key]
     for key in (*ROUTED_COMMON, "advertise", "underlayAccounting")
 }
 """The keys a UI save adds to a routed row of any role, at what their absence means."""

@@ -98,12 +98,14 @@ def only_choices(model: type[BaseModel]) -> Mapping[str, object]:
     return found
 
 
-def check_value(adapter: TypeAdapter[object], value: object, where: str) -> object:
-    """*value* as *adapter* takes it; refused, naming *where*, when it does not."""
+def check_value(
+    adapter: TypeAdapter[object], value: object, where: str, annotation: object
+) -> object:
+    """*value* as *adapter*, of *annotation*, takes it; refused, naming *where*."""
     try:
         return adapter.validate_python(value)
     except ValidationError as error:
-        problems = "; ".join(map(str, validation_problems(error, None)))
+        problems = "; ".join(map(str, validation_problems(error, None, annotation)))
         raise DraftError(f"{where}: {problems}") from None
 
 

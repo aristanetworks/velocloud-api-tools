@@ -94,7 +94,7 @@ def _parts(
         try:
             parts[field] = field_adapter(kind, field).validate_python(result)
         except ValidationError as error:
-            held[(*at, field)] = refusal(error)
+            held[(*at, field)] = refusal(error, kind.model_fields[field].annotation)
     return parts
 
 
@@ -139,7 +139,7 @@ def _assemble[M: BaseModel](
             whole = {**parts, "segments": segment_parts} if segment_parts else parts
             return kind.model_validate(whole), held
         except ValidationError as error:
-            held[()] = refusal(error)
+            held[()] = refusal(error, kind)
     if segment_kind is not None and segment_parts:
         parts["segments"] = {
             name: segment_kind.model_construct(None, **own)

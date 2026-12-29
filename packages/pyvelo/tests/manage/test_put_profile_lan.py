@@ -342,7 +342,7 @@ LOOSE: Final = source_check("LOOSE", trusted=True)
 DISABLED: Final = source_check("DISABLED", trusted=True)
 SOURCE_CHECKS: Final[dict[str, tuple[Changes, str, Changes]]] = {
     "untrusted loose stays": (UNTRUSTED_LOOSE, "specific", UNTRUSTED_LOOSE),
-    "trusted specific stays": (TRUSTED_SPECIFIC, "specific", TRUSTED_SPECIFIC),
+    "trusted specific loses its trust": (TRUSTED_SPECIFIC, "specific", SPECIFIC),
     "loose stays": (LOOSE, "loose", LOOSE),
     "untrusted loose to loose": (UNTRUSTED_LOOSE, "loose", LOOSE),
     "untrusted loose to disabled": (UNTRUSTED_LOOSE, "disabled", DISABLED),

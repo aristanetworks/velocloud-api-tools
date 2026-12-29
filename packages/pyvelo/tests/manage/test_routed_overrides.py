@@ -650,5 +650,5 @@ def test_a_link_on_a_held_port_with_an_unknown_overlay_holds_the_links() -> None
     held = pppoe_ge5(wire)
     routed(held, "GE5")["wanOverlay"] = "SOMETHING"
     assert links_of(with_link_on(held, "GE5")) == Unrepresentable(
-        "WAN link 'isp-a': port GE5: addressing.type \"PPPOE\" is not supported yet"
+        "WAN link 'isp-a': port GE5: wanOverlay \"SOMETHING\" is not supported yet"
     )

@@ -11,6 +11,7 @@ from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import entry_of, render_path
 from pyvelo.manage.markers import map_keys
 from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.model.edge_overrides import VLAN_OVERRIDES
 from pyvelo.manage.model.vlan import PerEdge
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.schedule_cascade import held_removals
@@ -28,7 +29,7 @@ def _addressed(run: ProposedRun, edge: ResourceKey, profile: str) -> set[str]:
         or seen.value.profile != profile
     ):
         return set()
-    maps = (("vlans",), ("overrides", "vlans"))
+    maps = (("vlans",), VLAN_OVERRIDES)
     held = (entry_of(at, path) for path in maps for at in seen.held)
     return {
         *(vlan for path in maps for vlan in map_keys(seen.value, path)),

@@ -9,7 +9,7 @@ from pyvelo.manage import operations as ops
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.hub_swap import in_two_writes, lost_in_use, without_backhaul
 from pyvelo.manage.load import field_problems
-from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.operations import Refused
 from pyvelo.manage.operations.roles import DisableBackhaul
 from pyvelo.manage.overlay import resource_of
@@ -25,7 +25,7 @@ def _problems(flat: Flat) -> _Problems:
     try:
         _ = resource_of("Profile", flat.leaves)
     except ValidationError as error:
-        found |= dict(field_problems(error))
+        found |= dict(field_problems(error, Profile))
     return found
 
 

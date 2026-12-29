@@ -14,7 +14,7 @@ from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.bindings.interface_rows import is_not_listed
 from pyvelo.manage.bindings.interfaces_get import read_ports, row_context
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
-from pyvelo.manage.model.edge_overrides import PORTS_TAKEN_OVER
+from pyvelo.manage.model.edge_overrides import OWN_PORTS, PORTS_TAKEN_OVER
 from pyvelo.manage.model.profile import (
     Interface,
     Routed,
@@ -153,7 +153,7 @@ def interfaces(subject: Subject) -> Shown:
         *held_under(
             Origin.EDGE,
             subject.edge_reading,
-            ("interfaces",),
+            OWN_PORTS,
             *PORTS_TAKEN_OVER,
         ),
     ]

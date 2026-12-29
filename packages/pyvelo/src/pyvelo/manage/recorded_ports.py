@@ -20,6 +20,7 @@ from pyvelo.manage.compare import (
 )
 from pyvelo.manage.flatten import FieldPath, Flat, Leaves, render_path, within
 from pyvelo.manage.model import Resource
+from pyvelo.manage.model.edge_overrides import PORT_OVERRIDES
 from pyvelo.manage.overlay import resource_of
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import Plan
@@ -42,7 +43,7 @@ def _is_early(port: Value) -> TypeGuard[dict[str, Json]]:
 
 
 def _is_override_role(path: FieldPath) -> bool:
-    return path[:2] == ("overrides", "interfaces") and path[3:] == ("role",)
+    return path[:2] == PORT_OVERRIDES and path[3:] == ("role",)
 
 
 def _without_early_ports(leaves: Leaves) -> Leaves:

@@ -15,6 +15,7 @@ from pyvelo.core.json import Json, is_list
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import as_object, segment_ids
 from pyvelo.manage.bindings.vlans_get import networks, read_vlan, vlan_id_of
+from pyvelo.manage.model.edge_overrides import VLAN_OVERRIDES
 from pyvelo.manage.model.vlan import Shared, Vlan, VlanSettings
 from pyvelo.view.answer import CANNOT_SHOW, Unseen, shown_name
 from pyvelo.view.layers import Subject
@@ -157,7 +158,7 @@ def vlans(subject: Subject) -> Shown:
             subject.edge_reading,
             ("vlans",),
             ("local_vlans",),
-            ("overrides", "vlans"),
+            VLAN_OVERRIDES,
         ),
     ]
     lines = list(_lines(subject, inherited))

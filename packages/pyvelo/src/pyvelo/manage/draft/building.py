@@ -72,7 +72,10 @@ def _by_name(node: Node, path: FieldPath) -> FieldPath:
 
 def _texts(node: Section, error: ValidationError) -> list[str]:
     """Each problem in *error*, naming its setting as a draft's code writes it."""
-    problems = ((_by_name(node, p), message) for p, message in field_problems(error))
+    problems = (
+        (_by_name(node, path), message)
+        for path, message in field_problems(error, node.model)
+    )
     return [
         f"{code_text(node.model, path)}: {message}" if path else message
         for path, message in problems
@@ -138,7 +141,10 @@ def _parts(section: Section) -> dict[str, object]:
             _partly_built(node)
             if node.on and node.partly_read
             else check_value(
-                field_adapter(section.model, name), node.plain(), node.where
+                field_adapter(section.model, name),
+                node.plain(),
+                node.where,
+                section.model.model_fields[name].annotation,
             )
         )
     return parts

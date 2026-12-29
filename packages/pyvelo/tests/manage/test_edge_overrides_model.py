@@ -4,9 +4,9 @@ from typing import Final
 
 import pytest
 import yaml
+from model_problems import problems
 from pydantic import ValidationError
 from pyvelo.core.json import Json
-from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model import Edge
 from pyvelo.manage.model.edge_overrides import RoutedLanOverride, RoutedWanOverride
 from pyvelo.manage.model.edge_vlans import Pool
@@ -25,22 +25,24 @@ WAN_DHCP: Final[dict[str, Json]] = {
 ADDRESS: Final[dict[str, Json]] = {"address": "192.0.2.9/29"}
 
 
-def hub_edge(
+def hub_data(
     overrides: Mapping[str, Mapping[str, Json]], *, keep: bool = False
-) -> Edge:
+) -> dict[str, object]:
     data = yaml.safe_load((HUB_AND_SPOKES / "edges/ut1-hub-1.yaml").read_text())
     if not keep:
         for port in overrides:
             data["interfaces"].pop(port, None)
-    return Edge.model_validate(data | {"overrides": {"interfaces": overrides}})
+    return data | {"overrides": {"interfaces": overrides}}
+
+
+def hub_edge(overrides: Mapping[str, Mapping[str, Json]]) -> Edge:
+    return Edge.model_validate(hub_data(overrides))
 
 
 def refusals(
     overrides: Mapping[str, Mapping[str, Json]], *, keep: bool = False
 ) -> list[str]:
-    with pytest.raises(ValidationError) as caught:
-        _ = hub_edge(overrides, keep=keep)
-    return [str(p) for p in validation_problems(caught.value, None)]
+    return problems(Edge, hub_data(overrides, keep=keep))
 
 
 def test_an_edge_file_without_overrides_overrides_nothing() -> None:
@@ -75,22 +77,22 @@ UNKNOWN_MODE: Final = (
 )
 OUTSIDE_GATEWAY: Final[dict[str, Json]] = {"gateway": "198.51.100.1"}
 REFUSED: Final[list[tuple[Mapping[str, Json], str, str]]] = [
-    (LAN_STATIC, ".lan.address", NEEDS),
-    (LAN_STATIC | {"gateway": "192.0.2.1"}, ".lan.address", NEEDS),
-    (LAN_STATIC | ADDRESS | OUTSIDE_GATEWAY, ".lan.gateway", OUTSIDE),
-    (WAN_DHCP | ADDRESS, ".wan.address", DROP.format("address")),
-    (WAN_DHCP | {"gateway": "192.0.2.1"}, ".wan.gateway", DROP.format("gateway")),
-    (WAN_DHCP | {"segment": "Global Segment"}, ".wan.segment", NOT_A_FIELD),
+    (LAN_STATIC, ".address", NEEDS),
+    (LAN_STATIC | {"gateway": "192.0.2.1"}, ".address", NEEDS),
+    (LAN_STATIC | ADDRESS | OUTSIDE_GATEWAY, ".gateway", OUTSIDE),
+    (WAN_DHCP | ADDRESS, ".address", DROP.format("address")),
+    (WAN_DHCP | {"gateway": "192.0.2.1"}, ".gateway", DROP.format("gateway")),
+    (WAN_DHCP | {"segment": "Global Segment"}, ".segment", NOT_A_FIELD),
     (
         LAN_STATIC | ADDRESS | {"overlay": "user_defined"},
-        ".lan.overlay",
+        ".overlay",
         NOT_A_FIELD,
     ),
     (NO_MODE, "", "Unable to extract tag using discriminator 'mode'"),
     (WAN_DHCP | {"mode": "routed"}, "", UNKNOWN_MODE),
     (
         {"mode": "trunk", "vlans": ["corp"], "untagged": "guest"},
-        ".trunk.untagged",
+        ".untagged",
         "'guest' is not one of the trunk's vlans; write drop or one of corp",
     ),
 ]
@@ -139,15 +141,13 @@ def test_an_override_port_the_model_lacks_is_refused() -> None:
     assert problem.startswith("interfaces: unknown GE9;")
 
 
-def spoke_edge(extra: Mapping[str, Json]) -> Edge:
+def spoke_data(extra: Mapping[str, Json]) -> dict[str, object]:
     data = yaml.safe_load((HUB_AND_SPOKES / "edges/ut1-spoke-2.yaml").read_text())
-    return Edge.model_validate(data | extra)
+    return data | extra
 
 
 def spoke_refusals(extra: Mapping[str, Json]) -> list[str]:
-    with pytest.raises(ValidationError) as caught:
-        _ = spoke_edge(extra)
-    return [str(p) for p in validation_problems(caught.value, None)]
+    return problems(Edge, spoke_data(extra))
 
 
 CAMS: Final[dict[str, Json]] = {
@@ -205,11 +205,11 @@ FIXED_9: Final[list[Json]] = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9
                     }
                 }
             },
-            f"overrides.vlans.guest.dhcp.server.lease: {LEASE_REFUSED}",
+            f"overrides.vlans.guest.dhcp.lease: {LEASE_REFUSED}",
         ),
         (
             {"local_vlans": {"cams": CAMS | {"dhcp": TWO_HOURS}}},
-            f"local_vlans.cams.dhcp.server.lease: {LEASE_REFUSED}",
+            f"local_vlans.cams.dhcp.lease: {LEASE_REFUSED}",
         ),
     ],
 )
@@ -222,14 +222,16 @@ def test_an_edge_vlan_stated_wrongly_is_refused(
 
 def test_an_edge_states_its_vlans_whole_with_any_prefix_and_pool() -> None:
     pool: dict[str, Json] = {"start": 10, "size": 20}
-    edge = spoke_edge(
-        {
-            "vlans": {"corp": {"address": "10.2.10.1/25", "pool": pool}},
-            "overrides": {
-                "vlans": {"guest": {"address": "10.2.20.1/25", "advertise": True}}
-            },
-            "local_vlans": {"cams": CAMS},
-        }
+    edge = Edge.model_validate(
+        spoke_data(
+            {
+                "vlans": {"corp": {"address": "10.2.10.1/25", "pool": pool}},
+                "overrides": {
+                    "vlans": {"guest": {"address": "10.2.20.1/25", "advertise": True}}
+                },
+                "local_vlans": {"cams": CAMS},
+            }
+        )
     )
     assert edge.vlans["corp"].pool == Pool(start=10, size=20)
     assert edge.vlan_overrides["guest"].address == IPv4Interface("10.2.20.1/25")

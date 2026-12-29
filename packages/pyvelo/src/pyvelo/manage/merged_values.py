@@ -20,6 +20,7 @@ from pyvelo.manage.flatten import (
 )
 from pyvelo.manage.model import RESOURCES, Edge, Resource, ResourceKey
 from pyvelo.manage.model.common import FieldProblem
+from pyvelo.manage.model.edge_overrides import OWN_PORTS
 from pyvelo.manage.model_path import known_steps
 from pyvelo.manage.operations.change import AssignProfile
 from pyvelo.manage.overlay import UnfitValue, written
@@ -56,7 +57,7 @@ def _refreshed(change: FieldPath) -> tuple[FieldPath, ...]:
     """What the VCO may rewrite on an edge when its profile's field *change* does."""
     match change:
         case ("models", _, "interfaces", port, *_):
-            inherited: FieldPath = ("interfaces", port)
+            inherited: FieldPath = (*OWN_PORTS, port)
         case _:
             inherited = change
     return unit_of("Edge", inherited) or ()

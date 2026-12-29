@@ -13,7 +13,6 @@ from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import PerKey, Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
-    built,
     module_data,
     named_row,
     override_change,
@@ -28,7 +27,7 @@ from pyvelo.manage.bindings.override_rows import (
     override_row,
     profile_row,
     read_disabled,
-    read_override,
+    read_override_as,
 )
 from pyvelo.manage.bindings.put_helpers import edge_family_of, fill_absent, stamped
 from pyvelo.manage.bindings.resources_get import edge_family
@@ -47,8 +46,9 @@ from pyvelo.manage.model.edge_overrides import (
 )
 from pyvelo.manage.model.profile import Disabled
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.wire.routed_rows import IGNORED, TAKE_OVER_OF
+from pyvelo.wire.routed_rows import IGNORED
 from pyvelo.wire.row_tables import ROUTED_ROW
+from pyvelo.wire.take_over import TAKE_OVER_OF
 
 
 def _member_row(port: str) -> dict[str, Json]:
@@ -86,12 +86,20 @@ def _read_lag(
         return Unrepresentable(f"{label}: {reason}")
     if row.get("disabled") is True:
         return read_disabled(label, row, made, of="lag")
-    port = read_override(label, row | {"slaveInterfaces": []}, made, segments, of="lag")
-    if isinstance(port, Unrepresentable):
-        return port
-    kind = LagWan if port.mode == "wan" else LagLan
-    stated = {**dict(port), "members": _names(row)}
-    return built(label, lambda: kind.model_validate(stated))
+    members = tuple(_names(row))
+    return read_override_as(
+        label,
+        row | {"slaveInterfaces": []},
+        made,
+        segments,
+        of="lag",
+        wan=lambda overlay, stated: LagWan(
+            mode="wan", overlay=overlay, members=members, **stated
+        ),
+        lan=lambda segment, stated: LagLan(
+            mode="lan", segment=segment, members=members, **stated
+        ),
+    )
 
 
 def read_lags(wire: EdgeWire) -> PerKey[Lag]:
