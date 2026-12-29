@@ -1,15 +1,25 @@
 """The commands `python -m pyvelo.manage token …`, for the user's VCO API tokens."""
 
 import argparse
-from typing import get_args
+from typing import TYPE_CHECKING, NoReturn, get_args
 
 from pyvelo.manage.command_line import CommandParser, SecretiveParser
 from pyvelo.manage.tokens.commands.add import AddOrder, add_token
 from pyvelo.manage.tokens.commands.create import CreateOrder, create_token
 from pyvelo.manage.tokens.commands.list import list_tokens
+from pyvelo.manage.tokens.commands.renew import (
+    RenewOrder,
+    refuse_unnamed,
+    renew_expiring,
+    renew_printed,
+    renew_token,
+)
 from pyvelo.manage.tokens.commands.revoke import RevokeOrder, revoke_token
 from pyvelo.manage.tokens.saved.choice import LevelWord
 from pyvelo.manage.tokens.saved.file import LONGEST_DAYS
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _days(text: str) -> int:
@@ -49,6 +59,13 @@ def add_token_commands(parser: CommandParser) -> None:
         )
     )
     _ = commands.add_parser("list", help="show which API tokens are saved")
+    _renew_arguments(
+        commands.add_parser(
+            "renew",
+            help="replace an API token by a new one, without a password",
+            allow_abbrev=False,
+        )
+    )
     _revoke_arguments(
         commands.add_parser(
             "revoke",
@@ -56,6 +73,33 @@ def add_token_commands(parser: CommandParser) -> None:
             allow_abbrev=False,
         )
     )
+
+
+def _renew_arguments(renew: CommandParser) -> None:
+    renew.add_argument(
+        "host", metavar="HOST", nargs="?", help="the VCO's name, without https://"
+    )
+    _level_arguments(renew, optional=True)
+    ways = renew.add_mutually_exclusive_group()
+    ways.add_argument(
+        "--expiring",
+        action="store_true",
+        help="renew every saved token that expires within 7 days",
+    )
+    ways.add_argument(
+        "--print",
+        dest="printed",
+        action="store_true",
+        help="renew the token in VCO_HOST and VCO_TOKEN, write the new one to standard"
+        " output and do not save it",
+    )
+    renew.add_argument(
+        "--days",
+        type=_days,
+        help="how long the new token works (default: as long as the old one did)",
+    )
+    _trust_option(renew)
+    renew.set_defaults(argument_error=renew.error)
 
 
 def _create_arguments(create: CommandParser) -> None:
@@ -97,16 +141,23 @@ def _add_arguments(add: CommandParser) -> None:
 
 def _revoke_arguments(revoke: CommandParser) -> None:
     _host_argument(revoke)
-    revoke.add_argument(
-        "level", choices=get_args(LevelWord.__value__), help="whose token it is"
+    _level_arguments(revoke)
+    _trust_option(revoke)
+
+
+def _level_arguments(parser: CommandParser, *, optional: bool = False) -> None:
+    parser.add_argument(
+        "level",
+        choices=get_args(LevelWord.__value__),
+        nargs="?" if optional else None,
+        help="whose token it is",
     )
-    revoke.add_argument(
+    parser.add_argument(
         "name",
         metavar="NAME",
         nargs="?",
         help="the MSP's or enterprise's name or ID, if more than one has a token",
     )
-    _trust_option(revoke)
 
 
 def _host_argument(parser: CommandParser) -> None:
@@ -155,6 +206,8 @@ def run_token_command(args: argparse.Namespace) -> int:
                     trust=args.trust_certificate,
                 )
             )
+        case "renew":
+            return _run_renew(args)
         case "revoke":
             return revoke_token(
                 RevokeOrder(
@@ -166,3 +219,30 @@ def run_token_command(args: argparse.Namespace) -> int:
             )
         case _:
             return list_tokens()
+
+
+def _run_renew(args: argparse.Namespace) -> int:
+    refuse: Callable[[str], NoReturn] = args.argument_error
+    if args.expiring:
+        if any(
+            one is not None for one in (args.host, args.days, args.trust_certificate)
+        ):
+            refuse("--expiring renews saved tokens as they are: give nothing beside it")
+        return renew_expiring()
+    if args.printed:
+        if args.host is not None:
+            refuse("--print renews the token in VCO_HOST and VCO_TOKEN: leave out HOST")
+        return renew_printed(args.days, args.trust_certificate)
+    if args.host is None:
+        return refuse_unnamed()
+    if args.level is None:
+        refuse("the level is missing: operator, msp or enterprise")
+    return renew_token(
+        RenewOrder(
+            host=args.host,
+            level=args.level,
+            name=args.name,
+            days=args.days,
+            trust=args.trust_certificate,
+        )
+    )

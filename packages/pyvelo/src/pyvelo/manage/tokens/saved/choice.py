@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from typing import Final, Literal, NamedTuple
 
 from pyvelo.manage.tokens.messages import printable, refusal
-from pyvelo.manage.tokens.saved.file import OwnedToken, SavedToken, VcoTokens
+from pyvelo.manage.tokens.saved.file import OwnedToken, SavedToken, TokenFile, VcoTokens
 from pyvelo.manage.tokens.vco.levels import (
     EnterpriseLevel,
     Level,
@@ -68,6 +68,15 @@ def _owned(
     ]
 
 
+def tokens_of_every_host(tokens: TokenFile) -> list[tuple[str, ChosenToken]]:
+    """Every token in the file with its VCO's host, in the order of the hosts."""
+    return [
+        (host, one)
+        for host, kept in sorted(tokens.vcos.items())
+        for one in saved_tokens(kept)
+    ]
+
+
 class _LevelText(NamedTuple):
     type_: type[Level]
     owner: str
@@ -78,6 +87,11 @@ _LEVELS: Final[Mapping[LevelWord, _LevelText]] = {
     "msp": _LevelText(MspLevel, "MSP"),
     "enterprise": _LevelText(EnterpriseLevel, "enterprise"),
 }
+
+
+def level_word(level: Level) -> LevelWord:
+    """*level* as the command line names it."""
+    return next(word for word, one in _LEVELS.items() if isinstance(level, one.type_))
 
 
 def chosen_token(

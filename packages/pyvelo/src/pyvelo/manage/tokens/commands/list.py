@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from pyvelo.manage.tokens.endings import Progress, carried_out
 from pyvelo.manage.tokens.messages import CommandEndedError, printable, unwritten
-from pyvelo.manage.tokens.saved.choice import saved_tokens
+from pyvelo.manage.tokens.saved.choice import tokens_of_every_host
 from pyvelo.manage.tokens.saved.file import SavedToken, read_tokens, tokens_path
 
 
@@ -25,11 +25,10 @@ def _show() -> None:
 
 def _table() -> str:
     now = datetime.now(UTC)
-    vcos = sorted(read_tokens(tokens_path(os.environ)).vcos.items())
+    tokens = read_tokens(tokens_path(os.environ))
     rows = [
         (host, one.whose, printable(one.token.user), _validity(one.token, now))
-        for host, kept in vcos
-        for one in saved_tokens(kept)
+        for host, one in tokens_of_every_host(tokens)
     ]
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     return "\n".join(

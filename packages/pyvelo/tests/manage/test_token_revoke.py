@@ -1,25 +1,26 @@
 import os
 import signal
 import threading
-from collections.abc import Callable, Generator
-from contextlib import ExitStack, contextmanager
 from typing import Final
 
 import pytest
 from manage_testing import RpcError
 from pydantic import SecretStr
 from pyvelo.manage.tokens.commands import revoke
-from pyvelo.manage.tokens.saved.file import VcoTokens, changing_tokens
+from pyvelo.manage.tokens.saved.file import VcoTokens
 from pyvelo.manage.tokens.vco import calls
 from tls_support import LIMIT, Certificates, tls_server
 from token_command_helpers import (
     ALL_LEVELS,
     CLOSED,
     DEAD,
+    MSP_ID,
     NO_LONGER_THERE,
     NOT_REVOKED,
     OPERATOR_READ,
+    OTHER_ID,
     REVOKE,
+    TOKEN_ROWS,
     WHO,
     WRONG_ID,
     Commands,
@@ -27,8 +28,10 @@ from token_command_helpers import (
     fingerprint,
     folders_cannot_be_synced,
     interrupt,
+    save_other_msp,
     signers_of_revokes,
     stopped_in_the_save,
+    when_the_lock_is_waited_for,
 )
 from token_vco import (
     LEVELS,
@@ -45,9 +48,6 @@ STOPPING: Final = (
     "stopping: waiting for the answer to the revoke, which can take 5 seconds\n"
 )
 NOT_REVOKED_AT_ALL: Final = "the token was not revoked\n"
-TOKEN_ROWS: Final = "network/getApiTokens"
-MSP_ID: Final = LEVELS["msp"].owner_id
-OTHER_ID: Final = 99
 
 
 def revoked(commands: Commands, level: LevelName = "operator") -> str:
@@ -65,16 +65,6 @@ def still_in_file(commands: Commands) -> str:
     return (
         f"the token is revoked, but still in {commands.path}: run the command again\n"
     )
-
-
-def save_other_msp(commands: Commands, name: str) -> Token:
-    token = commands.vco.add_token("msp")
-    commands.secrets += token.values
-    kept = commands.tokens
-    changes = {"token": SecretStr(token.value), "token_id": token.id_, "name": name}
-    other = kept.msps[MSP_ID].model_copy(update=changes)
-    commands.keep(kept.with_owned("msps", OTHER_ID, other))
-    return token
 
 
 @pytest.mark.parametrize("level", ALL_LEVELS)
@@ -167,7 +157,7 @@ def _kill(token: Token) -> None:
         (OPERATOR_READ, "lost", 1, "{}" + CLOSED),
         (OPERATOR_READ, "HTTP error", 1, "the VCO answered with HTTP 500"),
         (TOKEN_ROWS, "lost", 1, "{}" + CLOSED),
-        (TOKEN_ROWS, "refused", 1, "No scope lists the API token's row. "),
+        (TOKEN_ROWS, "refused", 3, "No scope lists the API token's row. "),
     ],
 )
 def test_a_failed_question_about_the_token_revokes_nothing(
@@ -578,30 +568,6 @@ def test_a_signal_while_the_token_is_revoked_waits_for_the_answer(
     assert commands.entry("operator") is None
 
 
-@contextmanager
-def _when_the_lock_is_waited_for(
-    commands: Commands, monkeypatch: pytest.MonkeyPatch, act: Callable[[], None]
-) -> Generator[None]:
-    called: list[bool] = []
-    with ExitStack() as held:
-        held.enter_context(changing_tokens(commands.path))
-
-        def waiting() -> None:
-            called.append(True)
-            held.close()
-            act()
-
-        monkeypatch.setattr(revoke, "tell_waiting", waiting)
-        release = threading.Timer(LIMIT / 2, held.close)
-        release.start()
-        try:
-            yield
-        finally:
-            release.cancel()
-            release.join(LIMIT)
-    assert called
-
-
 def test_the_entry_is_chosen_again_under_the_lock(
     commands: Commands, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -611,7 +577,7 @@ def test_the_entry_is_chosen_again_under_the_lock(
     def replaced() -> None:
         saved.append(commands.save_old("msp"))
 
-    with _when_the_lock_is_waited_for(commands, monkeypatch, replaced):
+    with when_the_lock_is_waited_for(commands, monkeypatch, revoke, replaced):
         ran = commands.revoke("msp")
     assert ran == (0, revoked(commands, "msp"), "")
     (new,) = saved
@@ -631,7 +597,7 @@ def test_an_entry_that_is_gone_under_the_lock_is_refused(
         moved = kept.msps[MSP_ID] if by_other else None
         commands.keep(VcoTokens().with_owned("msps", OTHER_ID, moved))
 
-    with _when_the_lock_is_waited_for(commands, monkeypatch, removed):
+    with when_the_lock_is_waited_for(commands, monkeypatch, revoke, removed):
         ran = commands.revoke("msp")
     told = "refused: the saved tokens changed meanwhile: run the command again\n"
     assert ran == (3, told, "")
@@ -648,7 +614,7 @@ def test_a_token_that_is_added_meanwhile_changes_no_choice(
     def another() -> None:
         added.append(save_other_msp(commands, "Other"))
 
-    with _when_the_lock_is_waited_for(commands, monkeypatch, another):
+    with when_the_lock_is_waited_for(commands, monkeypatch, revoke, another):
         ran = commands.revoke("msp")
     assert ran == (0, revoked(commands, "msp"), "")
     assert commands.live == added
@@ -660,7 +626,7 @@ def test_ctrl_c_before_the_revoke_sends_nothing(
 ) -> None:
     token = commands.save_old("operator")
     before = commands.path.read_bytes()
-    with _when_the_lock_is_waited_for(commands, monkeypatch, interrupt):
+    with when_the_lock_is_waited_for(commands, monkeypatch, revoke, interrupt):
         ran = commands.revoke("operator")
     assert ran == (130, "", "stopped: nothing was sent\n")
     assert commands.path.read_bytes() == before

@@ -21,7 +21,7 @@ from pyvelo.manage.tokens.vco.calls import CertificateCheck
 
 
 def accepted_certificate(
-    host: str, *, saved: str | None, given: str | None
+    host: str, *, saved: str | None, given: str | None, again: str
 ) -> str | None:
     """The one certificate to accept from *host*, as PEM; None for normal checking.
 
@@ -29,7 +29,7 @@ def accepted_certificate(
     raises `CommandEndedError` when a person must decide or *host* cannot be reached.
     """
     try:
-        return asyncio.run(_accepted(host, saved=saved, given=given))
+        return asyncio.run(_accepted(host, saved=saved, given=given, again=again))
     except OSError as error:
         raise CommandEndedError(1, told(error)) from error
     except ImportError as error:
@@ -41,7 +41,9 @@ def accepted_certificate(
         ) from error
 
 
-async def _accepted(host: str, *, saved: str | None, given: str | None) -> str | None:
+async def _accepted(
+    host: str, *, saved: str | None, given: str | None, again: str
+) -> str | None:
     shown = await untrusted_certificate(host)
     if shown is None:
         if given is not None:
@@ -56,15 +58,19 @@ async def _accepted(host: str, *, saved: str | None, given: str | None) -> str |
                 shown,
                 f"the certificate of {host} does not have the fingerprint that"
                 " --trust-certificate gives",
+                again,
             )
     elif saved is None:
         raise _undecided(
             shown,
             f"the certificate of {host} is not one that normal checking accepts",
+            again,
         )
     elif saved.split() != shown.pem.split():
         raise _undecided(
-            shown, f"the certificate of {host} has changed since it was accepted"
+            shown,
+            f"the certificate of {host} has changed since it was accepted",
+            again,
         )
     reason = await refusal_of_accepted(host, shown.pem)
     if reason is not None:
@@ -75,12 +81,12 @@ async def _accepted(host: str, *, saved: str | None, given: str | None) -> str |
     return shown.pem
 
 
-def _undecided(shown: ShownCertificate, why: str) -> CommandEndedError:
+def _undecided(shown: ShownCertificate, why: str, again: str) -> CommandEndedError:
     return refusal(
         f"{why}\n"
         f"its SHA-256 fingerprint is {shown.fingerprint}\n"
-        "compare it with the one the VCO's administrator gives you, then run the"
-        " command again with\n"
+        "compare it with the one the VCO's administrator gives you, then run"
+        f" {again} with\n"
         f"  --trust-certificate {shown.fingerprint}"
     )
 

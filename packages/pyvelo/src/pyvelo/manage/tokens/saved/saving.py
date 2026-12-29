@@ -37,9 +37,11 @@ def refuse_second(host: str, level: Level, kept: VcoTokens, *, replace: bool) ->
         )
 
 
-def described(host: str, level: Level, token: SavedToken) -> str:
+def described(
+    host: str, level: Level, token: SavedToken, *, by_id: bool = False
+) -> str:
     """*token* as the line about it names it, up to its last day."""
-    who = who_has(level, token.user)
+    who = who_has(level, token.user, by_id=by_id)
     return f"token for {who} on {host}, valid until {token.expires.date()}"
 
 

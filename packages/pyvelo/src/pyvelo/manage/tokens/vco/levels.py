@@ -11,6 +11,7 @@ from pyvelo.client.exceptions import (
     VcoCredentialsError,
     VcoOperationError,
     VcoTokenFormatError,
+    VcoTokenOwnerError,
     is_dead_token,
     is_revoke_of_ended_token,
 )
@@ -336,7 +337,12 @@ def _unsent(error: Exception) -> Revocation:
     return Revocation(told(error), refused=isinstance(error, _REFUSALS), sent=False)
 
 
-_REFUSALS: Final = (VcoOperationError, VcoCredentialsError, VcoTokenFormatError)
+_REFUSALS: Final = (
+    VcoOperationError,
+    VcoCredentialsError,
+    VcoTokenFormatError,
+    VcoTokenOwnerError,
+)
 """What a question about a token raises when the VCO, or the client, refuses it."""
 
 

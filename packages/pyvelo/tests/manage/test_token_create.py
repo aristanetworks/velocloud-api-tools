@@ -32,7 +32,9 @@ from token_command_helpers import (
     ALL_LEVELS,
     CLOSED,
     CLOSED_OUTPUT,
+    CREATE,
     DEAD,
+    FETCH,
     NO_LONGER_THERE,
     NOT_REVOKED,
     OPERATOR_READ,
@@ -625,7 +627,7 @@ def test_replace_that_is_refused_for_another_reason_names_the_old_token(
 def test_a_new_token_that_is_gone_already_leaves_nothing_to_do(
     commands: Commands, why: RpcError
 ) -> None:
-    commands.vco.failing("network/downloadApiToken", "refused")
+    commands.vco.failing(FETCH, "refused")
     commands.vco.failing(REVOKE, why)
     ran = commands.create("--name", "mine")
     assert ran.status == 1
@@ -676,7 +678,6 @@ def test_a_saved_token_that_may_not_last_is_kept_with_the_old_one(
 
 
 STOPPING: Final = "stopping: the session is being closed, which can take 15 seconds\n"
-CREATE: Final = "network/createApiToken"
 
 
 @pytest.mark.parametrize(
@@ -700,7 +701,7 @@ def test_a_lost_answer_to_create_names_the_token_to_look_for(
 
 
 @pytest.mark.parametrize("how", ["refused", "lost"])
-@pytest.mark.parametrize("method", ["network/downloadApiToken", OPERATOR_READ])
+@pytest.mark.parametrize("method", [FETCH, OPERATOR_READ])
 def test_a_new_token_that_cannot_be_fetched_or_checked_is_revoked(
     commands: Commands, method: str, how: Failure
 ) -> None:
@@ -757,7 +758,7 @@ def test_a_new_token_of_another_owner_is_revoked(
     [
         ("login/operatorLogin", "stopped: no token was made\n"),
         (CREATE, 'stopped: the new token "mine" was revoked\n'),
-        ("network/downloadApiToken", 'stopped: the new token "mine" was revoked\n'),
+        (FETCH, 'stopped: the new token "mine" was revoked\n'),
     ],
 )
 def test_ctrl_c_logs_out_and_leaves_no_token(
@@ -786,7 +787,7 @@ def test_ctrl_c_while_the_creation_is_lost_names_the_token(commands: Commands) -
 def test_a_second_ctrl_c_during_the_clean_up_names_the_token(
     commands: Commands,
 ) -> None:
-    commands.at["network/downloadApiToken"] = interrupt
+    commands.at[FETCH] = interrupt
     commands.at[REVOKE] = interrupt
     commands.vco.failing(REVOKE, "lost")
     ran = commands.create("--name", "mine")
@@ -815,7 +816,7 @@ def test_ctrl_c_while_the_old_token_is_revoked_tells_what_was_saved(
 
 
 @pytest.mark.usefixtures("interrupts")
-@pytest.mark.parametrize("method", ["network/downloadApiToken", OPERATOR_READ])
+@pytest.mark.parametrize("method", [FETCH, OPERATOR_READ])
 def test_ctrl_c_does_not_wait_for_a_revoke_without_an_answer(
     commands: Commands, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
@@ -839,9 +840,6 @@ def test_ctrl_c_does_not_wait_for_a_revoke_without_an_answer(
         " no answer in time\n"
     )
     assert commands.vco.sessions == {}
-
-
-FETCH: Final = "network/downloadApiToken"
 
 
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])
@@ -1109,7 +1107,7 @@ def test_a_name_the_terminal_cannot_show_is_escaped(
 ) -> None:
     shown = io.BytesIO()
     monkeypatch.setattr("sys.stderr", io.TextIOWrapper(shown, encoding="ascii"))
-    commands.vco.failing("network/downloadApiToken", "refused")
+    commands.vco.failing(FETCH, "refused")
     assert commands.create("--name", "Zürich").status == 1
     assert b'the new token "Z\\xfcrich" was revoked' in shown.getvalue()
 

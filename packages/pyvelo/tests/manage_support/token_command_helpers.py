@@ -8,9 +8,13 @@ import ssl
 import stat
 import subprocess
 import sys
+import threading
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NamedTuple, final
+from types import ModuleType
+from typing import Final, NamedTuple, final
 
 import httpx2
 import pytest
@@ -48,9 +52,6 @@ from token_vco import (
     TokenVco,
     leaked,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 ALL_LEVELS: Final = tuple(LEVELS)
 USER: Final = LEVELS["operator"].username
@@ -146,6 +147,15 @@ class Commands:
 
     def revoke(self, level: LevelName, *words: str, trust: str | None = None) -> Ran:
         return self.run("revoke", self.host, level, *words, *self._trusting(trust))
+
+    def renew(self, level: LevelName, *words: str, trust: str | None = None) -> Ran:
+        return self.run("renew", self.host, level, *words, *self._trusting(trust))
+
+    def print_renewed(self, token: str, *words: str, host: str | None = None) -> Ran:
+        self.secrets.append(token)
+        self._monkeypatch.setenv("VCO_HOST", self.host if host is None else host)
+        self._monkeypatch.setenv("VCO_TOKEN", token)
+        return self.run("renew", "--print", *self._trusting(None), *words)
 
     def _trusting(self, trust: str | None) -> list[str]:
         accepted = self.trusted if trust is None else trust
@@ -261,6 +271,20 @@ class Commands:
         return [token for token in self.vco.tokens.values() if token.dead is None]
 
 
+MSP_ID: Final = LEVELS["msp"].owner_id
+OTHER_ID: Final = 99
+
+
+def save_other_msp(commands: Commands, name: str) -> Token:
+    token = commands.vco.add_token("msp")
+    commands.secrets += token.values
+    kept = commands.tokens
+    changes = {"token": SecretStr(token.value), "token_id": token.id_, "name": name}
+    other = kept.msps[MSP_ID].model_copy(update=changes)
+    commands.keep(kept.with_owned("msps", OTHER_ID, other))
+    return token
+
+
 def interrupt() -> None:
     os.kill(os.getpid(), signal.SIGINT)
 
@@ -301,7 +325,10 @@ def stopped_in_the_save(
 needs_full = pytest.mark.skipif(
     not Path("/dev/full").exists(), reason="needs /dev/full"
 )
+CREATE: Final = "network/createApiToken"
+FETCH: Final = "network/downloadApiToken"
 REVOKE: Final = "network/revokeApiToken"
+TOKEN_ROWS: Final = "network/getApiTokens"
 DEAD: Final = pytest.mark.parametrize(
     "why",
     [REFRESHED, REVOKED, EXPIRED],
@@ -347,6 +374,33 @@ def fail_second_operator_read(commands: Commands, how: Failure) -> None:
         commands.at[OPERATOR_READ] = lambda: commands.vco.failing(OPERATOR_READ, how)
 
     commands.at[OPERATOR_READ] = first
+
+
+@contextmanager
+def when_the_lock_is_waited_for(
+    commands: Commands,
+    monkeypatch: pytest.MonkeyPatch,
+    command: ModuleType,
+    act: Callable[[], None],
+) -> Generator[None]:
+    called: list[bool] = []
+    with ExitStack() as held:
+        held.enter_context(changing_tokens(commands.path))
+
+        def waiting() -> None:
+            called.append(True)
+            held.close()
+            act()
+
+        monkeypatch.setattr(command, "tell_waiting", waiting)
+        release = threading.Timer(LIMIT / 2, held.close)
+        release.start()
+        try:
+            yield
+        finally:
+            release.cancel()
+            release.join(LIMIT)
+    assert called
 
 
 CLOSED_OUTPUT: Final = ">&-"

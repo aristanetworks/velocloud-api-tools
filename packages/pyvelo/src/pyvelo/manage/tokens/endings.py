@@ -4,7 +4,7 @@ import asyncio
 import signal
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, NamedTuple
 
 from pyvelo.manage.ending_signals import ending_like_ctrl_c
 from pyvelo.manage.exit_codes import NOT_DONE, STOPPED
@@ -40,6 +40,8 @@ class Progress:
     """The old token once it does not work any more."""
     ended_before: bool = False
     """Whether that was so before the command."""
+    tells_ended: bool = True
+    """Whether there is a line about an old token that does not work any more."""
     not_revoked: str | None = None
     """Why the revoke of the token that is left failed, if it was tried."""
 
@@ -50,10 +52,15 @@ class Progress:
             until = f", valid until {self.replaced.expires.date()}"
             old = _old(self.replaced, until)
             lines.append(f"{old} may still work: {self.by_hand()}")
-        if self.ended is not None:
+        if self.ended is not None and self.tells_ended:
             how = "did not work any more" if self.ended_before else "was revoked"
             lines.append(f"{_old(self.ended)} {how}")
         return lines
+
+    @property
+    def so_far(self) -> str:
+        """What there is to tell when the command is stopped now."""
+        return "\n".join(self.lines() or [self.nothing])
 
     def done(self, result: str) -> None:
         """Keep that the user has the token, and that the old one is left to revoke."""
@@ -96,14 +103,26 @@ def carried_out(
     """
     with ending_like_ctrl_c() as came:
         try:
-            return _told_end(work, progress, only_notes=only_notes)
+            end = ended(work, progress)
+            tell = note if only_notes or end.status == 1 else conclude
+            if end.text:
+                tell(end.text)
         except KeyboardInterrupt:
-            done = "\n".join(progress.lines() or [progress.nothing])
-            note(f"stopped: {done}\n")
+            note(f"stopped: {progress.so_far}\n")
             return STOPPED + (came[0] if came else signal.SIGINT)
+        return end.status
 
 
-def _told_end(work: Callable[[], None], progress: Progress, *, only_notes: bool) -> int:
+class End(NamedTuple):
+    """How a piece of work ended."""
+
+    status: int
+    text: str
+    """What there is to tell, in whole lines."""
+
+
+def ended(work: Callable[[], None], progress: Progress) -> End:
+    """Do *work*, which keeps *progress*; how it ended, with its failure as text."""
     status, lines = 0, list[str]()
     try:
         work()
@@ -120,10 +139,7 @@ def _told_end(work: Callable[[], None], progress: Progress, *, only_notes: bool)
     lines += progress.lines()
     if status == 1 and progress.result is None and progress.unsaved is not None:
         lines.append(progress.unsaved)
-    tell = note if only_notes or status == 1 else conclude
-    if lines:
-        tell("".join(f"{line}\n" for line in lines))
-    return status
+    return End(status, "".join(f"{line}\n" for line in lines))
 
 
 AWAITED_REVOKE: Final = "waiting for the answer to the revoke, which can take 5 seconds"

@@ -108,7 +108,7 @@ def _parser() -> argparse.ArgumentParser:
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")
     schema.add_argument("kind", choices=sorted(json_schemas()))
     add_token_commands(
-        commands.add_parser("token", help="make, save and list VCO API tokens")
+        commands.add_parser("token", help="make, save, renew and revoke VCO API tokens")
     )
     return parser
 
