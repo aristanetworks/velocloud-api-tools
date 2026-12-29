@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 
 from pyvelo.core.errors import VcoError
 
@@ -141,26 +141,23 @@ class VcoOperationError(VcoError):
         super().__init__(detail)
 
 
-def _format_validation_data(data: dict[str, Any]) -> str:
-    """Format VCO validation error data for readable output."""
-    errors = data.get("error", [])
-    warnings = data.get("warning", [])
-    if not errors and not warnings:
-        return f" ({data})"
-
-    parts: list[str] = []
+def _format_validation_data(data: Mapping[str, object]) -> str:
+    """The errors and warnings in *data* a line each, after all of it if one is odd."""
+    errors, warnings = _listed(data, "error"), _listed(data, "warning")
+    lines: list[str] = []
     for err in errors:
-        msg = err.get("message", "")
         path = f"{found}: " if (found := err.get("path")) else ""
         code = f"[{found}] " if (found := err.get("code")) else ""
-        parts.append(f"  - {code}{path}{msg}")
+        lines.append(f"  - {code}{path}{err.get('message', '')}")
     for warn in warnings:
-        msg = warn.get("message", "")
-        path = warn.get("path", "")
-        parts.append(f"  - [warning] {path}: {msg}")
-    if parts:
-        return "\n" + "\n".join(parts)
-    return f" ({data})"
+        path, message = warn.get("path", ""), warn.get("message", "")
+        lines.append(f"  - [warning] {path}: {message}")
+    complete = all(
+        not data.get(kind) or data[kind] == listed
+        for kind, listed in (("error", errors), ("warning", warnings))
+    )
+    whole = "" if lines and complete else f" ({data})"
+    return whole + "".join(f"\n{line}" for line in lines)
 
 
 class VcoHttpError(VcoError):
@@ -308,7 +305,7 @@ def is_revoke_of_ended_token(error: VcoOperationError) -> bool:
 
     It was revoked before, or the VCO has no record of it.
     """
-    listed = _listed_errors(cast("object", error.data))
+    listed = _listed(cast("object", error.data), "error")
     return (
         error.code == _VALIDATION_ERROR_CODE
         and bool(listed)
@@ -321,11 +318,13 @@ PRECONDITION_FAILED: Final = "UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED"
 ``error.data.error[]``."""
 
 
-def _listed_errors(data: object) -> list[Mapping[str, object]]:
-    """The entries of ``error[]`` in a JSON-RPC error's ``data``."""
+def _listed(
+    data: object, kind: Literal["error", "warning"]
+) -> list[Mapping[str, object]]:
+    """The entries of ``error[]`` or ``warning[]`` in a JSON-RPC error's ``data``."""
     if not isinstance(data, Mapping):
         return []
-    entries = cast("Mapping[str, object]", data).get("error")
+    entries = cast("Mapping[str, object]", data).get(kind)
     if not isinstance(entries, list):
         return []
     return [
@@ -341,7 +340,7 @@ def _lists_precondition(data: object) -> bool:
     The entry is one of ``error[]`` with the code ``PRECONDITION_FAILED``.
     """
     return any(
-        entry.get("code") == PRECONDITION_FAILED for entry in _listed_errors(data)
+        entry.get("code") == PRECONDITION_FAILED for entry in _listed(data, "error")
     )
 
 
