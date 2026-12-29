@@ -21,7 +21,13 @@ from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import FieldPath, Leaves, entry_of, render_path, starts_with
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import Family
-from pyvelo.manage.model.edge_overrides import LAGS, PORT_OVERRIDES, members_at
+from pyvelo.manage.model.edge_overrides import (
+    LAGS,
+    OWN_PORTS,
+    PORT_OVERRIDES,
+    PORTS_STATED,
+    members_at,
+)
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in, observed_flat
 from pyvelo.manage.snapshot import MODULE_NAMES, EdgeWire
@@ -30,7 +36,6 @@ _PORT_LISTS: Final = frozenset({ROUTED[0], SWITCHED[0]})
 _PAIR: Final = "ha"
 """Names a port even while there is no pair; a check of its own covers it."""
 _LINKS: Final[FieldPath] = ("wan_links",)
-_PORT_PATHS: Final[tuple[FieldPath, ...]] = (LAGS, PORT_OVERRIDES, ("interfaces",))
 
 
 class _Loss(NamedTuple):
@@ -50,7 +55,7 @@ def _wan_roles(edge: Leaves, profile: Leaves, family: Family) -> dict[str, bool]
     inherited = {
         port: as_object(mode).get("mode") == "wan"
         for path in edge
-        if (port := entry_of(path, ("interfaces",))) is not None
+        if (port := entry_of(path, OWN_PORTS)) is not None
         and (mode := profile.get(("models", family, "interfaces", port))) is not None
     }
     own = {
@@ -152,7 +157,7 @@ def _links_on_no_wan_port(
                     reason = next(
                         (
                             held[(*at, port)]
-                            for at in _PORT_PATHS
+                            for at in PORTS_STATED
                             if (*at, port) in held
                         ),
                         "it is no routed wan port there",
@@ -174,7 +179,7 @@ def _half_read(
     """Each port the run would move into or out of a LAG when one is not read."""
     held = held_in(run.seen, key)
     changed = [change.path for change in run.after.changes(key)]
-    moved = {entry_of(path, ("interfaces",)) for path in changed}
+    moved = {entry_of(path, OWN_PORTS) for path in changed}
     moved |= ports_overridden(changed).keys()
     stated = run.documents.edges[key.name].lag_of
     for port, lag in sorted({*stored_members(edge).items(), *stated.items()}):

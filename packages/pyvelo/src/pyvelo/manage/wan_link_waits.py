@@ -12,6 +12,7 @@ from pyvelo.manage.flatten import FieldPath, Flat, flatten, render_path, under
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge import Edge
+from pyvelo.manage.model.edge_overrides import PORTS_STATED
 from pyvelo.manage.model.wan_link import linked_ports
 from pyvelo.manage.read import Observation, Seen
 from pyvelo.manage.steps import holding_field
@@ -47,7 +48,7 @@ def _changed_ports(edge: Edge, previous: Flat | None) -> Iterator[FieldPath]:
     """Where each port the links of *edge* use has settings not as last applied."""
     now, was = flatten(edge).leaves, {} if previous is None else previous.leaves
     for port in sorted(linked_ports(edge.wan_links or {})):
-        for path, _ in edge.port_maps:
+        for path in PORTS_STATED:
             at = (*path, port)
             if under(now, (at,)) != under(was, (at,)):
                 yield at

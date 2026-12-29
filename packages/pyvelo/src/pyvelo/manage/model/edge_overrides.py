@@ -29,10 +29,13 @@ from pyvelo.manage.ownership import KeysOf, Tagged, TakesOver
 
 _MODE: Final = "mode"
 _MOST_MEMBERS: Final = 8
+OWN_PORTS: Final[FieldPath] = ("interfaces",)
 PORT_OVERRIDES: Final[FieldPath] = ("overrides", "interfaces")
 LAGS: Final[FieldPath] = ("lags",)
 PORTS_TAKEN_OVER: Final = (PORT_OVERRIDES, LAGS)
 """Each map of the ports an Edge takes over, by its path."""
+PORTS_STATED: Final[tuple[FieldPath, ...]] = (*PORTS_TAKEN_OVER, OWN_PORTS)
+"""Each map of an Edge's file that states ports, by its path."""
 UNITS_TAKEN_OVER: Final = (*PORTS_TAKEN_OVER, ("overrides", "vlans"), ("local_vlans",))
 """Each map of what an Edge states whole for itself, by its path."""
 

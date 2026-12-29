@@ -19,6 +19,7 @@ from pyvelo.manage.bindings.switched_rows import (
 )
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.edge_overrides import (
+    OWN_PORTS,
     EdgeInterface,
     EdgeOverrides,
     Lag,
@@ -90,9 +91,7 @@ class LanEdit:
 
     def interfaces(self, value: dict[str, EdgeInterface]) -> None:
         """Give back inherited ports before applying overrides."""
-        for port, want in self._entries(
-            ("interfaces",), self.original.interfaces, value
-        ):
+        for port, want in self._entries(OWN_PORTS, self.original.interfaces, value):
             if not isinstance(want, Absent):
                 inherit_port(self.original, self.module, port, want)
                 self._placed.add(port)

@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from drift_helpers import lines
 from execute_helpers import (
     converged,
     device_settings_row,
@@ -15,7 +16,9 @@ from execute_helpers import (
 from fake_vco import UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import NotModelled
 from fill_helpers import row_named
+from pyvelo.manage.model import ResourceKey
 from schedule_helpers import copy_hub_and_spokes, edit, load
+from vlan_override_helpers import edge_device_settings
 
 SPOKE_1: Final = "ut1-spoke-1"
 SPOKE_1_FILE: Final = "edges/ut1-spoke-1.yaml"
@@ -95,6 +98,34 @@ async def test_a_run_changing_only_links_writes_the_wan_module_alone(
     assert await converged(fake, load(files), state)
 
 
+def edge_ports(fake: FakeVco, state: Path) -> list[dict[str, Any]]:
+    edge = ResourceKey("Edge", SPOKE_1)
+    return edge_device_settings(fake, state, edge)["routedInterfaces"]
+
+
+def take_over_unread(fake: FakeVco, state: Path, port: str) -> None:
+    row = row_named(edge_ports(fake, state), port)
+    row |= {"override": True, "addressing": {"type": "PPPOE"}}
+
+
+async def test_a_link_that_clashes_with_one_in_the_vco_is_refused_with_ports_unread(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await with_links(tmp_path)
+    take_over_unread(fake, state, "GE5")
+    added = copy.deepcopy(row_named(rows(fake), "isp-a"))
+    rows(fake).append(
+        added | {"name": "isp-ui", "internalId": "ui", "logicalId": "ui", "vlanId": 7}
+    )
+    isp_d = ISP_A.replace("isp-a", "isp-d").replace("104", "7")
+    edit(files, SPOKE_1_FILE, ISP_B, ISP_B + isp_d)
+    sent = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert report.refused is not None
+    assert "GE3 VLAN 7 carries more than one link" in report.refused
+    assert updated_modules(fake, sent) == set()
+
+
 def save_links(fake: FakeVco, links: list[dict[str, Any]]) -> dict[str, Any]:
     module = wan_module(fake)
     update = {"data": {"links": links}, "refs": {}}
@@ -146,9 +177,8 @@ async def test_a_user_defined_override_and_its_link_are_written_and_converge(
     take_over_ge3_with_a_link(files)
     sent = len(fake.calls)
     assert (await run(fake, load(files), state)).ok
-    stack = edge_configuration_named(fake, SPOKE_1)
     assert {"deviceSettings", "WAN"} <= updated_modules(fake, sent)
-    ge3 = row_named(device_settings_row(fake, stack)["data"]["routedInterfaces"], "GE3")
+    ge3 = row_named(edge_ports(fake, state), "GE3")
     assert (ge3["override"], ge3["wanOverlay"]) == (True, "USER_DEFINED")
     assert [(r["name"], r["interfaces"]) for r in rows(fake)] == [("isp-b", ["GE3"])]
     assert await converged(fake, load(files), state)
@@ -170,4 +200,47 @@ async def test_a_link_waits_when_the_override_of_its_port_is_held(
     report = await run(fake, load(files), state)
     assert report.schedule is not None, report.refused
     assert ("wan_links",) in {h.change.path[:1] for h in report.schedule.held}
+    assert sent_since(fake, since) == []
+
+
+async def test_a_link_waits_with_the_address_of_its_port_when_that_is_held(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    dhcp = "GE3: {mode: wan, addressing: dhcp"
+    edit(files, "profiles/ut1-spoke.yaml", dhcp, dhcp.replace("dhcp", "static"))
+    old = "192.0.2.2/30, gateway: 192.0.2.1"
+    edit(files, SPOKE_1_FILE, "  GE3: {}\n", f"  GE3: {{address: {old}}}\n")
+    spoke_2 = "  GE3: {address: 192.0.2.6/30, gateway: 192.0.2.5}\n"
+    edit(files, "edges/ut1-spoke-2.yaml", "  GE3: {}\n", spoke_2)
+    with (files / SPOKE_1_FILE).open("a") as file:
+        _ = file.write(
+            "wan_links:\n  isp-a: {mode: private, interfaces: [GE3],"
+            " source: 192.0.2.2, next_hop: 192.0.2.1}\n"
+        )
+    assert (await run(fake, load(files), state)).ok
+    take_over_unread(fake, state, "GE3")
+    new = "198.51.100.2/30, gateway: 198.51.100.1"
+    edit(files, SPOKE_1_FILE, old, new)
+    link = "source: 192.0.2.2, next_hop: 192.0.2.1"
+    edit(files, SPOKE_1_FILE, link, link.replace("192.0.2", "198.51.100"))
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert report.schedule is not None, report.refused
+    assert ("wan_links",) in {h.change.path[:1] for h in report.schedule.held}
+    assert sent_since(fake, since) == []
+
+
+async def test_changes_to_links_in_the_vco_show_while_their_port_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await with_links(tmp_path)
+    take_over_unread(fake, state, "GE4")
+    rows(fake).remove(row_named(rows(fake), "isp-b"))
+    row_named(rows(fake), "isp-a")["upstreamMbps"] = "70"
+    since = len(fake.calls)
+    drift = "\n".join(await lines(fake, load(files), state))
+    assert "wan_links.isp-a.bandwidth" in drift
+    assert "wan_links.isp-b.interfaces" in drift
     assert sent_since(fake, since) == []
