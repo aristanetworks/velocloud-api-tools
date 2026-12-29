@@ -5,14 +5,15 @@ remove phase. A binding field is the field one binding reads (`segments.<name>.<
 under segments); its source is the module or record it lives in. A creation write
 carries the source's creation defaults and no user changes.
 Hold: a change not written because the read holds a field; the change is under that
-field (unreadable), shares its module (same module), or is the rewrite a changed
-resource needs in a referrer whose module it holds (not rewritten).
+field (unreadable), shares its module (same module), is the rewrite a changed
+resource needs in a referrer whose module it holds (not rewritten), or removes a key
+that a held removal keeps in the resource it refers to (kept with the other).
 """
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Final, Literal, override
+from typing import Final, Literal, NamedTuple, override
 
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage import operations as ops
@@ -123,6 +124,14 @@ class HoldCause(StrEnum):
     UNREADABLE = "unreadable"
     SAME_MODULE = "same module"
     NOT_REWRITTEN = "not rewritten"
+    KEPT_WITH_OTHER = "kept with the other"
+
+
+class KeptWith(NamedTuple):
+    """The resource that keeps a key, and the key by its path in the referrer."""
+
+    resource: ResourceKey
+    entry: FieldPath
 
 
 @dataclass(frozen=True)
@@ -134,6 +143,8 @@ class Hold:
     cause: HoldCause
     field: FieldPath
     after: ResourceKey | None = None
+    kept_with: KeptWith | None = None
+    """The resource whose *field* is held, when it is not the hold's own."""
 
 
 @dataclass(frozen=True)
@@ -185,12 +196,19 @@ def holding_field(
     return holding(kind, held, source_of(kind, binding_field(path)))
 
 
+class KeptChange(NamedTuple):
+    """A change that a run keeps back, and the held field that makes it."""
+
+    change: FieldChange
+    field: FieldPath
+
+
 def _split_changes(
     comparison: ResourceComparison, held: Collection[FieldPath]
-) -> tuple[list[FieldChange], list[tuple[FieldChange, FieldPath]]]:
-    """What a run writes of *comparison*, and what it keeps back with the held field."""
+) -> tuple[list[FieldChange], list[KeptChange]]:
+    """What a run writes of *comparison*, and what it keeps back."""
     written: list[FieldChange] = []
-    kept: list[tuple[FieldChange, FieldPath]] = []
+    kept: list[KeptChange] = []
     for change in comparison.changes:
         if change.outcome is not FieldOutcome.APPLY:
             continue
@@ -198,7 +216,7 @@ def _split_changes(
         if path is None:
             written.append(change)
         else:
-            kept.append((change, path))
+            kept.append(KeptChange(change, path))
     return written, kept
 
 
@@ -207,6 +225,13 @@ def written_changes(
 ) -> tuple[FieldChange, ...]:
     """The changes of *comparison* that a run writes: none whose module *held* holds."""
     return tuple(_split_changes(comparison, held)[0])
+
+
+def kept_changes(
+    comparison: ResourceComparison, held: Collection[FieldPath]
+) -> tuple[KeptChange, ...]:
+    """The changes of *comparison* that a run keeps back: *held* holds their module."""
+    return tuple(_split_changes(comparison, held)[1])
 
 
 def is_held_key(path: FieldPath) -> bool:
@@ -295,8 +320,12 @@ def steps_for(
     desired: Resource | None,
     observed: Observation | None,
     covered: Collection[FieldPath] = (),
+    kept_with_other: Collection[Hold] = (),
 ) -> ResourceSteps:
-    """The steps that make the resource *desired*, with what is held or refused."""
+    """The steps that make the resource *desired*, with what is held or refused.
+
+    Neither the *covered* changes nor those of *kept_with_other* are written.
+    """
     key = comparison.key
     if comparison.action is Action.REMOVE:
         return ResourceSteps(remove=(Call(delete_operation(key)),))
@@ -305,7 +334,8 @@ def steps_for(
         return ResourceSteps()
     holds = observed.held if observed else {}
     written, kept = _split_changes(comparison, holds)
-    apply = [c for c in written if c.path not in covered]
+    unwritten = {*covered, *(h.change.path for h in kept_with_other)}
+    apply = [c for c in written if c.path not in unwritten]
     held = [
         Hold(key, c, HoldCause.UNREADABLE, _held_field(c.path, holds))
         for c in comparison.changes
@@ -315,6 +345,7 @@ def steps_for(
         if change.path not in covered:
             unsent = replace(change, outcome=FieldOutcome.HELD, reason=holds[path])
             held.append(Hold(key, unsent, HoldCause.SAME_MODULE, path))
+    held += kept_with_other
     applied = {binding_field(c.path) for c in apply}
     rewritten = any(source_of(key.kind, f) == "deviceSettings" for f in applied)
     vpns = hub_lists(key, desired, observed, apply, rewritten=rewritten)

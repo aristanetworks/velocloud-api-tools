@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final, Literal, NamedTuple, override
 
 from pyvelo.core.json import ABSENT
@@ -19,6 +20,7 @@ from pyvelo.manage.safety_checks import call_problems, final_problems, unresolve
 from pyvelo.manage.safety_state import FieldState, State
 from pyvelo.manage.steps import (
     Call,
+    Hold,
     Step,
     Write,
     binding_field,
@@ -56,11 +58,15 @@ class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
 
 
 class ScheduleInputs(NamedTuple):
-    """The plan, its comparisons and the defaulted files' resources, by resource."""
+    """The plan, its comparisons and the defaulted files' resources, by resource.
+
+    *kept* holds, by resource, the removals left out while another resource keeps a key.
+    """
 
     plan: Plan
     comparisons: dict[ResourceKey, ResourceComparison]
     wanted: dict[ResourceKey, Resource]
+    kept: Mapping[ResourceKey, Sequence[Hold]] = MappingProxyType({})
 
 
 def schedule_inputs(plan: Plan, desired: Documents) -> ScheduleInputs:
@@ -168,6 +174,6 @@ def check_steps(
         if after := [p for p in unresolved(state, touched) if p not in known]:
             messages = tuple(p.message for p in after)
             raise ScheduleRefused(number, messages, render_step(step))
-    if end := final_problems(state, plan, wanted, known):
+    if end := final_problems(state, plan, wanted, known, inputs.kept):
         raise ScheduleRefused("end", tuple(end))
     return tuple(p.message for p in initial)

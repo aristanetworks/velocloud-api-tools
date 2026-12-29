@@ -2,29 +2,33 @@
 
 Cascade: a write that removes `KeysOf` keys covers the referrers' removals of them;
     any other change to the map, or to the referrer's via, rewrites the referrer.
+Kept key: a key whose removal is held; the referrers' removals of it are held with it.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings.base import Source, is_module
 from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
-from pyvelo.manage.markers import keys_of_sites, via_name
+from pyvelo.manage.flatten import FieldPath, entry_of, flatten, starts_with, under
+from pyvelo.manage.markers import KeysOfSite, keys_of_sites, map_keys, via_name
 from pyvelo.manage.model import Resource, ResourceKey, Wanted
-from pyvelo.manage.read import Observation, Seen, observed_flat
+from pyvelo.manage.read import Observation, Seen, held_in, observed_flat
 from pyvelo.manage.safety import removed_keys
 from pyvelo.manage.snapshot import Module
 from pyvelo.manage.steps import (
     SOURCE_ORDER,
     Hold,
     HoldCause,
+    KeptWith,
     ResourceSteps,
     Write,
     binding_field,
     holding,
+    kept_changes,
     source_of,
+    written_changes,
 )
 
 type Found = dict[ResourceKey, ResourceSteps]
@@ -47,6 +51,17 @@ def _writes(steps: ResourceSteps, *, build_only: bool = False) -> list[Write]:
     return [s for s in found if isinstance(s, Write)]
 
 
+def _staying(
+    site: KeysOfSite, comparisons: _Compared, wanted: Wanted, observed: Seen
+) -> Iterator[tuple[str, ResourceComparison]]:
+    """Each referrer of *site* that keeps its target, by the target's name."""
+    for referrer, comparison in comparisons.items():
+        name = via_name(wanted.get(referrer), site.marker)
+        seen = via_name(seen_value(observed, referrer), site.marker)
+        if referrer.kind == site.referrer and name is not None and name == seen:
+            yield name, comparison
+
+
 def covered(
     found: Found, comparisons: _Compared, wanted: Wanted, observed: Seen
 ) -> dict[ResourceKey, set[FieldPath]]:
@@ -63,17 +78,64 @@ def covered(
             for key, s in found.items()
             if marker.cascade and key.kind == site.target
         }
-        for referrer, comparison in comparisons.items():
-            name = via_name(wanted.get(referrer), marker)
-            seen = via_name(seen_value(observed, referrer), marker)
-            if referrer.kind != site.referrer or name is None or name != seen:
-                continue
+        for name, comparison in _staying(site, comparisons, wanted, observed):
             entries = gone.get(name, set())
             if paths := {
                 p for p in _applied(comparison) if p[: len(path) + 1] in entries
             }:
-                covered_paths[referrer] = covered_paths.get(referrer, set()) | paths
+                covered_paths.setdefault(comparison.key, set()).update(paths)
     return covered_paths
+
+
+def held_removals(
+    comparison: ResourceComparison, wanted: Wanted, observed: Seen, path: FieldPath
+) -> dict[str, FieldPath]:
+    """Each key of the map at *path* whose removal is held, with the field behind it."""
+    key = comparison.key
+    if (value := wanted.get(key)) is None:
+        return {}
+    removed = {*map_keys(seen_value(observed, key), path)} - {*map_keys(value, path)}
+    return {
+        entry: kept.field
+        for kept in kept_changes(comparison, held_in(observed, key))
+        if (entry := entry_of(kept.change.path, path)) is not None and entry in removed
+    }
+
+
+def kept_with_target(
+    comparisons: _Compared, wanted: Wanted, observed: Seen
+) -> dict[ResourceKey, list[Hold]]:
+    """The referrers' removals of each key that a held removal keeps, by referrer."""
+    found: dict[ResourceKey, list[Hold]] = {}
+    for site in keys_of_sites():
+        path, marker = site.path, site.marker
+        keeping = {
+            key.name: entries
+            for key, comparison in comparisons.items()
+            if key.kind == site.target
+            and (entries := held_removals(comparison, wanted, observed, marker.path))
+        }
+        if not keeping:
+            continue
+        for name, comparison in _staying(site, comparisons, wanted, observed):
+            referrer, entries = comparison.key, keeping.get(name, {})
+            target = ResourceKey(site.target, name)
+            for change in written_changes(comparison, held_in(observed, referrer)):
+                entry = entry_of(change.path, path)
+                if entry is None or entry not in entries:
+                    continue
+                reason = held_in(observed, target)[entries[entry]]
+                unsent = replace(change, outcome=FieldOutcome.HELD, reason=reason)
+                found.setdefault(referrer, []).append(
+                    Hold(
+                        referrer,
+                        unsent,
+                        HoldCause.KEPT_WITH_OTHER,
+                        entries[entry],
+                        kept_with=KeptWith(target, (*path, entry)),
+                    )
+                )
+    return found
 
 
 def _reshapes(

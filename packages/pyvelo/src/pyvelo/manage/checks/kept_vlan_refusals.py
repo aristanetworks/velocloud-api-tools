@@ -1,0 +1,65 @@
+"""Edges that would be written with no address for a VLAN their profile keeps.
+
+kept VLAN = a profile VLAN that the files remove and the run leaves in place. The VCO
+refuses an edge's settings while a VLAN with an address per edge has none on a port.
+"""
+
+from collections.abc import Iterator
+
+from pyvelo.manage.bindings.switched_rows import profile_vlan_ports
+from pyvelo.manage.checks.proposed_run import ProposedRun
+from pyvelo.manage.flatten import entry_of, render_path
+from pyvelo.manage.markers import map_keys
+from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.model.vlan import PerEdge
+from pyvelo.manage.problems import Problem
+from pyvelo.manage.schedule_cascade import held_removals
+
+
+def _addressed(run: ProposedRun, edge: ResourceKey, profile: str) -> set[str]:
+    """The VLANs of *profile* that *edge* has an address for: none if not on it.
+
+    One that cannot be read counts: it stays as stored.
+    """
+    seen = run.seen.get(edge)
+    if (
+        seen is None
+        or not isinstance(seen.value, Edge)
+        or seen.value.profile != profile
+    ):
+        return set()
+    maps = (("vlans",), ("overrides", "vlans"))
+    held = (entry_of(at, path) for path in maps for at in seen.held)
+    return {
+        *(vlan for path in maps for vlan in map_keys(seen.value, path)),
+        *(vlan for vlan in held if vlan is not None),
+    }
+
+
+def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
+    """Each kept VLAN on a port of an edge that the run writes without an address."""
+    comparisons = {found.key: found for found in run.plan.resources}
+    wanted = dict(run.documents.resources())
+    for name, edge in run.documents.edges.items():
+        key, on = ResourceKey("Edge", name), ResourceKey("Profile", edge.profile)
+        profile, stored = comparisons.get(on), run.seen.get(on)
+        if profile is None or stored is None or not isinstance(stored.value, Profile):
+            continue
+        kept = held_removals(profile, wanted, run.seen, ("vlans",))
+        written = run.after.moves(name) or run.after.changes_in(key, "deviceSettings")
+        if not kept or not written:
+            continue
+        wire = run.snapshot.profiles[edge.profile]
+        for vlan in sorted(kept.keys() - _addressed(run, key, edge.profile)):
+            settings = stored.value.vlans[vlan]
+            ports = profile_vlan_ports(wire, edge.model, settings.vlan_id)
+            if isinstance(settings.addressing, PerEdge) and not (
+                edge.port_overrides.keys() >= {*ports}
+            ):
+                yield Problem(
+                    run.documents.files.get(key),
+                    render_path(("vlans", vlan)),
+                    f"profile {edge.profile} keeps VLAN {vlan} (VLAN ID"
+                    f" {settings.vlan_id}), whose removal is held, and this edge has no"
+                    " address for it; make the profile readable first",
+                )

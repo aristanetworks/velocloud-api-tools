@@ -37,6 +37,7 @@ from pyvelo.manage.rule_comments import comments_added
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot, vco_id, vco_name
 from pyvelo.manage.steps import (
+    Hold,
     HoldCause,
     Step,
     Write,
@@ -261,11 +262,23 @@ def outside_changes(plan: Plan, edited: Mapping[ResourceKey, Flat]) -> tuple[str
     return (*unread, *changed, *gone, *renamed, *refused)
 
 
+def _why_held(hold: Hold) -> str:
+    setting = f"{label_of(hold.resource)}: {_setting(hold.resource, hold.change.path)}"
+    if hold.kept_with is None:
+        return (
+            f"{setting} cannot be changed while {_setting(hold.resource, hold.field)},"
+            f" which is saved with it, cannot be read: {hold.change.reason}"
+        )
+    other, entry = hold.kept_with
+    return (
+        f"{setting} cannot be removed while {label_of(other)} keeps VLAN {entry[-1]}:"
+        f" its {_setting(other, hold.field)} cannot be read: {hold.change.reason}"
+    )
+
+
 def _held(schedule: Schedule, edited: Collection[ResourceKey]) -> tuple[str, ...]:
     return tuple(
-        f"{label_of(hold.resource)}: {_setting(hold.resource, hold.change.path)} cannot"
-        f" be changed while {_setting(hold.resource, hold.field)}, which is saved"
-        f" with it, cannot be read: {hold.change.reason}"
+        _why_held(hold)
         for hold in schedule.held
         if hold.resource in edited and hold.cause is not HoldCause.UNREADABLE
     )

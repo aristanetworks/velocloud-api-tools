@@ -371,6 +371,14 @@ def edge_configuration_named(fake: FakeVco, name: str) -> int:
     return fake.store.stacks[edge_named(fake, name)].edge
 
 
+def make_cloud_security_unreadable(fake: FakeVco, profile: str) -> Json:
+    settings = device_settings_row(fake, configuration_named(fake, profile))
+    stored = settings["data"]["segments"][0]["css"]
+    was = stored["provider"]
+    stored["provider"] = {"unknown": 1}
+    return was
+
+
 def make_vlan_unreadable(settings: Row) -> None:
     settings["data"]["lan"]["networks"][0]["dhcp"]["leaseTimeSeconds"] = "soon"
 

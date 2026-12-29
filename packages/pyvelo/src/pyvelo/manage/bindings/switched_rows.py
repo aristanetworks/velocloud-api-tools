@@ -22,6 +22,7 @@ from pyvelo.manage.bindings.helpers import (
     module_data,
     override_change,
     rows_at,
+    stored_models,
     with_named,
     without_named,
 )
@@ -37,7 +38,7 @@ from pyvelo.manage.bindings.vlans_get import (
 )
 from pyvelo.manage.model.edge_overrides import PortOverride, SwitchedOverride
 from pyvelo.manage.model.profile import Disabled, Routed
-from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 
 
 def _profile_switched_rows(wire: EdgeWire, family: str) -> list[dict[str, Json]]:
@@ -219,6 +220,11 @@ def vlan_ports(wire: EdgeWire, vlan_id: int) -> list[str]:
     profile = _profile_switched_rows(wire, edge_family_of(wire))
     edge = edge_switched_rows(module_data(wire, "deviceSettings"))
     return _carrying(_effective(profile, edge), vlan_id)
+
+
+def profile_vlan_ports(wire: ProfileWire, family: str, vlan_id: int) -> list[str]:
+    """The profile's enabled ports of *family* that carry *vlan_id*."""
+    return _carrying(rows_at(stored_models(wire).get(family), *SWITCHED), vlan_id)
 
 
 def reconcile_vlan_ports(wire: EdgeWire, module: dict[str, Json]) -> None:

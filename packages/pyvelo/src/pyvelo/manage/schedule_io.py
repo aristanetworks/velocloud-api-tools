@@ -10,7 +10,7 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import Plan, plan
 from pyvelo.manage.read import Seen, holds_of, observed_flats
 from pyvelo.manage.schedule import Schedule
-from pyvelo.manage.steps import Hold, HoldCause, render_step
+from pyvelo.manage.steps import Hold, HoldCause, KeptWith, render_step
 
 
 def plan_from(
@@ -28,7 +28,12 @@ def plan_from(
 
 def _why(hold: Hold) -> str:
     field, reason = render_path(hold.field), hold.change.reason
-    match hold.cause, hold.after:
+    match hold.cause, hold.after or hold.kept_with:
+        case HoldCause.KEPT_WITH_OTHER, KeptWith(other, entry):
+            return (
+                f"kept while {other.label} keeps VLAN {entry[-1]}, whose removal is"
+                f" held with {field}: {reason}"
+            )
         case HoldCause.NOT_REWRITTEN, ResourceKey() as after:
             return (
                 f"not rewritten after {after.label} changed: {field} is held: {reason}"
