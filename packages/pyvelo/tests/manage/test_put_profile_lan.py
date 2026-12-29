@@ -316,8 +316,9 @@ def hub_port_written(
 ) -> dict[str, Json]:
     def change(modules: Any) -> None:
         block = modules["deviceSettings"]["data"]["models"]["edge6X0"]
-        row = row_named(block["routedInterfaces"], port)
-        row |= with_values(row, stored)
+        rows = block["routedInterfaces"]
+        row = row_named(rows, port)
+        rows[rows.index(row)] = with_values(row, stored)
 
     wire = edited(spoke(HUB_STAGE, "ut1-hub"), change)
     value = with_port(HUB_STAGE, port, mode, "ut1-hub")
@@ -360,6 +361,19 @@ def test_lldp_turned_on_keeps_the_other_layer_2_settings() -> None:
         "GE3", stating(wan_dhcp("auto_detected"), lldp=True), {("l2", "lldp"): None}
     )
     assert row == with_values(before, {("l2", "lldp"): {"enabled": True}})
+
+
+def test_a_port_whose_lldp_is_no_object_is_not_written() -> None:
+    lldp = stating(wan_dhcp("auto_detected"), lldp=True)
+    with pytest.raises(PutError) as refused:
+        _ = hub_port_written("GE3", lldp, {("l2", "lldp"): True})
+    assert str(refused.value) == "port GE3: l2.lldp of the profile's row is no object"
+
+
+def test_a_port_row_that_lacks_lldp_gets_it_when_turned_on() -> None:
+    lldp = stating(wan_dhcp("auto_detected"), lldp=True)
+    row = hub_port_written("GE3", lldp, {("l2", "lldp"): ABSENT})
+    assert dig(row, "l2", "lldp") == {"enabled": True}
 
 
 def test_a_role_change_moves_the_settings_the_file_leaves_out() -> None:

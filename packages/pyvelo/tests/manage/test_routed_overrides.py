@@ -76,6 +76,7 @@ LAN_STATIC: Final = RoutedOverride(
     segment="Global Segment",
     address=IPv4Interface("10.141.3.1/24"),
 )
+UNUSABLE_LLDP: Final = "port GE3: l2.lldp of the profile's row is no object"
 HUB_GE4: Final = EdgeInterface(address=IPv4Interface("192.0.2.2/30"))
 
 
@@ -527,6 +528,20 @@ def test_the_put_refuses_a_take_over_the_ui_cannot_make(
             wire, EdgeOverrides(interfaces={port: UI_WAN_DHCP}), desired_at(STAGE)
         )
     assert str(refused.value) == reason
+
+
+def test_an_override_over_a_profile_row_with_unusable_lldp_is_held() -> None:
+    wire, edge = hub()
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
+    after = in_profile(after, "GE3", lambda row: row["l2"].update(lldp=True))
+    assert ge3_read(after) == Unrepresentable(UNUSABLE_LLDP)
+
+
+def test_a_take_over_of_a_profile_row_with_unusable_lldp_is_not_written() -> None:
+    made = with_values(profile_routed(hub()[0], "GE3"), {("l2", "lldp"): True})
+    with pytest.raises(PutError) as refused:
+        _ = override_row(made, UI_WAN_DHCP, -1, sfp=False, stored={})
+    assert str(refused.value) == UNUSABLE_LLDP
 
 
 def serving_dhcp_on_ge4(wire: EdgeWire) -> EdgeWire:

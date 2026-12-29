@@ -16,6 +16,7 @@ from typing import NamedTuple, TypedDict
 
 from pyvelo.core.json import ABSENT, Json, copy_json, dig, is_dict, same_json
 from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
     NOT_YET,
     as_object,
@@ -282,7 +283,10 @@ def read_override(
     )
     if isinstance(port, Unrepresentable):
         return port
-    expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
+    try:
+        expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
+    except PutError as error:
+        return Unrepresentable(str(error))
     as_stored = copy_json(dict(row))
     _options_listed(as_stored)
     return (

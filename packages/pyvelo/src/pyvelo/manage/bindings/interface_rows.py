@@ -6,6 +6,7 @@ from typing import Final, NamedTuple, TypedDict
 
 from pyvelo.core.json import ABSENT, Json, dig, is_list, same_json, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
     NOT_YET,
     as_object,
@@ -240,7 +241,8 @@ def set_setting(row: dict[str, Json], path: tuple[str, ...], value: Json) -> Non
     """Set the setting at *path* of routed row *row*, in place, to *value*."""
     *parents, key = path
     if (holder := made_at(row, parents)) is None:
-        raise TypeError(f"{'.'.join(parents)} of a routed row is no object")
+        at = ".".join(parents)
+        raise PutError(f"port {row['name']}: {at} of the profile's row is no object")
     holder[key] = value
 
 
