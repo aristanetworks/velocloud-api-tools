@@ -13,7 +13,7 @@ from pydantic import SecretStr
 
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.api_token import ApiTokenId, CreateApiToken
-from pyvelo.manage.token_calls import seen_through, signed_in
+from pyvelo.manage.token_calls import CertificateCheck, seen_through, signed_in
 from pyvelo.manage.token_common import (
     PASSWORD,
     VCO_FAILURES,
@@ -169,6 +169,7 @@ class _Creation:
         self._order = order
         self._host = host
         self._certificate = certificate
+        self._verify: CertificateCheck = checking(certificate)
         self._file = file
         self._progress = progress
 
@@ -179,7 +180,7 @@ class _Creation:
             order.username,
             password,
             operator=order.operator,
-            verify=checking(self._certificate),
+            verify=self._verify,
         ) as session:
             try:
                 level = await login_level(
@@ -209,7 +210,9 @@ class _Creation:
                 else:
                     await seen_through(take_back)
             if old is not None:
-                await seen_through(end_old(session, level, old, self._progress))
+                await seen_through(
+                    end_old(self._host, level, old, self._progress, verify=self._verify)
+                )
 
     async def _made(self, session: LoginSession, level: Level, new: _NewToken) -> int:
         """The new token's ID, which *new* keeps too, for when Ctrl-C ends the wait."""
@@ -247,7 +250,7 @@ class _Creation:
     async def _checked(self, level: Level, token: SecretStr) -> SavedToken:
         """The new token as the file keeps it, once the VCO has answered to it."""
         async with signed_in(
-            self._host, token, verify=checking(self._certificate), read_only=True
+            self._host, token, verify=self._verify, read_only=True
         ) as sender:
             details = await sender.details()
         if not is_login_of(level, details.owner, self._order.username):

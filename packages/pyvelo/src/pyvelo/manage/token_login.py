@@ -3,11 +3,10 @@
 import asyncio
 import json
 import logging
-import ssl
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from threading import Lock
-from typing import Final, Literal, final
+from typing import Final, final
 
 import httpx2
 from anyio import CancelScope
@@ -19,6 +18,7 @@ from pyvelo.client.protocol import check_rpc_result, guard_tls_handshake
 from pyvelo.core import JsonRpcRequest, JsonRpcResponse, VcoModel
 from pyvelo.core.json import Json, dig
 from pyvelo.manage.token_calls import (
+    CertificateCheck,
     UnreadableAnswerError,
     connection_error,
     seen_through,
@@ -100,7 +100,7 @@ async def logged_in(
     password: SecretStr,
     *,
     operator: bool,
-    verify: Literal[True] | ssl.SSLContext,
+    verify: CertificateCheck,
 ) -> AsyncGenerator[LoginSession]:
     """Log in to *host*, and log out at the end, also after an error or a cancellation.
 

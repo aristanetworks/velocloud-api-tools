@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from threading import Lock
 from typing import Final, Literal, NamedTuple, final
 from uuid import UUID
@@ -46,6 +47,8 @@ ALREADY_DOWNLOADED: Final = RpcError(-32603, "API token was already downloaded")
 REFRESHED: Final = RpcError(-32000, "tokenError [api token invalid]")
 REVOKED: Final = RpcError(-32000, "tokenError [Invalid API Token]")
 EXPIRED: Final = RpcError(-32000, "tokenError [API Token has expired]")
+
+UUID_NUMBERS: Final = count(1)
 
 OTHER_LEVEL: Final[Mapping[tuple[LevelName, str], RpcError]] = {
     ("enterprise", "enterpriseProxy/getEnterpriseProxy"): RpcError(
@@ -137,7 +140,7 @@ class Token:
         self.id_ = id_
         self.name = name
         self.level: LevelName = level
-        self.uuid = str(UUID(int=id_))
+        self.uuid = str(UUID(int=next(UUID_NUMBERS)))
         self.expires = CREATED + lifetime
         self.downloaded = False
         self.dead: RpcError | None = None

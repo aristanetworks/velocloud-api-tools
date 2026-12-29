@@ -19,6 +19,10 @@ _PATIENCE: Final = 5.0
 """How long a cancelled call is still waited for."""
 
 
+type CertificateCheck = Literal[True] | ssl.SSLContext
+"""How the certificate of a VCO is checked: normally, or with a context of its own."""
+
+
 class UnreadableAnswerError(Exception):
     """An answer of the VCO is not what its method gives; the call may have worked."""
 
@@ -84,7 +88,7 @@ async def signed_in(
     host: str,
     token: SecretStr,
     *,
-    verify: Literal[True] | ssl.SSLContext,
+    verify: CertificateCheck,
     read_only: bool,
 ) -> AsyncGenerator[TokenSession]:
     """Send calls to *host* with *token*.

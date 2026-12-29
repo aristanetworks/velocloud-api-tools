@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 from api_tokens import jwt_with
 from manage_testing import RpcError
+from pydantic import SecretStr
 from pyvelo.manage.token_file import (
     OwnedToken,
     SavedToken,
@@ -21,16 +22,20 @@ from tls_support import (
 from token_command_helpers import (
     ALL_LEVELS,
     CLOSED,
+    DEAD,
     NOT_REVOKED,
     OPERATOR_READ,
     REVOKE,
     USER,
     WHO,
+    WHOSE_ID,
     Commands,
     cannot_save,
     folders_cannot_be_synced,
     interrupt,
     old_revoked,
+    old_was_dead,
+    signers_of_revokes,
     stopped_in_the_save,
 )
 from token_vco import (
@@ -44,6 +49,7 @@ from token_vco import (
     Failure,
     LevelName,
     Token,
+    TokenVco,
 )
 
 
@@ -245,12 +251,74 @@ def test_add_replace_revokes_the_old_one_after_the_new_one_is_saved(
     (saved,) = at_revoke
     assert saved is not None
     assert saved.token.get_secret_value() == new.value
-    assert commands.vco.arrived[-1] == (revoke, new.value, {"id": old.id_})
-    assert commands.vco.methods.count(revoke) == 1
+    assert signers_of_revokes(commands) == [(old.value, old.id_)]
     assert logins(commands) == []
     assert commands.live == [*others, new]
     for other in ALL_LEVELS:
         assert commands.entry(other) is not None
+
+
+@DEAD
+def test_add_replace_of_a_dead_token_has_nothing_left_to_do(
+    commands: Commands, why: RpcError
+) -> None:
+    old = commands.save_old("operator")
+    old.dead = why
+    ran = commands.add(commands.vco.add_token("operator").value, "--replace")
+    assert ran[::2] == (0, "")
+    saved, was_dead = ran.out.splitlines()
+    assert saved.startswith("saved a token for ")
+    assert was_dead == old_was_dead(old)
+
+
+@WHOSE_ID
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_add_replace_leaves_the_token_that_has_the_old_ones_id_now(
+    commands: Commands, level: LevelName, *, of_new: bool
+) -> None:
+    old = commands.save_old(level, token=TokenVco().add_token(level))
+    others = [] if of_new else [commands.vco.add_token(level)]
+    new = commands.vco.add_token(level)
+    assert (new if of_new else others[0]).id_ == old.id_
+    refused = commands.add(new.value)
+    assert refused.status == 3
+    assert "is saved already" in refused.out
+    ran = commands.add(new.value, "--replace")
+    assert ran[::2] == (0, "")
+    assert ran.out.splitlines()[1:] == [old_was_dead(old)]
+    assert commands.live == [*others, new]
+    entry = commands.entry(level)
+    assert entry is not None
+    assert entry.token.get_secret_value() == new.value
+
+
+@pytest.mark.parametrize(
+    ("value", "why"),
+    [
+        ("hidden-wörd", "The API token has a character that cannot be sent"),
+        ("hidden-word", None),
+    ],
+)
+def test_add_replaces_a_saved_text_that_is_no_token(
+    commands: Commands, value: str, why: str | None
+) -> None:
+    old = commands.save_old("operator")
+    commands.secrets.append(value)
+    entry = commands.entry("operator")
+    assert entry is not None
+    changed = entry.model_copy(update={"token": SecretStr(value)})
+    commands.keep(VcoTokens(operator=changed))
+    new = commands.vco.add_token("operator")
+    ran = commands.add(new.value, "--replace")
+    left = ran.out.splitlines()[1]
+    if why is None:
+        assert (ran.status, left) == (0, old_was_dead(old))
+    else:
+        assert ran.status == 5
+        assert f"may still work: revoke it in the VCO's web interface; {why}" in (
+            left.replace("the command could not: ", "")
+        )
+    assert commands.live == [old, new]
 
 
 @pytest.mark.parametrize("words", [[], ["--replace"]])

@@ -5,13 +5,12 @@ import asyncio
 import getpass
 import os
 import re
-import ssl
 import sys
 import warnings
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Final, Literal, NamedTuple, NoReturn, TextIO, override
+from typing import Final, NamedTuple, NoReturn, TextIO, override
 
 import httpx2
 from pydantic import SecretStr, ValidationError
@@ -26,7 +25,7 @@ from pyvelo.client.certificates import (
 from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.core.errors import VcoError
 from pyvelo.manage.exit_codes import REFUSED
-from pyvelo.manage.token_calls import UnreadableAnswerError
+from pyvelo.manage.token_calls import CertificateCheck, UnreadableAnswerError
 from pyvelo.manage.token_file import (
     VcoTokens,
     prove_changeable,
@@ -338,6 +337,6 @@ def _undecided(shown: ShownCertificate, why: str) -> CommandEndedError:
     )
 
 
-def checking(certificate: str | None) -> Literal[True] | ssl.SSLContext:
+def checking(certificate: str | None) -> CertificateCheck:
     """How a login or a client checks a VCO whose accepted *certificate* this is."""
     return True if certificate is None else only_certificate(certificate)

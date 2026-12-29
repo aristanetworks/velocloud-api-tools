@@ -31,11 +31,16 @@ from tls_support import (
     CertificateFiles,
 )
 from token_vco import (
+    ALREADY_REVOKED,
     COOKIE_START,
+    EXPIRED,
     LEVELS,
+    NO_SUCH_TOKEN,
     OWNER_NAMES,
     PASSWORD,
     PASSWORD_HASH,
+    REFRESHED,
+    REVOKED,
     SALT,
     LevelName,
     Token,
@@ -181,8 +186,15 @@ class Commands:
         }
         return entries[level]
 
-    def save_old(self, level: LevelName, *, certificate: str | None = None) -> Token:
-        old = self.vco.add_token(level)
+    def save_old(
+        self,
+        level: LevelName,
+        *,
+        certificate: str | None = None,
+        token: Token | None = None,
+    ) -> Token:
+        old = self.vco.add_token(level) if token is None else token
+        self.secrets += old.values
         fields = {
             "token": SecretStr(old.value),
             "token_id": old.id_,
@@ -233,6 +245,18 @@ def old_revoked(old: Token) -> str:
     return f"the old token (ID {old.id_}, made for {user}) was revoked"
 
 
+def old_was_dead(old: Token) -> str:
+    return old_revoked(old).replace("was revoked", "did not work any more")
+
+
+def signers_of_revokes(commands: Commands) -> list[tuple[str | None, Json]]:
+    return [
+        (one.credential, one.params["id"])
+        for one in commands.vco.arrived
+        if one.method.endswith("/revokeApiToken")
+    ]
+
+
 def stopped_in_the_save(monkeypatch: pytest.MonkeyPatch, *, replaced: bool) -> None:
     replace = os.replace
 
@@ -249,6 +273,14 @@ needs_full = pytest.mark.skipif(
     not Path("/dev/full").exists(), reason="needs /dev/full"
 )
 REVOKE: Final = "network/revokeApiToken"
+DEAD: Final = pytest.mark.parametrize(
+    "why",
+    [REFRESHED, REVOKED, EXPIRED, ALREADY_REVOKED, NO_SUCH_TOKEN],
+    ids=["refreshed", "revoked", "expired", "revoked before", "unknown"],
+)
+WHOSE_ID: Final = pytest.mark.parametrize(
+    "of_new", [True, False], ids=["ID of the new token", "ID of another user's token"]
+)
 NOT_REVOKED: Final = [
     pytest.param(b'"rows":0', "the VCO did not confirm it", id="no rows"),
     pytest.param(b'"rows":1,"error":"kept"', "kept", id="an error"),

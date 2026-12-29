@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from manage_testing import RpcError
 from pyvelo.manage import token_create
 from pyvelo.manage.token_file import (
     OwnedToken,
@@ -33,11 +34,13 @@ from token_command_helpers import (
     ALL_LEVELS,
     CLOSED,
     CLOSED_OUTPUT,
+    DEAD,
     NOT_REVOKED,
     OPERATOR_READ,
     REVOKE,
     USER,
     WHO,
+    WHOSE_ID,
     Commands,
     Ran,
     cannot_save,
@@ -46,6 +49,8 @@ from token_command_helpers import (
     interrupt,
     needs_full,
     old_revoked,
+    old_was_dead,
+    signers_of_revokes,
     stopped_in_the_save,
 )
 from token_vco import (
@@ -54,10 +59,10 @@ from token_vco import (
     OWNER_NAMES,
     PASSWORD,
     REFUSED_ON_PURPOSE,
-    REVOKED,
     WRONG_LOGIN,
     Failure,
     LevelName,
+    TokenVco,
 )
 
 DAY_MS: Final = 24 * 60 * 60 * 1000
@@ -490,6 +495,8 @@ def test_replace_revokes_the_old_one_after_the_new_one_is_saved(
     assert saved.startswith(f"saved a token for {WHO[level]}")
     assert revoked == old_revoked(old)
     assert at_revoke == [commands.new.value]
+    assert signers_of_revokes(commands) == [(old.value, old.id_)]
+    assert commands.vco.sessions == {}
     assert commands.live == [*others, commands.new]
     assert old.dead is not None
     for other in ALL_LEVELS:
@@ -530,19 +537,35 @@ def test_replace_that_cannot_revoke_names_the_old_token(
     assert entry.token.get_secret_value() == commands.new.value
 
 
-@pytest.mark.parametrize("known", [True, False], ids=["revoked", "unknown"])
+@DEAD
 @pytest.mark.parametrize("level", ALL_LEVELS)
 def test_replace_of_a_dead_token_has_nothing_left_to_do(
-    commands: Commands, level: LevelName, *, known: bool
+    commands: Commands, level: LevelName, why: RpcError
 ) -> None:
     old = commands.save_old(level)
-    old.dead = REVOKED
-    if not known:
-        commands.at[f"{LEVELS[level].scope}/revokeApiToken"] = commands.vco.tokens.clear
+    old.dead = why
     ran = commands.create("--replace", level=level)
-    assert ran.status == 0
-    assert ran.out.startswith("saved a token for ")
-    assert ran.out.count("\n") == 1
+    assert ran[::2] == (0, "")
+    saved, was_dead = ran.out.splitlines()
+    assert saved.startswith("saved a token for ")
+    assert was_dead == old_was_dead(old)
+
+
+@WHOSE_ID
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_replace_leaves_the_token_that_has_the_old_ones_id_now(
+    commands: Commands, level: LevelName, *, of_new: bool
+) -> None:
+    old = commands.save_old(level, token=TokenVco().add_token(level))
+    others = [] if of_new else [commands.vco.add_token(level)]
+    ran = commands.create("--replace", level=level)
+    assert (commands.new if of_new else others[0]).id_ == old.id_
+    assert ran[::2] == (0, "")
+    assert ran.out.splitlines()[1:] == [old_was_dead(old)]
+    assert commands.live == [*others, commands.new]
+    entry = commands.entry(level)
+    assert entry is not None
+    assert entry.token.get_secret_value() == commands.new.value
 
 
 def test_replace_that_is_refused_for_another_reason_names_the_old_token(

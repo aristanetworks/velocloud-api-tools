@@ -155,8 +155,11 @@ _KINDS: Final[tuple[_Kind, ...]] = (
 )
 
 
-def _token_uuid(token: str) -> uuid.UUID:
-    """The ``tokenUuid`` claim of the JWT *token*, or ``VcoTokenFormatError``."""
+def token_uuid(token: str) -> uuid.UUID:
+    """What tells the JWT *token* from every other one: its ``tokenUuid`` claim.
+
+    Raises ``VcoTokenFormatError`` when it has none.
+    """
     segments = token.rsplit(maxsplit=1)[-1].split(".")
     claim: object = None
     if len(segments) == _JWT_SEGMENTS:
@@ -207,7 +210,7 @@ async def _find_row(
 async def _look_up(client: VcoClientProtocol) -> _Found:
     calls = _TokenOwnerCalls(client)
     token = client._token.get_secret_value()  # pyright: ignore[reportPrivateUsage]  # the client keeps its token private
-    row = await _find_row(client, calls, _token_uuid(token))
+    row = await _find_row(client, calls, token_uuid(token))
     for kind in _KINDS:
         if (match := kind.match(row)) is not None:
             break

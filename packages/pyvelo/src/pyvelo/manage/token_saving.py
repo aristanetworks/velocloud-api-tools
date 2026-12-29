@@ -3,7 +3,7 @@
 from typing import NamedTuple
 
 from pyvelo.manage.exit_codes import NOT_DONE
-from pyvelo.manage.token_calls import Sender
+from pyvelo.manage.token_calls import CertificateCheck
 from pyvelo.manage.token_common import CommandEndedError, note, refusal
 from pyvelo.manage.token_ends import Progress
 from pyvelo.manage.token_file import (
@@ -12,7 +12,13 @@ from pyvelo.manage.token_file import (
     TokenFileError,
     VcoTokens,
 )
-from pyvelo.manage.token_levels import Level, revoked, saved_token, who_has, with_token
+from pyvelo.manage.token_levels import (
+    Level,
+    revoked_by_itself,
+    saved_token,
+    who_has,
+    with_token,
+)
 
 
 def tell_waiting() -> None:
@@ -84,11 +90,17 @@ def save_token(
 
 
 async def end_old(
-    sender: Sender, level: Level, old: SavedToken, progress: Progress
+    host: str,
+    level: Level,
+    old: SavedToken,
+    progress: Progress,
+    *,
+    verify: CertificateCheck,
 ) -> None:
-    """Revoke the token that was replaced, and keep in *progress* how that went."""
-    revocation = await revoked(sender, level, old.token_id)
+    """Let the token that was replaced revoke itself; *progress* keeps how that went."""
+    revocation = await revoked_by_itself(host, level, old, verify=verify)
     progress.not_revoked = revocation.failure
     if revocation.failure is None:
         progress.replaced = None
-        progress.ended = None if revocation.was_dead else old
+        progress.ended = old
+        progress.ended_before = revocation.was_dead

@@ -15,7 +15,7 @@ from pyvelo.client.exceptions import (
     VcoTokenOwnerError,
     is_dead_token,
 )
-from pyvelo.client.token_owner import ApiTokenDetails
+from pyvelo.client.token_owner import ApiTokenDetails, token_uuid
 from pyvelo.manage.token_calls import TokenSession, seen_through, signed_in
 from pyvelo.manage.token_common import (
     API_TOKEN,
@@ -80,15 +80,13 @@ def _refuse_unsendable(token: SecretStr) -> None:
 async def _add(
     token: SecretStr, place: Place, progress: Progress, *, replace: bool
 ) -> None:
-    host = place.host
-    async with signed_in(
-        host, token, verify=checking(place.certificate), read_only=not replace
-    ) as sender:
+    host, verify = place.host, checking(place.certificate)
+    async with signed_in(host, token, verify=verify, read_only=True) as sender:
         level, details = await _asked(sender)
         kept = place.file.tokens.kept_for(host)
         old = saved_token(kept, level)
         # Revoking the token that is added would end the only one the user has.
-        again = old is not None and old.token_id == details.token_id
+        again = old is not None and _same_token(old.token, token)
         if again:
             old = None
         else:
@@ -102,7 +100,7 @@ async def _add(
         save_token(place, level, entry, old, progress)
         if old is not None:
             await telling_when_stopped(
-                seen_through(end_old(sender, level, old, progress)),
+                seen_through(end_old(host, level, old, progress, verify=verify)),
                 "waiting for the answer to the revoke, which can take 5 seconds",
             )
 
@@ -125,6 +123,16 @@ async def _asked(sender: TokenSession) -> tuple[Level, ApiTokenDetails]:
         raise refusal(
             f"the VCO does not tell whose token this is: {told(error)}"
         ) from error
+
+
+def _same_token(saved: SecretStr, added: SecretStr) -> bool:
+    """Whether both are one token, which gets another value when it is renewed."""
+    try:
+        return token_uuid(saved.get_secret_value()) == token_uuid(
+            added.get_secret_value()
+        )
+    except VcoTokenFormatError:
+        return False
 
 
 def _days(details: ApiTokenDetails) -> int:

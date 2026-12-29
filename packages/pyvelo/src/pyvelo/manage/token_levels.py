@@ -7,7 +7,12 @@ from typing import NamedTuple
 from pydantic import BaseModel, SecretStr
 
 from pyvelo.client.endpoints import Call
-from pyvelo.client.exceptions import VcoOperationError, is_revoke_of_ended_token
+from pyvelo.client.exceptions import (
+    VcoCredentialsError,
+    VcoOperationError,
+    is_dead_token,
+    is_revoke_of_ended_token,
+)
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_proxy import EnterpriseProxyGroup
 from pyvelo.client.groups.network import NetworkGroup
@@ -34,7 +39,12 @@ from pyvelo.client.token_owner import (
     ApiTokenDetails,
 )
 from pyvelo.core import RowsModifiedConfirmation, VcoModel
-from pyvelo.manage.token_calls import Sender, UnreadableAnswerError
+from pyvelo.manage.token_calls import (
+    CertificateCheck,
+    Sender,
+    UnreadableAnswerError,
+    signed_in,
+)
 from pyvelo.manage.token_common import VCO_FAILURES, printable, told
 from pyvelo.manage.token_file import OwnedToken, SavedToken, VcoTokens
 from pyvelo.manage.token_login import LoginRefused
@@ -242,16 +252,41 @@ class Revocation(NamedTuple):
 
 
 async def revoked(sender: Sender, level: Level, token_id: int) -> Revocation:
-    """Revoke a token."""
+    """Revoke the token *token_id*, which must be one that *sender* made, or its own.
+
+    An ID that was saved can belong to another token after a VCO is installed again.
+    """
     try:
         answer = await level_calls(level).revoke(sender, ApiTokenId(id_=token_id))
     except VCO_FAILURES as error:
-        if isinstance(error, VcoOperationError) and is_revoke_of_ended_token(error):
+        if isinstance(error, VcoOperationError) and (
+            is_dead_token(error) or is_revoke_of_ended_token(error)
+        ):
             return Revocation(was_dead=True)
         return Revocation(told(error))
     if answer.error or answer.rows != 1:
         return Revocation(answer.error or "the VCO did not confirm it")
     return Revocation()
+
+
+async def revoked_by_itself(
+    host: str,
+    level: Level,
+    token: SavedToken,
+    *,
+    verify: CertificateCheck,
+) -> Revocation:
+    """Revoke a saved token of *level* with a session of its own.
+
+    Only its own VCO accepts it, so no other token can be revoked in its place.
+    """
+    try:
+        async with signed_in(
+            host, token.token, verify=verify, read_only=False
+        ) as sender:
+            return await revoked(sender, level, token.token_id)
+    except VcoCredentialsError as error:
+        return Revocation(told(error))
 
 
 def token_entry(

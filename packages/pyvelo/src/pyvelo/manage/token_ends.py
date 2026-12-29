@@ -30,7 +30,9 @@ class Progress:
     replaced: SavedToken | None = None
     """An old token that is out of the file and may still work."""
     ended: SavedToken | None = None
-    """The old token once it is revoked."""
+    """The old token once it does not work any more."""
+    ended_before: bool = False
+    """Whether that was so before the command."""
     not_revoked: str | None = None
     """Why the revoke of the token that is left failed, if it was tried."""
 
@@ -42,7 +44,8 @@ class Progress:
             old = _old(self.replaced, until)
             lines.append(f"{old} may still work: {self.by_hand()}")
         if self.ended is not None:
-            lines.append(f"{_old(self.ended)} was revoked")
+            how = "did not work any more" if self.ended_before else "was revoked"
+            lines.append(f"{_old(self.ended)} {how}")
         return lines
 
     def done(self, result: str, old: SavedToken | None = None) -> None:
