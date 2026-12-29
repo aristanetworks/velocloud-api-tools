@@ -1,13 +1,11 @@
 """What differs between the tokens of an operator, an MSP and an enterprise."""
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
-from typing import NamedTuple, final
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import NamedTuple
 
-import httpx2
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, SecretStr
 
-from pyvelo.client import VcoClient
 from pyvelo.client.endpoints import Call
 from pyvelo.client.exceptions import VcoOperationError, is_revoke_of_ended_token
 from pyvelo.client.groups.enterprise import EnterpriseGroup
@@ -20,66 +18,162 @@ from pyvelo.client.schemas.api_token import (
     CreatedApiToken,
     CreateUserApiToken,
     EnterpriseOwner,
+    GetUserByName,
     MspOwner,
     OperatorOwner,
     TokenOwner,
 )
-from pyvelo.client.token_owner import ApiTokenDetails, token_details
-from pyvelo.core import RowsModifiedConfirmation, VcoModel
-from pyvelo.manage.token_common import VCO_FAILURES, checking, printable, told
-from pyvelo.manage.token_file import OwnedToken, SavedToken, VcoTokens
-from pyvelo.manage.token_login import (
-    EnterpriseLogin,
-    LoginLevel,
-    MspLogin,
-    OperatorLogin,
-    Sender,
-    UnreadableAnswerError,
-    connection_error,
+from pyvelo.client.schemas.enterprise import EnterpriseResult, GetEnterprise
+from pyvelo.client.schemas.enterprise_proxy import (
+    EnterpriseProxyResult,
+    GetEnterpriseProxy,
 )
+from pyvelo.client.token_owner import (
+    ENTERPRISE_USER_BY_NAME,
+    MSP_USER_BY_NAME,
+    ApiTokenDetails,
+)
+from pyvelo.core import RowsModifiedConfirmation, VcoModel
+from pyvelo.manage.token_calls import Sender, UnreadableAnswerError
+from pyvelo.manage.token_common import VCO_FAILURES, printable, told
+from pyvelo.manage.token_file import OwnedToken, SavedToken, VcoTokens
+from pyvelo.manage.token_login import LoginRefused
 
 
-def who_has(level: LoginLevel, user: str) -> str:
+@dataclass(frozen=True, slots=True)
+class OperatorLevel:
+    """An operator's token or login."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _OwnedLevel:
+    owner_id: int
+    name: str
+    """The name of the MSP or enterprise."""
+    user_id: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MspLevel(_OwnedLevel):
+    """The token or login of a user of the MSP *owner_id*."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EnterpriseLevel(_OwnedLevel):
+    """The token or login of a user of the enterprise *owner_id*."""
+
+
+type Level = OperatorLevel | MspLevel | EnterpriseLevel
+
+
+async def login_level(session: Sender, username: str, *, operator: bool) -> Level:
+    """Whose login *session* is, as the VCO tells it; an *operator*'s needs no question.
+
+    Raises `LoginRefused` when it is neither an MSP's nor an enterprise's, and what
+    `Sender.send` raises.
+    """
+    if operator:
+        return OperatorLevel()
+    by_name = GetUserByName(username=username)
+    msp = await _unless_refused(_own_msp(session))
+    if not isinstance(msp, VcoOperationError):
+        user = await session.send(MSP_USER_BY_NAME, by_name)
+        return _msp_level(msp, user.id_)
+    enterprise = await _unless_refused(_own_enterprise(session))
+    if not isinstance(enterprise, VcoOperationError):
+        user = await session.send(ENTERPRISE_USER_BY_NAME, by_name)
+        return _enterprise_level(enterprise, user.id_)
+    raise LoginRefused(
+        f"the VCO names no MSP and no enterprise for this login: {msp}; {enterprise}"
+    )
+
+
+async def owner_level(sender: Sender, owner: TokenOwner) -> Level:
+    """The level of *owner*, whose token *sender* sends with, as the VCO names it.
+
+    Raises what `Sender.send` raises.
+    """
+    match owner:
+        case OperatorOwner():
+            return OperatorLevel()
+        case MspOwner():
+            return _msp_level(await _own_msp(sender), owner.user_id)
+        case EnterpriseOwner():
+            return _enterprise_level(await _own_enterprise(sender), owner.user_id)
+
+
+def _own_msp(sender: Sender) -> Awaitable[EnterpriseProxyResult]:
+    return sender.send(EnterpriseProxyGroup.get_enterprise_proxy, GetEnterpriseProxy())
+
+
+def _own_enterprise(sender: Sender) -> Awaitable[EnterpriseResult]:
+    return sender.send(EnterpriseGroup.get_enterprise, GetEnterprise())
+
+
+def _msp_level(msp: EnterpriseProxyResult, user_id: int) -> MspLevel:
+    if not isinstance(msp.name, str):
+        raise UnreadableAnswerError(EnterpriseProxyGroup.get_enterprise_proxy.method)
+    return MspLevel(owner_id=msp.id_, name=msp.name, user_id=user_id)
+
+
+def _enterprise_level(enterprise: EnterpriseResult, user_id: int) -> EnterpriseLevel:
+    return EnterpriseLevel(
+        owner_id=enterprise.id_, name=enterprise.name, user_id=user_id
+    )
+
+
+async def _unless_refused[Res](answer: Awaitable[Res]) -> Res | VcoOperationError:
+    """The *answer*, or the VCO's refusal of the call to a user of another level."""
+    try:
+        return await answer
+    except VcoOperationError as error:
+        # Such an error is about the session itself, which has ended.
+        if error.error.startswith("tokenError"):
+            raise
+        return error
+
+
+def who_has(level: Level, user: str) -> str:
     """The user of a token, with the MSP or enterprise, as a message names them."""
     match level:
-        case OperatorLogin():
+        case OperatorLevel():
             return f"the operator {printable(user)}"
-        case MspLogin():
+        case MspLevel():
             return f"the MSP {printable(level.name)} ({printable(user)})"
-        case EnterpriseLogin():
+        case EnterpriseLevel():
             return f"the enterprise {printable(level.name)} ({printable(user)})"
 
 
-def saved_token(kept: VcoTokens, level: LoginLevel) -> SavedToken | None:
+def saved_token(kept: VcoTokens, level: Level) -> SavedToken | None:
     """The token kept at *level*, for the same MSP or enterprise."""
     match level:
-        case OperatorLogin():
+        case OperatorLevel():
             return kept.operator
-        case MspLogin():
+        case MspLevel():
             return kept.msps.get(level.owner_id)
-        case EnterpriseLogin():
+        case EnterpriseLevel():
             return kept.enterprises.get(level.owner_id)
 
 
-def with_token(kept: VcoTokens, level: LoginLevel, token: SavedToken) -> VcoTokens:
+def with_token(kept: VcoTokens, level: Level, token: SavedToken) -> VcoTokens:
     """*kept* with *token* as the one of *level*."""
     match level, token:
-        case MspLogin(), OwnedToken():
+        case MspLevel(), OwnedToken():
             return kept.with_owned("msps", level.owner_id, token)
-        case EnterpriseLogin(), OwnedToken():
+        case EnterpriseLevel(), OwnedToken():
             return kept.with_owned("enterprises", level.owner_id, token)
         case _:
             return kept.with_operator(token)
 
 
-def is_login_of(level: LoginLevel, owner: TokenOwner, username: str) -> bool:
+def is_login_of(level: Level, owner: TokenOwner, username: str) -> bool:
     """Whether *owner* is the user *username* whose login *level* describes."""
     match level, owner:
-        case OperatorLogin(), OperatorOwner():
+        case OperatorLevel(), OperatorOwner():
             return owner.username.casefold() == username.casefold()
-        case MspLogin(), MspOwner():
+        case MspLevel(), MspOwner():
             theirs = (owner.enterprise_proxy_id, owner.user_id)
-        case EnterpriseLogin(), EnterpriseOwner():
+        case EnterpriseLevel(), EnterpriseOwner():
             theirs = (owner.enterprise_id, owner.user_id)
         case _:
             return False
@@ -95,16 +189,16 @@ class LevelCalls(NamedTuple):
     revoke: Callable[[Sender, ApiTokenId], Awaitable[RowsModifiedConfirmation]]
 
 
-def level_calls(level: LoginLevel) -> LevelCalls:
+def level_calls(level: Level) -> LevelCalls:
     """The token calls of *level*."""
     match level:
-        case OperatorLogin():
+        case OperatorLevel():
             return LevelCalls(
                 _sent(NetworkGroup.create_network_api_token),
                 _sent(NetworkGroup.download_network_api_token),
                 _sent(NetworkGroup.revoke_network_api_token),
             )
-        case MspLogin():
+        case MspLevel():
             return LevelCalls(
                 _sent_for(
                     level.user_id,
@@ -113,7 +207,7 @@ def level_calls(level: LoginLevel) -> LevelCalls:
                 _sent(EnterpriseProxyGroup.download_enterprise_proxy_api_token),
                 _sent(EnterpriseProxyGroup.revoke_enterprise_proxy_api_token),
             )
-        case EnterpriseLogin():
+        case EnterpriseLevel():
             return LevelCalls(
                 _sent_for(level.user_id, EnterpriseGroup.create_enterprise_api_token),
                 _sent(EnterpriseGroup.download_enterprise_api_token),
@@ -147,7 +241,7 @@ class Revocation(NamedTuple):
     """Whether it did not work before either."""
 
 
-async def revoked(sender: Sender, level: LoginLevel, token_id: int) -> Revocation:
+async def revoked(sender: Sender, level: Level, token_id: int) -> Revocation:
     """Revoke a token."""
     try:
         answer = await level_calls(level).revoke(sender, ApiTokenId(id_=token_id))
@@ -160,58 +254,8 @@ async def revoked(sender: Sender, level: LoginLevel, token_id: int) -> Revocatio
     return Revocation()
 
 
-@final
-class TokenSession:
-    """Sends calls with an API token; `signed_in` makes it."""
-
-    def __init__(self, host: str, client: VcoClient) -> None:
-        """Send to *host* with *client*."""
-        self._host = host
-        self._client = client
-
-    async def send[Req: VcoModel, Res: BaseModel](
-        self, call: Call[..., Req, Res], request: Req
-    ) -> Res:
-        """The result of *call*; its errors are those of `LoginSession.send`."""
-        try:
-            return await self._reached(call.unscoped(self._client, request))
-        except ValidationError:
-            pass
-        # Raised outside the handler: the validation error holds the whole answer.
-        raise UnreadableAnswerError(call.method)
-
-    async def details(self) -> ApiTokenDetails:
-        """What the VCO tells about the token itself. Raises `VCO_FAILURES`."""
-        return await self._reached(token_details(self._client))
-
-    async def _reached[T](self, answer: Awaitable[T]) -> T:
-        try:
-            return await answer
-        except httpx2.RequestError as error:
-            failure = connection_error(self._host, error)
-        # Raised outside the handler: httpx2's error holds the request with the token.
-        raise failure
-
-
-@asynccontextmanager
-async def signed_in(
-    host: str, token: SecretStr, certificate: str | None, *, read_only: bool
-) -> AsyncGenerator[TokenSession]:
-    """Send calls to *host* with *token*.
-
-    Raises `VcoCredentialsError` when it has a character that cannot be sent.
-    """
-    async with VcoClient(
-        host,
-        token.get_secret_value(),
-        verify_ssl=checking(certificate),
-        read_only=read_only,
-    ) as client:
-        yield TokenSession(host, client)
-
-
 def token_entry(
-    level: LoginLevel, token: SecretStr, details: ApiTokenDetails, *, lifetime_days: int
+    level: Level, token: SecretStr, details: ApiTokenDetails, *, lifetime_days: int
 ) -> SavedToken:
     """*token* of a user of *level*, as the file keeps it."""
     saved = SavedToken(
@@ -222,6 +266,6 @@ def token_entry(
         expires=details.expires,
         lifetime_days=lifetime_days,
     )
-    if isinstance(level, OperatorLogin):
+    if isinstance(level, OperatorLevel):
         return saved
     return OwnedToken.model_validate({**dict(saved), "name": level.name})

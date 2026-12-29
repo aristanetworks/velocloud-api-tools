@@ -1,7 +1,6 @@
 """`token add`: save an API token that was made in the VCO's web interface."""
 
 import asyncio
-import os
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Final
@@ -17,37 +16,24 @@ from pyvelo.client.exceptions import (
     is_dead_token,
 )
 from pyvelo.client.token_owner import ApiTokenDetails
+from pyvelo.manage.token_calls import TokenSession, seen_through, signed_in
 from pyvelo.manage.token_common import (
     API_TOKEN,
-    accepted_certificate,
     asked_secret,
+    checking,
+    opened,
     refusal,
     told,
-    vco_host,
 )
-from pyvelo.manage.token_file import (
-    LONGEST_DAYS,
-    changing_tokens,
-    prove_changeable,
-    read_tokens,
-    tokens_path,
-)
-from pyvelo.manage.token_levels import (
-    TokenSession,
-    saved_token,
-    signed_in,
-    token_entry,
-)
-from pyvelo.manage.token_login import LoginLevel, owner_level, seen_through
+from pyvelo.manage.token_ends import Progress, carried_out, telling_when_stopped
+from pyvelo.manage.token_file import LONGEST_DAYS, changing_tokens
+from pyvelo.manage.token_levels import Level, owner_level, saved_token, token_entry
 from pyvelo.manage.token_saving import (
     Place,
-    Progress,
-    carried_out,
     end_old,
     refuse_second,
     save_token,
     tell_waiting,
-    telling_when_stopped,
 )
 
 _INCOMPLETE: Final = (
@@ -72,11 +58,7 @@ def add_token(order: AddOrder) -> int:
 
 
 def _ask_and_keep(order: AddOrder, progress: Progress) -> None:
-    host = vco_host(order.host)
-    path = tokens_path(os.environ)
-    prove_changeable(path)
-    saved = read_tokens(path).kept_for(host).certificate
-    certificate = accepted_certificate(host, saved=saved, given=order.trust)
+    host, path, certificate = opened(order.host, trust=order.trust)
     token = asked_secret(API_TOKEN, piped=order.token_stdin)
     _refuse_unsendable(token)
     with changing_tokens(path, waiting=tell_waiting) as file:
@@ -100,7 +82,7 @@ async def _add(
 ) -> None:
     host = place.host
     async with signed_in(
-        host, token, place.certificate, read_only=not replace
+        host, token, verify=checking(place.certificate), read_only=not replace
     ) as sender:
         level, details = await _asked(sender)
         kept = place.file.tokens.kept_for(host)
@@ -125,7 +107,7 @@ async def _add(
             )
 
 
-async def _asked(sender: TokenSession) -> tuple[LoginLevel, ApiTokenDetails]:
+async def _asked(sender: TokenSession) -> tuple[Level, ApiTokenDetails]:
     """Whose token it is that *sender* sends with, and what the VCO tells about it."""
     try:
         details = await sender.details()

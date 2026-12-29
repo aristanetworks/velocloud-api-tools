@@ -1,7 +1,6 @@
 """`token create`: log in with a password, make an API token, and save or print it."""
 
 import asyncio
-import os
 import secrets
 import sys
 from collections.abc import Coroutine
@@ -14,54 +13,44 @@ from pydantic import SecretStr
 
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.api_token import ApiTokenId, CreateApiToken
+from pyvelo.manage.token_calls import seen_through, signed_in
 from pyvelo.manage.token_common import (
     PASSWORD,
     VCO_FAILURES,
     CommandEndedError,
-    accepted_certificate,
     asked_secret,
     checking,
+    opened,
     printable,
     refusal,
     told,
     unwritten,
-    vco_host,
 )
+from pyvelo.manage.token_ends import Progress, carried_out, telling_when_stopped
 from pyvelo.manage.token_file import (
     OpenTokenFile,
     SavedToken,
     VcoTokens,
     changing_tokens,
-    prove_changeable,
-    read_tokens,
-    tokens_path,
 )
 from pyvelo.manage.token_levels import (
+    Level,
+    OperatorLevel,
     is_login_of,
     level_calls,
+    login_level,
     revoked,
     saved_token,
-    signed_in,
     token_entry,
 )
-from pyvelo.manage.token_login import (
-    LoginLevel,
-    LoginSession,
-    OperatorLogin,
-    logged_in,
-    login_level,
-    seen_through,
-)
+from pyvelo.manage.token_login import LoginSession, logged_in
 from pyvelo.manage.token_saving import (
     Place,
-    Progress,
-    carried_out,
     described,
     end_old,
     refuse_second,
     save_token,
     tell_waiting,
-    telling_when_stopped,
 )
 
 _REVOKE_LIMIT: Final = 5.0
@@ -112,8 +101,7 @@ class _CreationProgress(Progress):
         if self.unused is not None:
             lines.append(
                 f'the new token "{printable(self.unused.name)}" may be in the VCO,'
-                " and is not"
-                f" saved: {self.by_hand()}"
+                f" and is not saved: {self.by_hand()}"
             )
         return [*lines, *super().lines()]
 
@@ -134,13 +122,12 @@ def create_token(order: CreateOrder) -> int:
 def _make_and_keep(order: CreateOrder, progress: _CreationProgress) -> None:
     if order.printed and sys.stdout is None:  # pyright: ignore[reportUnnecessaryComparison]  # it is None when the process starts with it closed
         raise refusal("--print needs standard output, and it is closed")
-    host = vco_host(order.host)
-    path = tokens_path(os.environ)
-    if not order.printed:
-        prove_changeable(path)
-    kept = read_tokens(path).kept_for(host)
-    _refuse_second_operator(order, host, kept)
-    certificate = accepted_certificate(host, saved=kept.certificate, given=order.trust)
+    host, path, certificate = opened(
+        order.host,
+        trust=order.trust,
+        changes=not order.printed,
+        check=lambda host, kept: _refuse_second_operator(order, host, kept),
+    )
     password = asked_secret(PASSWORD, piped=order.password_stdin)
     with (
         nullcontext()
@@ -164,7 +151,7 @@ def _make_and_keep(order: CreateOrder, progress: _CreationProgress) -> None:
 def _refuse_second_operator(order: CreateOrder, host: str, kept: VcoTokens) -> None:
     # The level of any other login is known only once it is open.
     if order.operator and not order.printed:
-        refuse_second(host, OperatorLogin(), kept, replace=order.replace)
+        refuse_second(host, OperatorLevel(), kept, replace=order.replace)
 
 
 @final
@@ -224,9 +211,7 @@ class _Creation:
             if old is not None:
                 await seen_through(end_old(session, level, old, self._progress))
 
-    async def _made(
-        self, session: LoginSession, level: LoginLevel, new: _NewToken
-    ) -> int:
+    async def _made(self, session: LoginSession, level: Level, new: _NewToken) -> int:
         """The new token's ID, which *new* keeps too, for when Ctrl-C ends the wait."""
         try:
             lifetime = timedelta(days=self._order.days) // timedelta(milliseconds=1)
@@ -238,7 +223,7 @@ class _Creation:
         return new.id_
 
     async def _fetched(
-        self, session: LoginSession, level: LoginLevel, token_id: int
+        self, session: LoginSession, level: Level, token_id: int
     ) -> SavedToken:
         try:
             request = ApiTokenId(id_=token_id)
@@ -249,9 +234,7 @@ class _Creation:
                 1, f"the new token cannot be used: {told(error)}"
             ) from error
 
-    def _hand_over(
-        self, level: LoginLevel, new: SavedToken, old: SavedToken | None
-    ) -> None:
+    def _hand_over(self, level: Level, new: SavedToken, old: SavedToken | None) -> None:
         """Save *new* in the place of *old*, or print it."""
         if self._file is None:
             _print_token(new.token)
@@ -261,10 +244,10 @@ class _Creation:
         place = Place(self._file, self._host, self._certificate)
         save_token(place, level, new, old, self._progress)
 
-    async def _checked(self, level: LoginLevel, token: SecretStr) -> SavedToken:
+    async def _checked(self, level: Level, token: SecretStr) -> SavedToken:
         """The new token as the file keeps it, once the VCO has answered to it."""
         async with signed_in(
-            self._host, token, self._certificate, read_only=True
+            self._host, token, verify=checking(self._certificate), read_only=True
         ) as sender:
             details = await sender.details()
         if not is_login_of(level, details.owner, self._order.username):
@@ -275,7 +258,7 @@ class _Creation:
             )
         return token_entry(level, token, details, lifetime_days=self._order.days)
 
-    async def _take_back_unused(self, session: LoginSession, level: LoginLevel) -> None:
+    async def _take_back_unused(self, session: LoginSession, level: Level) -> None:
         new = self._progress.unused
         if new is None or new.id_ is None:
             return

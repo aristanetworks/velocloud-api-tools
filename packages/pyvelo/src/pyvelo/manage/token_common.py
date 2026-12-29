@@ -8,8 +8,9 @@ import re
 import ssl
 import sys
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
+from pathlib import Path
 from typing import Final, Literal, NamedTuple, NoReturn, TextIO, override
 
 import httpx2
@@ -25,7 +26,13 @@ from pyvelo.client.certificates import (
 from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.core.errors import VcoError
 from pyvelo.manage.exit_codes import REFUSED
-from pyvelo.manage.token_login import UnreadableAnswerError
+from pyvelo.manage.token_calls import UnreadableAnswerError
+from pyvelo.manage.token_file import (
+    VcoTokens,
+    prove_changeable,
+    read_tokens,
+    tokens_path,
+)
 
 _LONGEST_SECRET: Final = 4096
 _HOST: Final = re.compile(r"([a-z0-9._-]+|\[[0-9a-f:.]+\])(:[0-9]+)?")
@@ -146,7 +153,7 @@ class SecretiveParser(CommandParser):
     hides_typing: bool = True
 
 
-def vco_host(text: str) -> str:
+def _vco_host(text: str) -> str:
     """*text* as the tokens file names a VCO: in lowercase, with a port if it has one.
 
     Raises `CommandEndedError` when it is more than a name, or malformed.
@@ -234,7 +241,39 @@ def _piped(what: str) -> str:
         raise refusal(f"the {what} is not UTF-8 text") from None
 
 
-def accepted_certificate(
+class Opening(NamedTuple):
+    """What a command that contacts a VCO knows before it asks for a secret."""
+
+    host: str
+    path: Path
+    certificate: str | None
+    """The one certificate to accept, as PEM; None for normal checking."""
+
+
+def opened(
+    host: str,
+    *,
+    trust: str | None,
+    changes: bool = True,
+    check: Callable[[str, VcoTokens], None] | None = None,
+) -> Opening:
+    """The opening steps for *host* as typed: the tokens file, then the certificate.
+
+    *trust* is the fingerprint given, *changes* whether the file will be changed.
+    *check* gets the host and what is kept for it, and can refuse before any contact.
+    """
+    name = _vco_host(host)
+    path = tokens_path(os.environ)
+    if changes:
+        prove_changeable(path)
+    kept = read_tokens(path).kept_for(name)
+    if check is not None:
+        check(name, kept)
+    certificate = _accepted_certificate(name, saved=kept.certificate, given=trust)
+    return Opening(name, path, certificate)
+
+
+def _accepted_certificate(
     host: str, *, saved: str | None, given: str | None
 ) -> str | None:
     """The one certificate to accept from *host*, as PEM; None for normal checking.
