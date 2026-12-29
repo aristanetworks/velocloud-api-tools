@@ -156,19 +156,12 @@ _PORT_FLAGS: Final = (
     "dns_proxy",
     "lldp",
 )
-_SOURCE_CHECKS: Final[tuple[dict[str, Any], ...]] = (
-    {"trusted": False},
-    *(
-        {"trusted": True, "reverse_path_forwarding": check}
-        for check in get_args(ReversePathForwarding.__value__)
-    ),
-)
 # One draw per port, so that a profile of many ports stays within Hypothesis's limits.
 PORT_SETTINGS: Final[st.SearchStrategy[dict[str, Any]]] = st.sampled_from(
     [
-        dict(zip(_PORT_FLAGS, flags, strict=True)) | check | {"description": text}
+        dict(zip(_PORT_FLAGS, flags, strict=True)) | {"rpf": rpf, "description": text}
         for text in ("", "to the core")
-        for check in _SOURCE_CHECKS
+        for rpf in get_args(ReversePathForwarding.__value__)
         for flags in itertools.product((False, True), repeat=len(_PORT_FLAGS))
     ]
 )

@@ -15,9 +15,8 @@ ADDED_SETTINGS: Final = frozenset(
         "underlay_accounting",
         "ping_response",
         "dns_proxy",
-        "trusted",
         "lldp",
-        "reverse_path_forwarding",
+        "rpf",
         "description",
     }
 )

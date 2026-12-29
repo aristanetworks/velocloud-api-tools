@@ -451,6 +451,16 @@ PORT_READS: Final[Mapping[str, tuple[str, Changes, Interface]]] = {
         {("rpf",): "STRICT"},
         WAN,
     ),
+    "trusted port that checks as specific": (
+        "GE4",
+        {("trusted",): True, ("rpf",): "SPECIFIC"},
+        LAN,
+    ),
+    "trusted port without a reverse path forwarding": (
+        "GE3",
+        {("trusted",): True, ("rpf",): ABSENT},
+        WAN,
+    ),
     "null description": ("GE3", {("description",): None}, WAN),
     "VNF insertion": ("GE4", {("vnfInsertion",): True}, LAN),
 }
@@ -484,6 +494,11 @@ PORT_HOLDS: Final[Mapping[str, tuple[str, Changes, str]]] = {
         "GE3",
         {("trusted",): True, ("rpf",): "STRICT"},
         ': rpf is "STRICT", not "SPECIFIC", "LOOSE" or "DISABLED"',
+    ),
+    "trusted that is no boolean": (
+        "GE3",
+        {("trusted",): "yes", ("rpf",): "LOOSE"},
+        ': trusted is "yes", not false or true',
     ),
     "description that is no text": (
         "GE3",
@@ -542,9 +557,7 @@ def test_a_routed_port_the_model_cannot_state_is_held(
 def test_a_port_setting_reads_as_stored(
     port: str, usual: Routed, case: SettingCase
 ) -> None:
-    trusted: Changes = {("trusted",): True} if case.path == ("rpf",) else {}
-    stored = {**trusted, case.path: case.wire}
-    assert port_read(port, stored) == with_case(usual, case)
+    assert port_read(port, case.wire) == with_case(usual, case)
 
 
 def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:

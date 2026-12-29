@@ -14,6 +14,7 @@ from port_settings import (
     SETTING_CASES,
     SETTING_IDS,
     SettingCase,
+    source_check,
     stating,
     with_case,
 )
@@ -256,13 +257,20 @@ def test_a_held_override_is_left_as_it_is_while_another_port_is_written() -> Non
     assert edge_in(read_back(after)).port_overrides == {"GE3": LAN_STATIC}
 
 
-def test_an_unchanged_override_keeps_its_row_while_another_port_is_written() -> None:
+@pytest.mark.parametrize(
+    "check",
+    [source_check("LOOSE", trusted=False), source_check("SPECIFIC", trusted=True)],
+    ids=["untrusted loose", "trusted specific"],
+)
+def test_an_unchanged_override_keeps_its_row_while_another_port_is_written(
+    check: Changes,
+) -> None:
     wire, edge = hub()
     value = taking_over(edge, GE3=LAN_STATIC)
     unused: Changes = {
         ("l2", "speed"): "1G",
         ("l2", "losDetection"): False,
-        ("rpf",): "LOOSE",
+        **check,
         ("v6Detail", "natDirect"): "kept",
     }
 
@@ -361,6 +369,7 @@ def test_a_take_over_the_model_cannot_state_holds_its_port(
 FILLER_ROWS: Final[dict[str, Changes]] = {
     "stated": {("l2", "losDetection"): False, ("l2", "probeInterval"): "3"},
     "idle": {("l2", "speed"): "1G", ("rpf",): "LOOSE", ("ospf", "area"): 7},
+    "trusted": source_check("SPECIFIC", trusted=True),
     "timer": {("multicast", "pimHelloTimerSeconds"): 30},
     "absent": {("pingResponse",): ABSENT, ("trusted",): None, ("multicast",): ABSENT},
     "no gateway": {("addressing", "gateway"): ABSENT},
@@ -452,7 +461,8 @@ def test_an_override_setting_reads_back_as_written(
     wire, edge = hub()
     stated = with_case(port, case)
     after = written_at(STAGE, wire, taking_over(edge, GE3=stated))
-    assert dig(routed(after, "GE3"), *case.path) == case.wire
+    row = routed(after, "GE3")
+    assert {path: dig(row, *path) for path in case.wire} == case.wire
     assert ge3_read(after) == stated
 
 

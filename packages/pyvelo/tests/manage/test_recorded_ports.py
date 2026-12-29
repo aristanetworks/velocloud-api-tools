@@ -151,9 +151,7 @@ async def test_a_profile_ports_unstated_setting_is_shown_and_not_cleared(
     made = await recorded_earlier(tmp_path)
     change(profile_ge3(made))
     if edited:
-        edit(
-            made.folder, SPOKE_FILE, GE3_YAML, GE3_YAML.replace("}", ", trusted: true}")
-        )
+        edit(made.folder, SPOKE_FILE, GE3_YAML, GE3_YAML.replace("}", ", rpf: loose}"))
     report = await refused_run(made)
     assert report.refused == apply_once(SPOKE, GE3)
     assert report.plan is not None

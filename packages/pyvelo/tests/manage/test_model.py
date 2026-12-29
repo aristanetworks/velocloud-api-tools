@@ -280,17 +280,12 @@ def test_a_role_that_is_not_known_is_the_only_problem_of_its_port() -> None:
     ]
 
 
-@pytest.mark.parametrize("value", ["loose", "disabled"])
-def test_reverse_path_forwarding_needs_a_trusted_port(value: str) -> None:
-    stated = WAN_PORT | {"reverse_path_forwarding": value}
-    assert problems(Routed, stated) == [
-        (
-            "reverse_path_forwarding: applies only to a trusted port;"
-            " state trusted: true or drop it"
-        )
+def test_a_port_states_its_source_check_in_one_field() -> None:
+    assert Routed.model_validate(WAN_PORT).rpf == "specific"
+    assert Routed.model_validate(WAN_PORT | {"rpf": "loose"}).rpf == "loose"
+    assert problems(Routed, WAN_PORT | {"rpf": "strict"}) == [
+        "rpf: Input should be 'specific', 'loose' or 'disabled'"
     ]
-    trusted = Routed.model_validate(stated | {"trusted": True})
-    assert trusted.reverse_path_forwarding == value
 
 
 def test_the_schema_gives_no_default_for_the_settings_a_role_decides() -> None:

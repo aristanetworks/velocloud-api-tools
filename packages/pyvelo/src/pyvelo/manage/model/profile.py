@@ -188,12 +188,10 @@ class Routed(UserModel):
     """Whether the Edge answers pings on the port."""
     dns_proxy: bool = False
     """Whether the Edge acts as DNS proxy for clients on the port."""
-    trusted: bool = False
-    """Whether the port is a trusted source."""
     lldp: bool = False
     """Whether the port sends and receives LLDP."""
-    reverse_path_forwarding: ReversePathForwarding = "specific"
-    """How a trusted port checks source addresses: specific, loose or disabled."""
+    rpf: ReversePathForwarding = "specific"
+    """Reverse path forwarding: how strictly the port checks source addresses."""
     description: str = ""
     """A note about the port."""
 
@@ -233,13 +231,6 @@ class Routed(UserModel):
         if self.role == "lan" and self.overlay != "auto_detected":
             problems.append(
                 (("overlay",), "a lan port carries no WAN links; drop overlay")
-            )
-        if self.reverse_path_forwarding != "specific" and not self.trusted:
-            problems.append(
-                (
-                    ("reverse_path_forwarding",),
-                    "applies only to a trusted port; state trusted: true or drop it",
-                )
             )
         refuse(problems)
         return self

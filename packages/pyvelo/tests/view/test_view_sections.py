@@ -127,8 +127,8 @@ async def test_the_ports_name_each_roles_usual_settings(subject: str) -> None:
     )
     assert (
         "left out where usual: overlay auto_detected, ping_response true,"
-        " dns_proxy false, trusted false, lldp false,"
-        " reverse_path_forwarding specific; on a lan port, nat_direct false,"
+        " dns_proxy false, lldp false, rpf specific;"
+        " on a lan port, nat_direct false,"
         " edge_to_edge_encryption false, underlay_accounting false; on a wan port,"
         " nat_direct true, edge_to_edge_encryption true, underlay_accounting true"
     ) in body(answer)

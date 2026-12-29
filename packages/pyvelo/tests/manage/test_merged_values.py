@@ -28,13 +28,14 @@ from vlan_override_helpers import (
 GE3: Final = ("overrides", "interfaces", "GE3")
 DHCP: Final = "role: wan, addressing: dhcp, advertise: false"
 STATIC: Final = "role: wan, addressing: static, address: 192.0.2.2/30, advertise: false"
-TRUSTED: Final = f"{DHCP}, trusted: true"
-LOOSE: Final = f"{TRUSTED}, reverse_path_forwarding: loose"
+GATEWAY: Final = f"{STATIC}, gateway: 192.0.2.1"
 PROFILE_GE3: Final = (
     "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}"
 )
-ONLY_TRUSTED: Final = "applies only to a trusted port; state trusted: true or drop it"
 NO_GATEWAY: Final = "a dhcp port takes its gateway from the link; drop it"
+OTHER_NETWORK: Final = (
+    "192.0.2.1 is outside 198.51.100.0/30; write a gateway in the address's network"
+)
 NO_MODE: Final = "part of it would stay without the rest: it would have no mode"
 NO_SEGMENT: Final = "a wan port belongs to no segment; drop segment"
 
@@ -97,33 +98,17 @@ def told(field: str, why: str, left: str) -> str:
     )
 
 
-def rpf_told(files: str = "specific") -> str:
-    return told(
-        "reverse_path_forwarding",
-        ONLY_TRUSTED,
-        f"overrides.interfaces.GE3.reverse_path_forwarding (files {files}, VCO loose)",
-    )
-
-
 def _lan(row: Row) -> None:
     row.update(segmentId=0, wanOverlay="DISABLED")
     row["v6Detail"]["wanOverlay"] = "DISABLED"
 
 
-def _loose(row: Row) -> None:
-    row["rpf"] = "LOOSE"
-
-
-def _untrusted(row: Row) -> None:
-    row["trusted"] = False
-
-
-def _trusted_and_loose(row: Row) -> None:
-    row |= {"trusted": True, "rpf": "LOOSE"}
-
-
 def _gateway(row: Row) -> None:
     row["addressing"]["gateway"] = "192.0.2.1"
+
+
+def _moved(row: Row) -> None:
+    row["addressing"]["cidrIp"] = "198.51.100.2"
 
 
 class Case(NamedTuple):
@@ -135,19 +120,17 @@ class Case(NamedTuple):
 
 
 CASES: Final[dict[str, Case]] = {
-    "trusted dropped, loose in the VCO": Case(
-        TRUSTED, DHCP, _loose, rpf_told(), "reverse_path_forwarding"
-    ),
-    "loose added, trusted off in the VCO": Case(
-        TRUSTED,
-        LOOSE,
-        _untrusted,
+    "a gateway added in the files, another network in the VCO": Case(
+        STATIC,
+        GATEWAY,
+        _moved,
         told(
-            "reverse_path_forwarding",
-            ONLY_TRUSTED,
-            "overrides.interfaces.GE3.trusted (files true, VCO false)",
+            "gateway",
+            OTHER_NETWORK,
+            "overrides.interfaces.GE3.address"
+            " (files 192.0.2.2/30, VCO 198.51.100.2/30)",
         ),
-        "trusted",
+        "address",
     ),
     "dhcp in the files, a gateway in the VCO": Case(
         STATIC,
@@ -175,15 +158,6 @@ async def test_a_change_that_does_not_fit_the_vcos_values_is_refused_before_any_
         edit(made.folder, SPOKE_FILE, "priority: high", "priority: low")
     assert await refused(made) == case.refusal
     assert (await settled(made, case.settles)).ok
-
-
-async def test_a_roll_back_of_trusted_alone_is_refused_before_any_call(
-    tmp_path: Path,
-) -> None:
-    made = await overriding(tmp_path, DHCP)
-    _trusted_and_loose(made.row)
-    assert await refused(made, Named(SPOKE_2, (*GE3, "trusted"))) == rpf_told()
-    assert (await settled(made, "trusted", "reverse_path_forwarding")).ok
 
 
 async def test_a_roll_back_of_the_role_alone_is_refused_before_any_call(
@@ -292,51 +266,72 @@ async def test_a_vlan_id_used_twice_names_the_changed_vlans_as_possible_causes(
 async def test_a_field_that_does_not_fit_rolls_back_together_with_an_unread_port(
     tmp_path: Path,
 ) -> None:
-    made = await overriding(tmp_path, TRUSTED)
-    _loose(made.row)
-    made.state_ge3(TRUSTED, DHCP)
+    made = await overriding(tmp_path, STATIC)
+    _gateway(made.row)
+    made.state_ge3(STATIC, DHCP)
     ge4 = made.port("GE4")
     ge4 |= {"override": True, "addressing": {**ge4["addressing"], "type": "PPPOE"}}
     report = await rolled(
         made.fake,
         load(made.folder),
         made.state,
-        Named(SPOKE_2, (*GE3, "reverse_path_forwarding")),
+        Named(SPOKE_2, (*GE3, "gateway")),
         Named(SPOKE_2, ("interfaces", "GE4")),
     )
     assert report.ok
-    assert (made.row["rpf"], made.port("GE4")["override"]) == ("SPECIFIC", False)
+    assert made.row["addressing"]["gateway"] is None
+    assert made.port("GE4")["override"] is False
 
 
 async def test_a_file_that_states_what_the_vco_holds_is_not_refused(
     tmp_path: Path,
 ) -> None:
-    made = await overriding(tmp_path, TRUSTED)
-    _loose(made.row)
-    made.state_ge3(TRUSTED, LOOSE)
+    made = await overriding(tmp_path, STATIC)
+    _gateway(made.row)
+    made.state_ge3(STATIC, GATEWAY)
     since = len(made.fake.calls)
     assert (await run(made.fake, load(made.folder), made.state)).ok
     assert writes(made.fake, since) == []
 
 
+async def test_a_trusted_port_that_checks_as_specific_is_no_change(
+    tmp_path: Path,
+) -> None:
+    made = await overriding(tmp_path, DHCP)
+    ports = spoke_profile_family(made.fake, made.state)["routedInterfaces"]
+    rows = [made.row, row_named(ports, "GE3"), row_named(ports, "GE4")]
+    for row in rows:
+        row |= {"trusted": True, "rpf": "SPECIFIC"}
+    since = len(made.fake.calls)
+    assert (await run(made.fake, load(made.folder), made.state)).ok
+    assert writes(made.fake, since) == []
+    edit(made.folder, SPOKE_FILE, "priority: high", "priority: low")
+    edit(made.folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.9/24")
+    assert (await run(made.fake, load(made.folder), made.state)).ok
+    assert writes(made.fake, since) == [UPDATE, UPDATE]
+    ports = spoke_profile_family(made.fake, made.state)["routedInterfaces"]
+    rows = [made.row, row_named(ports, "GE3"), row_named(ports, "GE4")]
+    assert [(row["trusted"], row["rpf"]) for row in rows] == [(True, "SPECIFIC")] * 3
+
+
 async def test_drift_that_no_write_touches_is_not_refused(tmp_path: Path) -> None:
-    made = await overriding(tmp_path, TRUSTED)
-    _loose(made.row)
+    made = await overriding(tmp_path, STATIC)
+    _gateway(made.row)
     edit(made.folder, SPOKE_FILE, "priority: high", "priority: low")
     edit(made.folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.9/24")
     since = len(made.fake.calls)
     report = await run(made.fake, load(made.folder), made.state)
     assert report.refused is None
     assert writes(made.fake, since) == [UPDATE, UPDATE]
-    assert made.row["rpf"] == "LOOSE"
+    assert made.row["addressing"]["gateway"] == "192.0.2.1"
 
 
 async def test_a_port_the_same_run_changes_in_the_profile_is_checked_at_its_write(
     tmp_path: Path,
 ) -> None:
-    made = await overriding(tmp_path, TRUSTED)
-    _loose(made.row)
-    made.state_ge3(TRUSTED, DHCP)
+    made = await overriding(tmp_path, STATIC)
+    _gateway(made.row)
+    made.state_ge3(STATIC, DHCP)
     lldp = PROFILE_GE3.replace("}", ", lldp: true}")
     edit(made.folder, SPOKE_FILE, PROFILE_GE3, lldp)
     since = len(made.fake.calls)
@@ -346,6 +341,5 @@ async def test_a_port_the_same_run_changes_in_the_profile_is_checked_at_its_writ
     assert report.executed is not None
     assert report.executed.stop is not None
     assert report.executed.stop.reason == (
-        "cannot build the write: overrides.interfaces.GE3.reverse_path_forwarding:"
-        f" {ONLY_TRUSTED}"
+        f"cannot build the write: overrides.interfaces.GE3.gateway: {NO_GATEWAY}"
     )

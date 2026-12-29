@@ -11,6 +11,7 @@ from port_settings import (
     SETTING_CASES,
     SETTING_IDS,
     SettingCase,
+    source_check,
     stating,
     with_case,
 )
@@ -308,7 +309,8 @@ def test_a_port_write_sets_only_the_key_whose_absence_has_no_meaning(
 def test_a_port_setting_reads_back_as_written(port: Routed, case: SettingCase) -> None:
     stated = with_case(port, case)
     row = hub_port_written("GE3", stated)
-    assert dig(meanings(row, ROUTED_ROW), *case.path) == case.wire
+    meant = meanings(row, ROUTED_ROW)
+    assert {path: dig(meant, *path) for path in case.wire} == case.wire
 
 
 def hub_port_written(
@@ -328,28 +330,40 @@ def hub_port_written(
     return ports(written, "routedInterfaces")[port]
 
 
+UNTRUSTED_LOOSE: Final = source_check("LOOSE", trusted=False)
+TRUSTED_SPECIFIC: Final = source_check("SPECIFIC", trusted=True)
+SPECIFIC: Final = source_check("SPECIFIC", trusted=False)
+LOOSE: Final = source_check("LOOSE", trusted=True)
+DISABLED: Final = source_check("DISABLED", trusted=True)
+SOURCE_CHECKS: Final[dict[str, tuple[Changes, str, Changes]]] = {
+    "untrusted loose stays": (UNTRUSTED_LOOSE, "specific", UNTRUSTED_LOOSE),
+    "trusted specific stays": (TRUSTED_SPECIFIC, "specific", TRUSTED_SPECIFIC),
+    "loose stays": (LOOSE, "loose", LOOSE),
+    "untrusted loose to loose": (UNTRUSTED_LOOSE, "loose", LOOSE),
+    "untrusted loose to disabled": (UNTRUSTED_LOOSE, "disabled", DISABLED),
+    "trusted specific to loose": (TRUSTED_SPECIFIC, "loose", LOOSE),
+    "loose to specific": (LOOSE, "specific", SPECIFIC),
+    "disabled to specific": (DISABLED, "specific", SPECIFIC),
+}
+
+
 @pytest.mark.parametrize(
-    ("stored", "trusted", "rpf"),
-    [
-        ({("trusted",): False, ("rpf",): "LOOSE"}, False, "LOOSE"),
-        ({("trusted",): False, ("rpf",): "LOOSE"}, True, "SPECIFIC"),
-        ({("trusted",): True, ("rpf",): "LOOSE"}, True, "SPECIFIC"),
-        ({("trusted",): True, ("rpf",): "LOOSE"}, False, "LOOSE"),
-    ],
-    ids=["stays untrusted", "becomes trusted", "stays trusted", "loses trust"],
+    "usual", [LAN_DHCP, wan_dhcp("auto_detected")], ids=["lan", "wan"]
 )
-def test_a_port_write_sets_reverse_path_forwarding_only_where_it_has_effect(
-    stored: Changes, *, trusted: bool, rpf: str
+@pytest.mark.parametrize(
+    ("stored", "rpf", "written"), SOURCE_CHECKS.values(), ids=SOURCE_CHECKS
+)
+def test_a_changed_source_check_writes_both_its_keys(
+    usual: Routed, stored: Changes, rpf: str, written: Changes
 ) -> None:
-    port = stating(wan_dhcp("auto_detected"), trusted=trusted, addressing="static")
-    row = hub_port_written("GE3", port, stored)
-    assert (row["trusted"], row["rpf"]) == (trusted, rpf)
+    port = "GE4" if usual.role == "lan" else "GE3"
+    row = hub_port_written(port, stating(usual, rpf=rpf, dns_proxy=True), stored)
+    assert row["dnsProxy"] is True
+    assert {path: dig(row, *path) for path in written} == written
 
 
-def test_an_untrusted_port_with_another_reverse_path_forwarding_is_not_written() -> (
-    None
-):
-    stored: Changes = {("rpf",): "LOOSE", ("trusted",): False}
+@pytest.mark.parametrize("stored", [UNTRUSTED_LOOSE, TRUSTED_SPECIFIC])
+def test_a_source_check_stored_another_way_is_not_written(stored: Changes) -> None:
     before = ports(spoke(HUB_STAGE, "ut1-hub"), "routedInterfaces")["GE3"]
     row = hub_port_written("GE3", wan_dhcp("auto_detected"), stored)
     assert row == with_values(before, stored)
@@ -385,9 +399,7 @@ def test_a_role_change_moves_the_settings_the_file_leaves_out() -> None:
 
 
 def test_a_lag_port_carries_the_same_settings() -> None:
-    stated = stating(
-        wan_dhcp("auto_detected"), trusted=True, reverse_path_forwarding="loose"
-    )
+    stated = stating(wan_dhcp("auto_detected"), rpf="loose")
     row = hub_port_written("LAG1", stated)
     assert "lacp" in row
     assert (row["trusted"], row["rpf"]) == (True, "LOOSE")

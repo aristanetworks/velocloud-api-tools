@@ -117,6 +117,8 @@ def test_a_key_with_no_absent_meaning_stays_absent(key: str) -> None:
 IDLE_PORT_VALUES: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
     "rpf": ({("trusted",): False}, ("rpf",), "LOOSE"),
     "rpf, trusted absent": ({("trusted",): ABSENT}, ("rpf",), "LOOSE"),
+    "trusted": ({("rpf",): "SPECIFIC"}, ("trusted",), True),
+    "trusted, rpf absent": ({("rpf",): ABSENT}, ("trusted",), True),
     "speed": ({AUTO: True}, SPEED, "1G"),
     "duplex": ({AUTO: True}, DUPLEX, "HALF"),
     "probe interval": ({LOSS: False}, PROBE, "5"),
@@ -127,6 +129,7 @@ IDLE_PORT_VALUES: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
 }
 VALUES_IN_EFFECT: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
     "rpf": ({("trusted",): True}, ("rpf",), "LOOSE"),
+    "trusted": ({("rpf",): "LOOSE"}, ("trusted",), True),
     "speed": ({AUTO: False}, SPEED, "1G"),
     "duplex": ({AUTO: False}, DUPLEX, "HALF"),
     "probe interval": ({LOSS: True}, PROBE, "5"),

@@ -134,10 +134,11 @@ def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
         if mode.role == "lan"
         else WAN_SEGMENT_ID
     )
-    # Read again for each setting: a port made trusted puts its stored rpf in effect.
-    for path, setting in wire_settings(mode):
-        if not same_json(dig(meanings(row, ROUTED_ROW), *path), setting):
-            set_setting(row, path, setting)
+    meant = meanings(row, ROUTED_ROW)
+    for keys in wire_settings(mode):
+        if any(not same_json(dig(meant, *path), value) for path, value in keys.items()):
+            for path, value in keys.items():
+                set_setting(row, path, value)
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[mode.role]
     if is_dict(addressing := row.get("addressing")):

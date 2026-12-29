@@ -177,10 +177,11 @@ def override_row(
         "segmentId": segment_id if port.role == "lan" else WAN_SEGMENT_ID,
         "wanOverlay": WAN_OVERLAYS[PortOverlay(port.role, port.overlay)],
     }
-    for path, setting in wire_settings(port):
-        # A take-over in the VCO UI adds no empty description.
-        if setting != "" or dig(row, *path) is not None:
-            set_setting(row, path, setting)
+    for keys in wire_settings(port):
+        for path, value in keys.items():
+            # A take-over in the VCO UI adds no empty description.
+            if value != "" or dig(row, *path) is not None:
+                set_setting(row, path, value)
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[port.role]
     addressing = row["addressing"]

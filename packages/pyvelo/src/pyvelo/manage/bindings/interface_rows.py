@@ -1,6 +1,6 @@
 """Reads of one profile port row, switched or routed, and the tables they check."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, NamedTuple, TypedDict
 
@@ -63,34 +63,41 @@ class PortSettings(TypedDict):
     underlay_accounting: bool
     ping_response: bool
     dns_proxy: bool
-    trusted: bool
     lldp: bool
-    reverse_path_forwarding: ReversePathForwarding
+    rpf: ReversePathForwarding
     description: str
 
 
+type _Path = tuple[str, ...]
+
+
 class _Setting(NamedTuple):
-    path: tuple[str, ...]
-    """Where a routed row stores the setting."""
-    values: tuple[tuple[Json, Json], ...] = ((True, True), (False, False))
-    """Each value a row stores with the model's value for it; none, any text."""
+    paths: tuple[_Path, ...]
+    """The keys of a routed row that together store the setting."""
+    values: tuple[tuple[tuple[bool | str, ...], bool | str], ...] = (
+        ((True,), True),
+        ((False,), False),
+    )
+    """What the keys store for each value of the model; none, one key with any text."""
 
 
-# trusted comes before rpf, which means something only on a trusted port.
 _SETTINGS: Final[Mapping[str, _Setting]] = {
-    "advertise": _Setting(("advertise",)),
-    "nat_direct": _Setting(("natDirect",)),
-    "edge_to_edge_encryption": _Setting(("edgeToEdgeEncryption",)),
-    "underlay_accounting": _Setting(("underlayAccounting",)),
-    "ping_response": _Setting(("pingResponse",)),
-    "dns_proxy": _Setting(("dnsProxy",)),
-    "trusted": _Setting(("trusted",)),
-    "lldp": _Setting(("l2", "lldp", "enabled")),
-    "reverse_path_forwarding": _Setting(
-        ("rpf",),
-        (("SPECIFIC", "specific"), ("LOOSE", "loose"), ("DISABLED", "disabled")),
+    "advertise": _Setting((("advertise",),)),
+    "nat_direct": _Setting((("natDirect",),)),
+    "edge_to_edge_encryption": _Setting((("edgeToEdgeEncryption",),)),
+    "underlay_accounting": _Setting((("underlayAccounting",),)),
+    "ping_response": _Setting((("pingResponse",),)),
+    "dns_proxy": _Setting((("dnsProxy",),)),
+    "lldp": _Setting((("l2", "lldp", "enabled"),)),
+    "rpf": _Setting(
+        (("trusted",), ("rpf",)),
+        (
+            ((False, "SPECIFIC"), "specific"),
+            ((True, "LOOSE"), "loose"),
+            ((True, "DISABLED"), "disabled"),
+        ),
     ),
-    "description": _Setting(("description",), ()),
+    "description": _Setting((("description",),), ()),
 }
 
 
@@ -212,32 +219,46 @@ def role_and_addressing(
     return overlay, kind
 
 
+def _unknown_value(
+    label: str, row: dict[str, Json], path: _Path, known: Sequence[Json]
+) -> Unrepresentable | None:
+    """Why the key at *path* of *row* holds none of the *known* values, or None."""
+    *parents, key = path
+    stored = as_object(dig(row, *parents)).get(key, ABSENT)
+    if any(same_json(stored, wire) for wire in known):
+        return None
+    *others, last = dict.fromkeys(render_value(wire) for wire in known)
+    return Unrepresentable(
+        f"{' '.join([label, *parents])}: {key} is {render_value(stored)},"
+        f" not {', '.join(others)} or {last}"
+    )
+
+
 def read_settings(label: str, meant: Mapping[str, Json]) -> Read[PortSettings]:
     """The settings routed row *meant*, a row's `meanings`, states, or why not."""
     row, found = dict(meant), dict[str, Json]()
-    for name, (path, values) in _SETTINGS.items():
-        *parents, key = path
-        stored = as_object(dig(row, *parents)).get(key, ABSENT)
-        known = [value for wire, value in values if same_json(stored, wire)]
-        if values and not known:
-            *others, last = (render_value(wire) for wire, _ in values)
-            return Unrepresentable(
-                f"{' '.join([label, *parents])}: {key} is {render_value(stored)},"
-                f" not {', '.join(others)} or {last}"
-            )
-        found[name] = known[0] if known else dig(row, *path)
+    for name, (paths, values) in _SETTINGS.items():
+        known_by_key = zip(*(wires for wires, _ in values), strict=True)
+        for path, known in zip(paths, known_by_key, strict=bool(values)):
+            if problem := _unknown_value(label, row, path, known):
+                return problem
+        stored = [dig(row, *path) for path in paths]
+        found[name] = next(
+            (own for wires, own in values if same_json(stored, list(wires))), stored[0]
+        )
     return typed(label, found, PortSettings)
 
 
-def wire_settings(port: Routed) -> Iterator[tuple[tuple[str, ...], Json]]:
-    """Where a routed row stores each setting of *port*, and the value it stores."""
+def wire_settings(port: Routed) -> Iterator[dict[_Path, Json]]:
+    """What the keys of a routed row that store each setting of *port* hold."""
     stated: dict[str, Json] = port.model_dump(mode="json", include=set(_SETTINGS))
-    for name, (path, values) in _SETTINGS.items():
+    for name, (paths, values) in _SETTINGS.items():
         value = stated[name]
-        yield path, next((w for w, own in values if same_json(own, value)), value)
+        wires = next((w for w, own in values if same_json(own, value)), (value,))
+        yield dict(zip(paths, wires, strict=True))
 
 
-def set_setting(row: dict[str, Json], path: tuple[str, ...], value: Json) -> None:
+def set_setting(row: dict[str, Json], path: _Path, value: Json) -> None:
     """Set the setting at *path* of routed row *row*, in place, to *value*."""
     *parents, key = path
     if (holder := made_at(row, parents)) is None:

@@ -100,7 +100,13 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("dnsProxy",), absent=False, reads=MODELED),
     # The VCO UI shows a routed port's absent pingResponse as on, unlike a VLAN's.
     Key(("pingResponse",), absent=True, reads=MODELED),
-    Key(("trusted",), absent=False, reads=MODELED),
+    # The VCO checks an untrusted port as SPECIFIC too, so trust alone changes nothing.
+    Key(
+        ("trusted",),
+        absent=False,
+        reads=MODELED,
+        idle=(Idle(("rpf",), value="SPECIFIC"),),
+    ),
     Key(
         ("rpf",),
         absent="SPECIFIC",
