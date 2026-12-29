@@ -57,7 +57,7 @@ async def test_a_run_wrong_in_several_ways_is_refused_for_all_of_them_in_order(
     remove_guest_vlan(files)
     remove_guest_addresses(files, *SPOKE_EDGE_FILES)
     edit(files, SPOKE_FILE, "application: Salesforce", "application: Salesforse")
-    routed = "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}"
+    routed = "GE3: {mode: wan, addressing: dhcp, advertise: false}"
     edit(files, SPOKE_FILE, routed, "GE3: {mode: disabled}")
     access = "overrides:\n  interfaces:\n    GE3: {mode: access, vlan: corp}\n"
     docs = stated(files, remove="  GE3: {}\n", add=access)

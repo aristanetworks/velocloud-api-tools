@@ -61,7 +61,7 @@ def test_dot_folders_are_skipped(root: Path) -> None:
 TAKEN_OVER = """\
 overrides:
   interfaces:
-    GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+    GE3: {mode: wan, addressing: dhcp, advertise: false}
   vlans:
     guest: {address: 10.1.20.1/24, advertise: true}
 local_vlans:
@@ -99,10 +99,10 @@ def test_another_field_that_is_missing_is_said_to_be_required(root: Path) -> Non
     edit(
         root,
         str(SPOKE),
-        "GE3: {mode: routed, role: wan, addressing: dhcp,",
-        "GE3: {mode: routed, role: wan,",
+        "GE3: {mode: wan, addressing: dhcp,",
+        "GE3: {mode: wan,",
     )
-    location = "models.edge6X0.interfaces.GE3.routed.addressing"
+    location = "models.edge6X0.interfaces.GE3.wan.addressing"
     assert problems_of(root)[0] == Problem(SPOKE, location, "Field required")
 
 

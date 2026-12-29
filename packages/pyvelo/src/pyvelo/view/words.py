@@ -45,20 +45,23 @@ def words(value: BaseModel, *, without: Collection[str] = ()) -> str:
     return ", ".join(_leaves("", stated))
 
 
-def usual(
-    kind: type[BaseModel], by_role: Mapping[PortRole, Mapping[str, bool]] | None = None
-) -> str:
-    """The defaults `words` leaves out for a *kind*, with those of each port role."""
+def _defaults(kind: type[BaseModel], *, without: Collection[str] = ()) -> str:
     defaults: Mapping[str, object] = {
         name: info.get_default(call_default_factory=True)
         for name, info in kind.model_fields.items()
-        if not info.is_required()
+        if name not in without and not info.is_required()
     }
     whole = kind.model_construct(None, **defaults)
     stated: Json = whole.model_dump(mode="json", include=set(defaults), warnings=False)
-    shown = ", ".join(_leaves("", stated))
-    roles = "".join(
-        f"; on a {role} port, {', '.join(_leaves('', dict[str, Json](own)))}"
-        for role, own in (by_role or {}).items()
+    return ", ".join(_leaves("", stated))
+
+
+def usual(
+    kind: type[BaseModel], by_side: Mapping[PortRole, type[BaseModel]] | None = None
+) -> str:
+    """The defaults `words` leaves out for a *kind*, then what each side adds."""
+    added = "".join(
+        f"; on a {side} port, {_defaults(own, without=kind.model_fields)}"
+        for side, own in (by_side or {}).items()
     )
-    return f"left out where usual: {shown}{roles}"
+    return f"left out where usual: {_defaults(kind)}{added}"

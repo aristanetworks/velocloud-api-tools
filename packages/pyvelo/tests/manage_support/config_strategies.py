@@ -14,7 +14,12 @@ from pyvelo.manage.model import AddressGroup, Edge, Profile, ServiceGroup, Targe
 from pyvelo.manage.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, lan_ports
 from pyvelo.manage.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
 from pyvelo.manage.model.edge import Bgp, EdgeSegment, FilterRule, Neighbor
-from pyvelo.manage.model.edge_overrides import EdgeInterface, RoutedOverride
+from pyvelo.manage.model.edge_overrides import (
+    AnyRoutedOverride,
+    EdgeInterface,
+    RoutedLanOverride,
+    RoutedWanOverride,
+)
 from pyvelo.manage.model.edge_vlans import (
     EdgeVlan,
     FixedIp,
@@ -43,6 +48,8 @@ from pyvelo.manage.model.profile import (
     PolicyMatch,
     ReversePathForwarding,
     Routed,
+    RoutedLan,
+    RoutedWan,
     Segment,
     Trunk,
     Vpn,
@@ -68,7 +75,7 @@ from pyvelo.wire.dhcp_options import (
     dhcp_catalog,
 )
 from pyvelo.wire.families import SUPPORTED_FAMILIES
-from pyvelo.wire.routed_rows import PortRole, WanOverlay
+from pyvelo.wire.routed_rows import WanOverlay
 
 VLAN_NAMES = ("a.b", "x y", "Voice & Data: [1]")
 RULE_NAMES = ("r1", "r.2", " #r 3 ", "r/4 (é): '&'")
@@ -534,18 +541,20 @@ def vlans(
 
 
 @st.composite
-def _routed(
-    draw: st.DrawFn,
-    role: PortRole,
-    *,
-    segments: st.SearchStrategy[str | None] = NO_SEGMENT,
-    overlays: tuple[WanOverlay, ...] = ("auto_detected",),
-) -> Routed:
-    return Routed(
-        mode="routed",
-        role=role,
+def _routed_lan(draw: st.DrawFn, segments: st.SearchStrategy[str]) -> RoutedLan:
+    return RoutedLan(
+        mode="lan",
         addressing=draw(PORT_ADDRESSING),
         segment=draw(segments),
+        **draw(PORT_SETTINGS),
+    )
+
+
+@st.composite
+def _routed_wan(draw: st.DrawFn, overlays: tuple[WanOverlay, ...]) -> RoutedWan:
+    return RoutedWan(
+        mode="wan",
+        addressing=draw(PORT_ADDRESSING),
         overlay=draw(st.sampled_from(overlays)),
         **draw(PORT_SETTINGS),
     )
@@ -561,9 +570,9 @@ def _port_settings(
 ) -> st.SearchStrategy[Any]:
     choices: list[st.SearchStrategy[Any]] = [DISABLED_PORT]
     if "ROUTED" in options and kind in {None, "routed_lan"}:
-        choices.append(_routed("lan", segments=_one_of(segments)))
+        choices.append(_routed_lan(_one_of(segments)))
     if "ROUTED" in options and kind in {None, "routed_wan"}:
-        choices.append(_routed("wan", overlays=overlays))
+        choices.append(_routed_wan(overlays))
     if "SWITCHED" in options and vlans and kind in {None, "switched"}:
         choices.append(
             st.builds(Access, mode=st.just("access"), vlan=st.sampled_from(vlans))
@@ -583,8 +592,8 @@ def _kind(port: Any) -> str:
     match port:
         case Access() | Trunk():
             return "switched"
-        case Routed():
-            return f"routed_{port.role}"
+        case RoutedWan() | RoutedLan():
+            return f"routed_{port.mode}"
         case _:
             return "disabled"
 
@@ -688,16 +697,23 @@ def edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
 
 
 @st.composite
-def routed_override(draw: st.DrawFn, segments: Sequence[str]) -> RoutedOverride:
+def routed_override(draw: st.DrawFn, segments: Sequence[str]) -> AnyRoutedOverride:
     role = draw(st.sampled_from(("lan", "wan")))
     addressing = draw(st.sampled_from(("dhcp", "static")))
     own = draw(edge_interface(static=addressing == "static"))
-    return RoutedOverride(
-        mode="routed",
-        role=role,
-        overlay=draw(st.sampled_from(OVERLAYS)) if role == "wan" else "auto_detected",
+    if role == "wan":
+        return RoutedWanOverride(
+            mode="wan",
+            overlay=draw(st.sampled_from(OVERLAYS)),
+            addressing=addressing,
+            address=own.address,
+            gateway=own.gateway,
+            **draw(PORT_SETTINGS),
+        )
+    return RoutedLanOverride(
+        mode="lan",
+        segment=draw(st.sampled_from(segments)),
         addressing=addressing,
-        segment=draw(st.sampled_from(segments)) if role == "lan" else None,
         address=own.address,
         gateway=own.gateway,
         **draw(PORT_SETTINGS),

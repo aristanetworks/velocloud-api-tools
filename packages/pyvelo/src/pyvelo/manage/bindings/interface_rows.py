@@ -1,6 +1,6 @@
 """Reads of one profile port row, switched or routed, and the tables they check."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, NamedTuple, TypedDict
 
@@ -21,13 +21,18 @@ from pyvelo.manage.model.profile import (
     Interface,
     ReversePathForwarding,
     Routed,
+    RoutedLan,
+    RoutedPort,
+    RoutedWan,
     Trunk,
 )
 from pyvelo.wire.fills import WirePath
 from pyvelo.wire.routed_rows import (
     PORT_OVERLAYS,
+    WAN_OVERLAYS,
     PortAddressing,
     PortOverlay,
+    WanOverlay,
 )
 from pyvelo.wire.row_tables import ROUTED_ROW, made_at, meanings
 
@@ -56,7 +61,7 @@ WIRE_ADDRESSING: Final[Mapping[PortAddressing, Json]] = {
 
 
 class PortSettings(TypedDict):
-    """The settings of a routed port of either role, by the model's field names."""
+    """The settings of a routed port of either side, by the model's field names."""
 
     advertise: bool
     nat_direct: bool
@@ -67,6 +72,12 @@ class PortSettings(TypedDict):
     lldp: bool
     rpf: ReversePathForwarding
     description: str
+
+
+class StatedPort(PortSettings):
+    """What a routed row states for a port of either side, by field name."""
+
+    addressing: PortAddressing
 
 
 class _Setting(NamedTuple):
@@ -201,20 +212,10 @@ def _untagged(
             )
 
 
-def role_and_addressing(
-    label: str, row: Mapping[str, Json]
-) -> Read[tuple[PortOverlay, PortAddressing]]:
-    """Routed row *row*'s role, overlay and addressing kind, or why not."""
-    addressing = as_object(row.get("addressing"))
-    kind = ADDRESSING.get(addressing.get("type"))
-    if kind is None:
-        shown = render_value(addressing.get("type", ABSENT))
-        return Unrepresentable(f"{label}: addressing.type {shown} {NOT_YET}")
-    overlay = PORT_OVERLAYS.get(row.get("wanOverlay"))
-    if overlay is None:
-        shown = render_value(row.get("wanOverlay", ABSENT))
-        return Unrepresentable(f"{label}: wanOverlay {shown} {NOT_YET}")
-    return overlay, kind
+def wire_overlay(port: RoutedPort) -> Json:
+    """The `wanOverlay` of a routed row that states *port*."""
+    overlay = port.overlay if isinstance(port, RoutedWan) else "auto_detected"
+    return WAN_OVERLAYS[PortOverlay(port.mode, overlay)]
 
 
 def _unknown_value(
@@ -268,36 +269,74 @@ def set_setting(row: dict[str, Json], path: WirePath, value: Json) -> None:
     holder[key] = value
 
 
+def _addressing(label: str, row: Mapping[str, Json]) -> Read[PortAddressing]:
+    addressing = as_object(row.get("addressing"))
+    kind = ADDRESSING.get(addressing.get("type"))
+    if kind is None:
+        shown = render_value(addressing.get("type", ABSENT))
+        return Unrepresentable(f"{label}: addressing.type {shown} {NOT_YET}")
+    return kind
+
+
+def _port_overlay(label: str, row: Mapping[str, Json]) -> Read[PortOverlay]:
+    side = PORT_OVERLAYS.get(row.get("wanOverlay"))
+    if side is None:
+        shown = render_value(row.get("wanOverlay", ABSENT))
+        return Unrepresentable(f"{label}: wanOverlay {shown} {NOT_YET}")
+    return side
+
+
+def read_routed_port[P: Routed](
+    label: str,
+    meant: Mapping[str, Json],
+    segments: Mapping[int, str],
+    *,
+    wan: Callable[[WanOverlay, StatedPort], P],
+    lan: Callable[[str, StatedPort], P],
+) -> Read[P]:
+    """Routed row *meant*, a row's `meanings`, as *wan* or *lan* builds it, or why not.
+
+    They get the port's overlay or segment, and the settings either side states.
+    """
+    addressing = _addressing(label, meant)
+    if isinstance(addressing, Unrepresentable):
+        return addressing
+    side = _port_overlay(label, meant)
+    if isinstance(side, Unrepresentable):
+        return side
+    segment_id = whole(meant.get("segmentId"))
+    segment = None if segment_id is None else segments.get(segment_id)
+    if segment_id is None or (side.role == "lan" and segment is None):
+        shown = render_value(meant.get("segmentId", ABSENT))
+        return Unrepresentable(f"{label}: segmentId {shown} is no segment")
+    settings = read_settings(label, meant)
+    if isinstance(settings, Unrepresentable):
+        return settings
+    stated = StatedPort(addressing=addressing, **settings)
+    if side.role == "lan" and segment is not None:
+        return built(label, lambda: lan(segment, stated))
+    return built(label, lambda: wan(side.overlay, stated))
+
+
 def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interface]:
     """A routed port row as a LAN or WAN routed port, or why not."""
     meant = meanings(raw, ROUTED_ROW)
     row = typed(label, meant, _Routed)
     if isinstance(row, Unrepresentable):
         return row
-    kind = role_and_addressing(label, meant)
-    if isinstance(kind, Unrepresentable):
-        return kind
-    (role, overlay), addressing = kind
+    side = _port_overlay(label, meant)
+    if isinstance(side, Unrepresentable):
+        return side
     if problem := (
         unread_key(label, meant, ROUTED_ROW)
-        or (role == "wan" and expect(label, meant, {"segmentId": WAN_SEGMENT_ID}))
+        or (side.role == "wan" and expect(label, meant, {"segmentId": WAN_SEGMENT_ID}))
         or expect(f"{label} addressing", row["addressing"], TYPICAL_ADDRESSING)
     ):
         return problem
-    settings = read_settings(label, meant)
-    if isinstance(settings, Unrepresentable):
-        return settings
-    segment = at.segments.get(row["segmentId"]) if role == "lan" else None
-    if role == "lan" and segment is None:
-        return Unrepresentable(f"{label}: segmentId {row['segmentId']} is no segment")
-    return built(
+    return read_routed_port(
         label,
-        lambda: Routed(
-            mode="routed",
-            role=role,
-            addressing=addressing,
-            segment=segment,
-            overlay=overlay,
-            **settings,
-        ),
+        meant,
+        at.segments,
+        wan=lambda overlay, stated: RoutedWan(mode="wan", overlay=overlay, **stated),
+        lan=lambda segment, stated: RoutedLan(mode="lan", segment=segment, **stated),
     )

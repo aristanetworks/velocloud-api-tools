@@ -1,19 +1,14 @@
 """A configuration profile: segments, VLANs, per-model interfaces and rules."""
 
 from collections.abc import Collection, Mapping
-from typing import Annotated, ClassVar, Final, Literal, Self, cast
+from typing import Annotated, Final, Literal, Self, get_args
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
-    SerializationInfo,
-    SerializerFunctionWrapHandler,
     StringConstraints,
-    model_serializer,
     model_validator,
 )
-from pydantic.config import JsonDict
 
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
@@ -68,6 +63,9 @@ __all__ = [
     "PolicyRoutes",
     "Profile",
     "Routed",
+    "RoutedLan",
+    "RoutedPort",
+    "RoutedWan",
     "Segment",
     "Steering",
     "Trunk",
@@ -138,52 +136,14 @@ class Trunk(UserModel):
 
 type ReversePathForwarding = Literal["specific", "loose", "disabled"]
 
-ROLE_DEFAULTS: Final[Mapping[PortRole, Mapping[str, bool]]] = {
-    "lan": {
-        "nat_direct": False,
-        "edge_to_edge_encryption": False,
-        "underlay_accounting": False,
-    },
-    "wan": {
-        "nat_direct": True,
-        "edge_to_edge_encryption": True,
-        "underlay_accounting": True,
-    },
-}
-"""What a routed port of each role takes for the settings its file leaves out."""
-
-
-def _role_settings_optional(schema: JsonDict) -> None:
-    if isinstance(required := schema.get("required"), list):
-        schema["required"] = [n for n in required if n not in ROLE_DEFAULTS["lan"]]
-
 
 class Routed(UserModel):
-    """A routed port."""
+    """What a routed port states on either side."""
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(
-        json_schema_extra=_role_settings_optional
-    )
-
-    mode: Literal["routed"]
-    """A routed port with its own address."""
-    role: PortRole
-    """lan for a routed LAN port, wan for an internet or private WAN link."""
     addressing: PortAddressing
     """dhcp to take an address from the link, static to set it on each Edge."""
     advertise: bool
     """Whether the Edge advertises the port's network to the overlay; always stated."""
-    segment: SegmentName | None = None
-    """The segment a lan port belongs to, by name; a wan port belongs to none."""
-    overlay: WanOverlay = "auto_detected"
-    """A wan port's links: auto_detected, or user_defined by the Edge's wan_links."""
-    # Required once the role has filled them, so that a dump never drops their value.
-    nat_direct: bool = Field(default=...)
-    """Whether direct traffic is NATed; left out, false on lan and true on wan."""
-    edge_to_edge_encryption: bool = Field(default=...)
-    """Whether Edge traffic is encrypted; left out, false on lan and true on wan."""
-    underlay_accounting: bool = Field(default=...)
-    """Whether underlay traffic is counted; left out, false on lan and true on wan."""
     ping_response: bool = True
     """Whether the Edge answers pings on the port."""
     dns_proxy: bool = False
@@ -195,45 +155,45 @@ class Routed(UserModel):
     description: str = ""
     """A note about the port."""
 
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_by_role(cls, data: object) -> object:
-        if not isinstance(data, dict):
-            return data
-        stated = cast("dict[str, object]", data)
-        role = stated.get("role")
-        filled = {**ROLE_DEFAULTS["wan" if role == "wan" else "lan"], **stated}
-        if role == "lan" and stated.get("segment") is None:
-            filled["segment"] = GLOBAL_SEGMENT
-        return filled
 
-    @model_serializer(mode="wrap")
-    def _without_role_defaults(
-        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
-    ) -> dict[str, object]:
-        fields: dict[str, object] = handler(self)
-        if not info.exclude_defaults:
-            return fields
-        usual = ROLE_DEFAULTS[self.role]
-        return {
-            name: value
-            for name, value in fields.items()
-            if name not in usual or value != usual[name]
-        }
+# The sides are bases so that a dump and the schema start with mode and overlay.
+class _WanSide(UserModel):
+    mode: Literal["wan"]
+    """A routed port for an internet or private WAN link."""
+    overlay: WanOverlay = "auto_detected"
+    """The port's links: auto_detected, or user_defined by the Edge's wan_links."""
 
-    @model_validator(mode="after")
-    def _role_fields(self) -> Self:
-        problems: list[FieldProblem] = []
-        if self.role == "wan" and self.segment is not None:
-            problems.append(
-                (("segment",), "a wan port belongs to no segment; drop segment")
-            )
-        if self.role == "lan" and self.overlay != "auto_detected":
-            problems.append(
-                (("overlay",), "a lan port carries no WAN links; drop overlay")
-            )
-        refuse(problems)
-        return self
+
+class _LanSide(UserModel):
+    mode: Literal["lan"]
+    """A routed LAN port."""
+    segment: SegmentName = GLOBAL_SEGMENT
+    """The segment the port belongs to, by name."""
+
+
+class RoutedWan(Routed, _WanSide):
+    """A routed port for an internet or private WAN link."""
+
+    nat_direct: bool = True
+    """Whether direct traffic is NATed."""
+    edge_to_edge_encryption: bool = True
+    """Whether Edge traffic is encrypted."""
+    underlay_accounting: bool = True
+    """Whether underlay traffic is counted."""
+
+
+class RoutedLan(Routed, _LanSide):
+    """A routed LAN port."""
+
+    nat_direct: bool = False
+    """Whether direct traffic is NATed."""
+    edge_to_edge_encryption: bool = False
+    """Whether Edge traffic is encrypted."""
+    underlay_accounting: bool = False
+    """Whether underlay traffic is counted."""
+
+
+RoutedPort = RoutedWan | RoutedLan
 
 
 class Disabled(UserModel):
@@ -244,18 +204,17 @@ class Disabled(UserModel):
 
 
 type Interface = Annotated[
-    Access | Trunk | Routed | Disabled, Field(discriminator="mode")
+    Access | Trunk | RoutedPort | Disabled, Field(discriminator="mode")
 ]
 
-_NEEDS: Final[dict[type[UserModel], PortMode]] = {
-    Access: "SWITCHED",
-    Trunk: "SWITCHED",
-    Routed: "ROUTED",
-}
 SWITCHED_MODES: Final = ("access", "trunk")
+ROUTED_MODES: Final = get_args(PortRole.__value__)
 _MODES: Final[dict[PortMode, tuple[str, ...]]] = {
     "SWITCHED": SWITCHED_MODES,
-    "ROUTED": ("routed",),
+    "ROUTED": ROUTED_MODES,
+}
+_NEEDS: Final[Mapping[str, PortMode]] = {
+    mode: needed for needed, modes in _MODES.items() for mode in modes
 }
 
 
@@ -385,7 +344,7 @@ class Profile(UserModel):
         known = lan_ports(family)
         for port, interface in settings.interfaces.items():
             at = (*path, port)
-            needed = _NEEDS.get(type(interface))
+            needed = _NEEDS.get(interface.mode)
             if port in known and needed and needed not in known[port].mode_options:
                 modes = [m for o in known[port].mode_options for m in _MODES[o]]
                 problems.append(

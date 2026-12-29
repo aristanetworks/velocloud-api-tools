@@ -30,6 +30,8 @@ from pyvelo.manage.model.profile import (
     Interface,
     ModelSettings,
     Routed,
+    RoutedLan,
+    RoutedWan,
     Segment,
     Trunk,
     Vpn,
@@ -212,7 +214,7 @@ def _wan_link_problems(
 ) -> Iterator[Problem]:
     routed = effective_routed(section.interfaces, edge.port_overrides)
     where = f"profile {profile.name}" if not edge.port_overrides else "this edge"
-    wan_ports = [port for port, mode in routed.items() if mode.role == "wan"]
+    wan_ports = {p: mode for p, mode in routed.items() if isinstance(mode, RoutedWan)}
     links = edge.wan_links or {}
     for name, link in links.items():
         for port in link.interfaces:
@@ -224,7 +226,7 @@ def _wan_link_problems(
                     f" name one of: {names_of(wan_ports)}",
                 )
     linked = linked_ports(links)
-    for port, mode in routed.items():
+    for port, mode in wan_ports.items():
         if mode.overlay != "user_defined" or port in linked:
             continue
         if port in edge.port_overrides:
@@ -365,7 +367,7 @@ def _routed_segments(
     path: FieldPath, ports: Mapping[str, Interface | PortOverride]
 ) -> Iterator[tuple[str, str]]:
     for port, mode in ports.items():
-        if isinstance(mode, Routed) and mode.segment is not None:
+        if isinstance(mode, RoutedLan):
             yield mode.segment, render_path((*path, port, "segment"))
 
 

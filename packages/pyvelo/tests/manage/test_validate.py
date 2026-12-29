@@ -627,8 +627,8 @@ def test_a_wan_link_follows_the_role_an_override_gives_its_port(root: Path) -> N
         root,
         HUB_1,
         "  GE4: {address: 192.0.2.2/30}\n",
-        "GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
-        "    GE3: {mode: routed, role: lan, addressing: dhcp, advertise: true}",
+        "GE4: {mode: wan, addressing: dhcp, advertise: false}\n"
+        "    GE3: {mode: lan, addressing: dhcp, advertise: true}",
     )
     with (root / HUB_1).open("a") as file:
         file.write(
@@ -654,32 +654,26 @@ def test_a_profile_static_port_overridden_needs_no_inherited_address(
         root,
         HUB_1,
         line,
-        "GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false}",
+        "GE4: {mode: wan, addressing: dhcp, advertise: false}",
     )
     assert found(root) == ()
 
 
 def test_an_override_of_a_switched_profile_port_is_refused(root: Path) -> None:
-    port = (
-        "GE1: {mode: routed, role: lan, addressing: static, advertise: true,"
-        " address: 10.0.0.1/24}"
-    )
+    port = "GE1: {mode: lan, addressing: static, advertise: true, address: 10.0.0.1/24}"
     override(root, SPOKE_2, "  GE1: {}\n", port)
     assert found(root) == (
         Problem(
             SPOKE_2,
             "overrides.interfaces.GE1",
-            "GE1 is access on profile ut1-spoke; overriding it as routed is not"
+            "GE1 is access on profile ut1-spoke; overriding it as lan is not"
             " supported yet",
         ),
     )
 
 
 def test_override_segment_other_than_global(root: Path) -> None:
-    port = (
-        "GE3: {mode: routed, role: lan, addressing: dhcp, advertise: true,"
-        " segment: Branch}"
-    )
+    port = "GE3: {mode: lan, addressing: dhcp, advertise: true, segment: Branch}"
     override(root, HUB_1, "  GE3: {}\n", port)
     assert found(root) == (
         Problem(
@@ -691,8 +685,7 @@ def test_override_segment_other_than_global(root: Path) -> None:
 
 
 USER_DEFINED_GE3: Final = (
-    "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false,"
-    " overlay: user_defined}"
+    "GE3: {mode: wan, addressing: dhcp, advertise: false, overlay: user_defined}"
 )
 GE3_LINK: Final = "wan_links:\n  isp-a: {mode: public, interfaces: [GE3]}\n"
 
@@ -708,7 +701,7 @@ def test_a_profile_user_defined_port_needs_a_link_on_each_of_its_edges(
     edit(
         root,
         SPOKE,
-        "      GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n",
+        "      GE3: {mode: wan, addressing: dhcp, advertise: false}\n",
         f"      {USER_DEFINED_GE3}\n",
     )
     link_ge3(root, SPOKE_2)

@@ -61,11 +61,11 @@ models:
     interfaces:
       GE1: {mode: access, vlan: corp}
       GE2: {mode: trunk, vlans: [corp, guest, voice, lab], untagged: drop}
-      GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}
-      GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false}
-      GE5: {mode: routed, role: wan, addressing: dhcp, advertise: false}
-      GE6: {mode: routed, role: wan, addressing: dhcp, advertise: false}
-      LAG1: {mode: routed, role: wan, addressing: dhcp, advertise: false}
-      LAG2: {mode: routed, role: wan, addressing: dhcp, advertise: false}
-      SFP1: {mode: routed, role: wan, addressing: dhcp, advertise: false}
-      SFP2: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      GE3: {mode: wan, addressing: dhcp, advertise: false}
+      GE4: {mode: wan, addressing: dhcp, advertise: false}
+      GE5: {mode: wan, addressing: dhcp, advertise: false}
+      GE6: {mode: wan, addressing: dhcp, advertise: false}
+      LAG1: {mode: wan, addressing: dhcp, advertise: false}
+      LAG2: {mode: wan, addressing: dhcp, advertise: false}
+      SFP1: {mode: wan, addressing: dhcp, advertise: false}
+      SFP2: {mode: wan, addressing: dhcp, advertise: false}

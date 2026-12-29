@@ -48,7 +48,7 @@ def remove_guest_addresses(root: Path, *files: str) -> None:
 
 
 def make_ge3_access(root: Path) -> None:
-    routed = "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}"
+    routed = "GE3: {mode: wan, addressing: dhcp, advertise: false}"
     edit(root, SPOKE_FILE, routed, "GE3: {mode: access, vlan: corp}")
 
 

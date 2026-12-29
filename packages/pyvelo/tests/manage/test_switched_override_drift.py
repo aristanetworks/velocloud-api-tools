@@ -189,7 +189,7 @@ GE3: Final = ("interfaces", "GE3")
 OVERRIDE_GE3: Final = ("overrides", "interfaces", "GE3")
 ROUTED_GE3: Final = (
     "overrides:\n  interfaces:\n"
-    "    GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
+    "    GE3: {mode: wan, addressing: dhcp, advertise: false}\n"
 )
 
 

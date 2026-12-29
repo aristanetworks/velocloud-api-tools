@@ -9,7 +9,7 @@ import pytest
 from lab_stages import LAB, ROOTS, snapshot
 from lab_vco import LabVco
 from pyvelo.manage.bindings.override_rows import override_row
-from pyvelo.manage.model.edge_overrides import RoutedOverride
+from pyvelo.manage.model.edge_overrides import RoutedWanOverride
 from pyvelo.view import Answer, TenantView
 from pyvelo.view.not_covered import (
     NOT_COVERED,
@@ -111,14 +111,12 @@ async def test_the_interfaces_join_the_profiles_port_and_the_edges_values() -> N
     lines = body(await asked(lab(), "interfaces"))
     assert "  GE1: access, vlan corp [profile]" in lines
     assert "  GE2: trunk, vlans corp guest voice [profile]" in lines
-    assert (
-        "  GE3: routed, role wan, addressing dhcp, advertise false [profile]" in lines
-    )
+    assert "  GE3: wan, addressing dhcp, advertise false [profile]" in lines
     assert sum(line.startswith("  ") for line in lines) == 10
 
 
 @pytest.mark.parametrize("subject", ["edge", "profile"])
-async def test_the_ports_name_each_roles_usual_settings(subject: str) -> None:
+async def test_the_ports_name_each_sides_usual_settings(subject: str) -> None:
     view = await opened(lab())
     answer = (
         await view.edge("ut1-spoke-2", "interfaces")
@@ -126,11 +124,11 @@ async def test_the_ports_name_each_roles_usual_settings(subject: str) -> None:
         else await view.profile("ut1-spoke", "interfaces")
     )
     assert (
-        "left out where usual: overlay auto_detected, ping_response true,"
-        " dns_proxy false, lldp false, rpf specific;"
-        " on a lan port, nat_direct false,"
-        " edge_to_edge_encryption false, underlay_accounting false; on a wan port,"
-        " nat_direct true, edge_to_edge_encryption true, underlay_accounting true"
+        "left out where usual: ping_response true, dns_proxy false,"
+        " lldp false, rpf specific; on a lan port, segment Global Segment,"
+        " nat_direct false, edge_to_edge_encryption false, underlay_accounting false;"
+        " on a wan port, overlay auto_detected, nat_direct true,"
+        " edge_to_edge_encryption true, underlay_accounting true"
     ) in body(answer)
 
 
@@ -180,10 +178,7 @@ async def test_a_port_that_cannot_be_read_is_unseen_and_the_others_print() -> No
     answer = await asked(vco, "interfaces")
     [held] = [one for one in answer.unseen if one.kind == "held" and "GE3" in one.where]
     assert "natDirect" in held.reason
-    assert (
-        "  GE4: routed, role wan, addressing dhcp, advertise false [profile]"
-        in answer.text
-    )
+    assert "  GE4: wan, addressing dhcp, advertise false [profile]" in answer.text
     assert "cannot be shown" in (await asked(vco)).text.splitlines()[1]
 
 
@@ -395,10 +390,9 @@ def with_a_port_taken_over() -> LabVco:
     vco = lab()
     ports = configured(vco)["profile"]["deviceSettings"]["data"]["models"]["edge6X0"]
     [made] = [row for row in ports["routedInterfaces"] if row["name"] == "GE4"]
-    port = RoutedOverride.model_validate(
+    port = RoutedWanOverride.model_validate(
         {
-            "mode": "routed",
-            "role": "wan",
+            "mode": "wan",
             "addressing": "static",
             "advertise": False,
             "address": "192.0.2.2/30",

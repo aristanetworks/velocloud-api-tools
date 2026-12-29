@@ -1,7 +1,7 @@
 """An edge's routed rows that take over a profile port, or give it back: built and read.
 
 Take-over row: the profile's row for the port with the take-over keys it lacks
-    added, `override: true`, and the override's role, addressing, segment and
+    added, `override: true`, and the override's side, addressing, segment and
     edge values; the same rule on every device family.
     It keeps the edge's DHCP server settings; a port the edge addresses for
     the first time gets the DHCP server keys of a first address.
@@ -12,9 +12,9 @@ Inherited row: the profile's row for the port, `override: false`, with the
 
 from collections.abc import Mapping
 from ipaddress import IPv4Address
-from typing import NamedTuple, TypedDict
+from typing import TypedDict
 
-from pyvelo.core.json import ABSENT, Json, copy_json, dig, is_dict, same_json
+from pyvelo.core.json import Json, copy_json, dig, is_dict, same_json, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
@@ -30,20 +30,25 @@ from pyvelo.manage.bindings.helpers import (
     typed,
 )
 from pyvelo.manage.bindings.interface_rows import (
+    ADDRESSING,
     TYPICAL_ADDRESSING,
     WAN_SEGMENT_ID,
     WIRE_ADDRESSING,
-    PortSettings,
-    read_settings,
-    role_and_addressing,
+    read_routed_port,
     set_setting,
+    wire_overlay,
     wire_settings,
 )
 from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
 from pyvelo.manage.flatten import FieldPath, render_value
 from pyvelo.manage.model.common import lan_ports
-from pyvelo.manage.model.edge_overrides import EdgeInterface, RoutedOverride
+from pyvelo.manage.model.edge_overrides import (
+    AnyRoutedOverride,
+    EdgeInterface,
+    RoutedLanOverride,
+    RoutedWanOverride,
+)
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.wire.routed_rows import (
     EDGE_DHCP,
@@ -52,9 +57,6 @@ from pyvelo.wire.routed_rows import (
     SFP_TYPE,
     TAKE_OVER,
     TAKE_OVER_DROPS,
-    WAN_OVERLAYS,
-    PortAddressing,
-    PortOverlay,
     is_lag,
 )
 from pyvelo.wire.row_tables import ROUTED_ROW, meanings
@@ -155,7 +157,7 @@ def _keep_edge_local(
 
 def override_row(
     made: Mapping[str, Json],
-    port: RoutedOverride,
+    port: AnyRoutedOverride,
     segment_id: int,
     *,
     sfp: bool,
@@ -174,8 +176,8 @@ def override_row(
         fill_absent(row, stamped("edge_routed_first_address"))
     row |= {
         "override": True,
-        "segmentId": segment_id if port.role == "lan" else WAN_SEGMENT_ID,
-        "wanOverlay": WAN_OVERLAYS[PortOverlay(port.role, port.overlay)],
+        "segmentId": segment_id,
+        "wanOverlay": wire_overlay(port),
     }
     for keys in wire_settings(port):
         for path, value in keys.items():
@@ -185,7 +187,7 @@ def override_row(
     if port.description:
         row["description"] = port.description
     if is_dict(v6 := row.get("v6Detail")):
-        v6["wanOverlay"] = OVERLAYS[port.role]
+        v6["wanOverlay"] = OVERLAYS[port.mode]
     addressing = row["addressing"]
     if not is_dict(addressing):
         addressing = row["addressing"] = {}
@@ -221,40 +223,6 @@ def take_over_refusal(row: Mapping[str, Json]) -> str | None:
     return None
 
 
-class _Stated(NamedTuple):
-    overlay: PortOverlay
-    addressing: PortAddressing
-    segment_id: int
-    segment: str | None
-    own: EdgeInterface
-    settings: PortSettings
-
-
-def _stated(
-    label: str, row: Mapping[str, Json], segments: Mapping[int, str]
-) -> Read[_Stated]:
-    found = role_and_addressing(label, row)
-    if isinstance(found, Unrepresentable):
-        return found
-    overlay, kind = found
-    role = overlay.role
-    segment_id = row.get("segmentId")
-    if not isinstance(segment_id, int) or (
-        role == "lan" and segment_id not in segments
-    ):
-        shown = render_value(row.get("segmentId", ABSENT))
-        return Unrepresentable(f"{label}: segmentId {shown} is no segment")
-    segment = segments[segment_id] if role == "lan" else None
-    addressing = as_object(row.get("addressing"))
-    own = read_address(label, addressing) if kind == "static" else EdgeInterface()
-    if isinstance(own, Unrepresentable):
-        return own
-    settings = read_settings(label, row)
-    if isinstance(settings, Unrepresentable):
-        return settings
-    return _Stated(overlay, kind, segment_id, segment, own, settings)
-
-
 def read_override(
     label: str,
     row: Mapping[str, Json],
@@ -262,32 +230,41 @@ def read_override(
     segments: Mapping[int, str],
     *,
     sfp: bool,
-) -> Read[RoutedOverride]:
+) -> Read[AnyRoutedOverride]:
     """Edge row *row*, which takes over profile row *made*, or why not."""
     if made is None:
         return Unrepresentable(f"{label}: the profile has no routed row for this port")
     if reason := take_over_refusal(row):
         return Unrepresentable(f"{label}: {reason}")
-    stated = _stated(label, meanings(row, ROUTED_ROW), segments)
-    if isinstance(stated, Unrepresentable):
-        return stated
-    port = built(
+    meant = meanings(row, ROUTED_ROW)
+    addressing = as_object(meant.get("addressing"))
+    static = ADDRESSING.get(addressing.get("type")) == "static"
+    own = read_address(label, addressing) if static else EdgeInterface()
+    if isinstance(own, Unrepresentable):
+        return own
+    address, gateway = own.address, own.gateway
+    port = read_routed_port(
         label,
-        lambda: RoutedOverride(
-            mode="routed",
-            role=stated.overlay.role,
-            overlay=stated.overlay.overlay,
-            addressing=stated.addressing,
-            segment=stated.segment,
-            address=stated.own.address,
-            gateway=stated.own.gateway,
-            **stated.settings,
+        meant,
+        segments,
+        wan=lambda overlay, stated: RoutedWanOverride(
+            mode="wan", overlay=overlay, address=address, gateway=gateway, **stated
+        ),
+        lan=lambda segment, stated: RoutedLanOverride(
+            mode="lan", segment=segment, address=address, gateway=gateway, **stated
         ),
     )
     if isinstance(port, Unrepresentable):
         return port
+    segment_id = whole(meant["segmentId"]) if port.mode == "lan" else None
     try:
-        expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
+        expected = override_row(
+            made,
+            port,
+            WAN_SEGMENT_ID if segment_id is None else segment_id,
+            sfp=sfp,
+            stored=row,
+        )
     except PutError as error:
         return Unrepresentable(str(error))
     as_stored = copy_json(dict(row))

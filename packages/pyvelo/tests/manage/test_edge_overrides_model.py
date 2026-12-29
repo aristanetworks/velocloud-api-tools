@@ -8,19 +8,17 @@ from pydantic import ValidationError
 from pyvelo.core.json import Json
 from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model import Edge
-from pyvelo.manage.model.edge_overrides import RoutedOverride
+from pyvelo.manage.model.edge_overrides import RoutedLanOverride, RoutedWanOverride
 from pyvelo.manage.model.edge_vlans import Pool
 from schedule_helpers import HUB_AND_SPOKES
 
 LAN_STATIC: Final[dict[str, Json]] = {
-    "mode": "routed",
-    "role": "lan",
+    "mode": "lan",
     "addressing": "static",
     "advertise": True,
 }
 WAN_DHCP: Final[dict[str, Json]] = {
-    "mode": "routed",
-    "role": "wan",
+    "mode": "wan",
     "addressing": "dhcp",
     "advertise": False,
 }
@@ -53,14 +51,14 @@ def test_an_edge_file_without_overrides_overrides_nothing() -> None:
 def test_a_static_lan_override_takes_the_global_segment_by_default() -> None:
     gateway = {"gateway": "192.0.2.10"}
     port = hub_edge({"GE3": LAN_STATIC | ADDRESS | gateway}).port_overrides["GE3"]
-    assert isinstance(port, RoutedOverride)
+    assert isinstance(port, RoutedLanOverride)
     assert port.segment == "Global Segment"
     assert port.address == IPv4Interface("192.0.2.9/29")
 
 
 def test_a_dhcp_wan_override_of_a_profile_static_port_is_valid() -> None:
-    assert hub_edge({"GE4": WAN_DHCP}).port_overrides["GE4"] == RoutedOverride(
-        mode="routed", role="wan", addressing="dhcp", advertise=False
+    assert hub_edge({"GE4": WAN_DHCP}).port_overrides["GE4"] == RoutedWanOverride(
+        mode="wan", addressing="dhcp", advertise=False
     )
 
 
@@ -69,23 +67,30 @@ DROP: Final = "a dhcp port takes its {} from the link; drop it"
 OUTSIDE: Final = (
     "198.51.100.1 is outside 192.0.2.8/29; write a gateway in the address's network"
 )
-WAN_SEGMENT: Final = "a wan port belongs to no segment; drop segment"
+NO_MODE: Final[dict[str, Json]] = {"addressing": "dhcp", "advertise": False}
+NOT_A_FIELD: Final = "Extra inputs are not permitted"
+UNKNOWN_MODE: Final = (
+    "Input tag 'routed' found using 'mode' does not match any of the expected tags:"
+    " 'wan', 'lan', 'access', 'trunk', 'disabled'"
+)
 OUTSIDE_GATEWAY: Final[dict[str, Json]] = {"gateway": "198.51.100.1"}
 REFUSED: Final[list[tuple[Mapping[str, Json], str, str]]] = [
-    (LAN_STATIC, "routed.address", NEEDS),
-    (LAN_STATIC | {"gateway": "192.0.2.1"}, "routed.address", NEEDS),
-    (LAN_STATIC | ADDRESS | OUTSIDE_GATEWAY, "routed.gateway", OUTSIDE),
-    (WAN_DHCP | ADDRESS, "routed.address", DROP.format("address")),
-    (WAN_DHCP | {"gateway": "192.0.2.1"}, "routed.gateway", DROP.format("gateway")),
-    (WAN_DHCP | {"segment": "Global Segment"}, "routed.segment", WAN_SEGMENT),
+    (LAN_STATIC, ".lan.address", NEEDS),
+    (LAN_STATIC | {"gateway": "192.0.2.1"}, ".lan.address", NEEDS),
+    (LAN_STATIC | ADDRESS | OUTSIDE_GATEWAY, ".lan.gateway", OUTSIDE),
+    (WAN_DHCP | ADDRESS, ".wan.address", DROP.format("address")),
+    (WAN_DHCP | {"gateway": "192.0.2.1"}, ".wan.gateway", DROP.format("gateway")),
+    (WAN_DHCP | {"segment": "Global Segment"}, ".wan.segment", NOT_A_FIELD),
     (
         LAN_STATIC | ADDRESS | {"overlay": "user_defined"},
-        "routed.overlay",
-        "a lan port carries no WAN links; drop overlay",
+        ".lan.overlay",
+        NOT_A_FIELD,
     ),
+    (NO_MODE, "", "Unable to extract tag using discriminator 'mode'"),
+    (WAN_DHCP | {"mode": "routed"}, "", UNKNOWN_MODE),
     (
         {"mode": "trunk", "vlans": ["corp"], "untagged": "guest"},
-        "trunk.untagged",
+        ".trunk.untagged",
         "'guest' is not one of the trunk's vlans; write drop or one of corp",
     ),
 ]
@@ -95,7 +100,7 @@ REFUSED: Final[list[tuple[Mapping[str, Json], str, str]]] = [
 def test_an_override_port_is_refused(
     port: Mapping[str, Json], field: str, message: str
 ) -> None:
-    assert refusals({"GE3": port}) == [f"overrides.interfaces.GE3.{field}: {message}"]
+    assert refusals({"GE3": port}) == [f"overrides.interfaces.GE3{field}: {message}"]
 
 
 @pytest.mark.parametrize(

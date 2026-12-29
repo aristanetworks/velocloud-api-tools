@@ -132,7 +132,7 @@ def take_over_ge3_with_a_link(files: Path) -> None:
     with (files / SPOKE_1_FILE).open("a") as file:
         _ = file.write(
             "overrides:\n  interfaces:\n"
-            "    GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false,"
+            "    GE3: {mode: wan, addressing: dhcp, advertise: false,"
             " overlay: user_defined}\n"
             f"wan_links:\n{ISP_B.replace('GE4', 'GE3')}"
         )

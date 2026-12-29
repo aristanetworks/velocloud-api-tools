@@ -20,7 +20,6 @@ from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
 from pyvelo.manage.checks.after_run import PortRow, ProfileAfter
 from pyvelo.manage.flatten import FieldPath, Leaves
 from pyvelo.manage.model.common import names_of
-from pyvelo.manage.model.profile import SWITCHED_MODES
 from pyvelo.manage.snapshot import ProfileWire
 
 
@@ -98,7 +97,7 @@ def _stored_uses(wire: ProfileWire) -> Iterator[_Use]:
 def _missing(use: _Use, profile: ProfileAfter) -> str | None:
     """Why *use* finds no subinterface in *profile* after the run, if it does not."""
     rows = list(_port_rows(profile.wire, use.port))
-    usable = {n for row in rows if profile.mode(row) == "routed" for n in row.usable}
+    usable = {n for row in rows if profile.is_routed(row) for n in row.usable}
     if use.number in usable:
         return None
     if any(use.number in row.usable for row in rows):
@@ -118,10 +117,10 @@ def _taken(use: _Use, profile: ProfileAfter) -> Iterator[tuple[FieldPath, str]]:
     for row in _port_rows(profile.wire, use.port):
         if not row.enabled or use.number not in row.usable:
             continue
-        if (mode := profile.mode(row)) == "routed":
+        if profile.is_routed(row):
             continue
         yield (
-            ("models",) if mode is None else row.path,
+            ("models",) if profile.is_removed(row) else row.path,
             (
                 f"this takes subinterface {use.number} of {use.port} out of use;"
                 f' business policy rule "{use.rule}" steers to it'
@@ -132,7 +131,7 @@ def _taken(use: _Use, profile: ProfileAfter) -> Iterator[tuple[FieldPath, str]]:
 def made_switched(profile: ProfileAfter) -> Iterator[PortRow]:
     """Each stored routed port that the run makes switched on *profile*."""
     for row in _port_rows(profile.wire):
-        if profile.mode(row) in SWITCHED_MODES:
+        if profile.makes_switched(row):
             yield row
 
 

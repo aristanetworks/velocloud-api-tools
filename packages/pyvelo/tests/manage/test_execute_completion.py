@@ -39,7 +39,7 @@ from pyvelo.manage.execute import execute
 from pyvelo.manage.execute_write import build_write
 from pyvelo.manage.model import Profile
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.manage.model.profile import Routed, Segment
+from pyvelo.manage.model.profile import RoutedLan, Segment
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.schedule_io import render_schedule
 from pyvelo.manage.state import Completion, ModuleKey
@@ -276,9 +276,8 @@ async def test_a_routed_row_of_a_module_recorded_complete_is_listed_not_filled(
 
 def with_ge1_routed(profile: Profile) -> Profile:
     settings = profile.models["edge6X0"]
-    lan = Routed(
-        mode="routed",
-        role="lan",
+    lan = RoutedLan(
+        mode="lan",
         addressing="dhcp",
         advertise=True,
         segment=GLOBAL_SEGMENT,
