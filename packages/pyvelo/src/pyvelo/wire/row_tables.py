@@ -185,6 +185,7 @@ VLAN_ROW: Final[tuple[Key, ...]] = (
     Key(("ospf", "override"), absent=False, reads=False),
     _V6_DETAIL,
 )
+"""A VLAN row's keys. `angularUpdate` is listed, but never tells two rows apart."""
 
 
 def _set_absent(row: dict[str, Json], key: Key) -> None:

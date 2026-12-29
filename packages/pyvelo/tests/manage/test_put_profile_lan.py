@@ -274,9 +274,20 @@ def test_a_port_write_states_the_keys_whose_absence_means_another_value(
     }
 
 
-def test_a_port_write_adds_only_the_key_whose_absence_has_no_meaning() -> None:
+@pytest.mark.parametrize(
+    ("lacking", "kept"),
+    [
+        (ABSENT, {}),
+        (None, dict.fromkeys(ROLE_KEYS)),
+    ],
+    ids=["absent", "null"],
+)
+def test_a_port_write_sets_only_the_key_whose_absence_has_no_meaning(
+    lacking: Value, kept: dict[str, Json]
+) -> None:
     static = Routed(mode="routed", role="wan", addressing="static")
-    assert role_keys_written_over(ABSENT, "GE3", static) == {"natDirect": True}
+    written = role_keys_written_over(lacking, "GE3", static)
+    assert written == kept | {"natDirect": True}
 
 
 def with_edge510_port(
