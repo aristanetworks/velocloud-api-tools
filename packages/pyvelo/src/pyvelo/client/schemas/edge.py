@@ -245,7 +245,9 @@ class CreateEdge(VcoModel):
     site: Site | MISSING = MISSING
     ha_enabled: bool | MISSING = MISSING
     endpoint_pki_mode: EndpointPkiMode | MISSING = MISSING
-    edge_license_id: Annotated[int, Resolvable(LicenseIdentity, lambda i: i.id)]
+    edge_license_id: Annotated[
+        int | MISSING, Resolvable(LicenseIdentity, lambda i: i.id)
+    ] = MISSING
     custom_info: str | MISSING = MISSING
 
 

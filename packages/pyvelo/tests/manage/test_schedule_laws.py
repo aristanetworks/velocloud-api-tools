@@ -41,17 +41,16 @@ def test_every_generated_build_is_safe(target: Target, drawn: Drawn) -> None:
 def test_every_generated_change_is_safe(target: Target, data: st.DataObject) -> None:
     d1 = data.draw(documents())
     d2 = data.draw(documents(profile_name=d1.profile.name))
-    models = {e.name: e.model for e in d1.edges}
+    earlier = {e.name: e for e in d1.edges}
     kept: list[Edge] = []
     for drawn in d2.edges:
-        model = models.get(drawn.name)
-        if model is None:
+        before = earlier.get(drawn.name)
+        if before is None:
             kept.append(drawn)
             continue
-        assume(model in d2.profile.models)
-        kept.append(
-            data.draw(edges(d2.profile, drawn.name, licensed=True, model=model))
-        )
+        assume(before.model in d2.profile.models)
+        edge = data.draw(edges(d2.profile, drawn.name, model=before.model))
+        kept.append(edge.model_copy(update={"licence": before.licence}))
     d2 = Drawn(d2.profile, tuple(kept), d2.address_groups, d2.service_groups)
     docs1, docs2 = as_documents(target, d1), as_documents(target, d2)
     stated = {key for key, _ in docs2.resources()}

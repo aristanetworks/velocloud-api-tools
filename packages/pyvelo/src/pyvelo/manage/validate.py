@@ -288,12 +288,6 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
                 "wan_links",
                 "an empty wan_links is not supported yet; leave it out",
             )
-        if edge.licence is None and documents.target.licence is None:
-            yield Problem(
-                file,
-                "licence",
-                "no licence: state one on the edge or in target.yaml",
-            )
 
 
 def _vpn_problems(at: FieldPath, vpn: Vpn) -> Iterator[tuple[FieldPath, str]]:

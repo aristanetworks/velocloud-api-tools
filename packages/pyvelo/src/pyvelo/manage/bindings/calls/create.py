@@ -3,6 +3,7 @@
 from typing import assert_never
 
 import httpx2
+from pydantic import MISSING
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import CreateEdge
@@ -27,7 +28,11 @@ from pyvelo.manage.operations.create import (
 from pyvelo.manage.snapshot import Snapshot
 
 
-async def _licence(client: VcoClientProtocol, name: str, enterprise: int) -> int:
+async def _licence(
+    client: VcoClientProtocol, name: str | None, enterprise: int
+) -> int | MISSING:
+    if name is None:
+        return MISSING
     rows = await client.license.get_enterprise_edge_licenses.send(
         GetEnterpriseEdgeLicenses(enterprise_id=enterprise)
     )

@@ -139,6 +139,7 @@ def field_outcomes(
     """The calls each of *fields* needs, without those *observed* shows done.
 
     A field in *vpns* goes from its roles to its lists, not from observed to desired.
+    A field that was not read, or is being created, is not refused as a change.
     """
     seen = observed.value if observed is not None else None
     shown = observed.shown if observed is not None else frozenset()
@@ -148,9 +149,11 @@ def field_outcomes(
         if at is not None and (entry := _field_operations(key.kind, at)) is not None:
             values = _value(seen, at), _value(desired, at)
             before, after = vpns.get(field, values)
+            unread = observed is None or within(field, observed.held)
+            refusable = before is not None or not unread
             found[field] = [
                 r
                 for r in entry(key, at.segment, before, after)
-                if isinstance(r, Refused) or not r.done(shown)
+                if (refusable if isinstance(r, Refused) else not r.done(shown))
             ]
     return found

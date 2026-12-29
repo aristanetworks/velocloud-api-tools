@@ -144,7 +144,7 @@ class Edge(UserModel):
     model: Annotated[Family, CreateOnly()]
     """The Edge's device family, such as edge6X0; changed only in the VCO, by an RMA."""
     licence: str | None = None
-    """The Edge's licence, by name."""
+    """The Edge's licence, by name; a new Edge without one gets the target's, if any."""
     vlans: Annotated[
         dict[Name, EdgeVlan], KeysOf("profile", ("vlans",), cascade=True)
     ] = Field(default_factory=dict[Name, EdgeVlan])

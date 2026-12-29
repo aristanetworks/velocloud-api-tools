@@ -12,6 +12,7 @@ from execute_helpers import (
     READ,
     U1,
     applied_to_an_empty_vco,
+    converged,
     fail_read_after,
     first_network,
     group_folder,
@@ -1061,3 +1062,48 @@ async def test_an_edge_can_leave_a_profile_that_stops_being_managed() -> None:
     report = await run_on(fake, leaving(with_edge(EVERY_KIND, hub), HUB), store)
     assert report.ok, render_report(report)
     assert report.forgotten == (HUB,)
+
+
+NO_LICENCE: Final = replace(
+    DOCS, target=DOCS.target.model_copy(update={"licence": None})
+)
+
+
+async def test_edges_are_built_without_a_licence_and_a_later_default_leaves_them(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    fake.store.object_store.licenses = []
+    assert (await run(fake, NO_LICENCE, tmp_path)).ok
+    assert [edge["edgeLicenseId"] for edge in fake.store.edges.values()] == [None] * 3
+    assert await converged(fake, NO_LICENCE, tmp_path)
+    assert await converged(fake, DOCS, tmp_path)
+
+
+async def test_naming_a_licence_for_an_edge_that_has_none_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    assert (await run(fake, NO_LICENCE, tmp_path)).ok
+    named = NO_LICENCE.edges[SPOKE_1.name].model_copy(update={"licence": "lab-licence"})
+    sent = len(writes(fake))
+    report = await run(fake, with_edge(NO_LICENCE, named), tmp_path)
+    assert (
+        "Edge ut1-spoke-1: changing an Edge's licence is not supported yet"
+        in render_report(report)
+    )
+    assert len(writes(fake)) == sent
+
+
+async def test_a_licence_that_cannot_be_read_does_not_stop_a_run(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    named = DOCS.edges[SPOKE_1.name].model_copy(update={"licence": "lab-licence"})
+    docs = with_edge(DOCS, named)
+    assert (await run(fake, docs, tmp_path)).ok
+    for edge in fake.store.edges.values():
+        edge["licenses"] = [{"name": "lab-licence"}, {"name": "second"}]
+    report = await run(fake, docs, tmp_path)
+    assert report.refused is None
+    assert "the files state one" in render_report(report)
