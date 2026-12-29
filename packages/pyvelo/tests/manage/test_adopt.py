@@ -169,7 +169,7 @@ async def test_adopting_a_ui_made_lan_override_states_what_differs(
         underlay_accounting=True,
     )
     rows[rows.index(stored_row)] = override_row(
-        row_named(profile, "GE6"), lan, 0, sfp=False, stored=stored_row
+        row_named(profile, "GE6"), lan, 0, of="wired", stored=stored_row
     )
     _ = await adopted(fake, DOCS, folder, state, Named(SPOKE_2, ("interfaces", "GE6")))
     assert yaml.safe_load((folder / SPOKE_2_FILE).read_text())["overrides"] == {

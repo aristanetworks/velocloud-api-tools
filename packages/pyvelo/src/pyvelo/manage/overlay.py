@@ -1,6 +1,6 @@
 """The user value a module write sends, rebuilt per binding field from leaves."""
 
-from collections.abc import Collection, Generator, Mapping
+from collections.abc import Collection, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Final, TypeAliasType, get_args, override
@@ -19,7 +19,6 @@ from pyvelo.manage.flatten import (
     item_type,
     render_path,
     shape_of,
-    starts_with,
     tagged_member,
     under,
 )
@@ -32,7 +31,7 @@ from pyvelo.manage.owned import kept
 from pyvelo.manage.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagged
 from pyvelo.manage.read import field_adapter
 from pyvelo.manage.state import with_changes
-from pyvelo.manage.steps import Write, is_held_key
+from pyvelo.manage.steps import Write
 
 _RENAMED: Final = RENAMED_FROM[0]
 _PARTLY_LEFT: Final = "part of it would stay without the rest: it would have {}"
@@ -127,24 +126,22 @@ def written(
     """*observed* with *write*'s binding fields as the write sends them.
 
     Under each key *held* names, which the reading lacks, the files' value stands
-    in; the put leaves a held key as the VCO has it. A field held whole stays out, so
-    only the fields read are checked, not what they name in it. Raises `UnfitValue`
-    when the VCO's values and the write's do not fit together.
+    in; the put leaves a held key as the VCO has it. A field held whole stays out.
+    Raises `UnfitValue` when the VCO's values and the write's do not fit together.
+    With anything held, only what the write itself makes unfit counts.
     """
-    unread = [
-        p
-        for p in held
-        if not is_held_key(p) and not any(starts_with(c.path, p) for c in write.changes)
-    ]
     fields = set(_locations(desired, write.source))
     leaves: dict[FieldPath, Json] = {}
     if not new:
         fields |= set(_locations(observed, write.source))
         read = flatten(observed)
-        keys = [p for p in held if is_held_key(p)]
-        stand_in = under(flatten(desired).leaves, keys)
+        stated = flatten(desired)
+        stand_in = under(stated.leaves, held)
         base = replace(read, leaves={**read.leaves, **stand_in, **write.resent})
         leaves = dict(with_changes(base, write.changes).leaves)
+        if held:
+            own = (base.leaves, stated.leaves)
+            _refuse_new_problems(type(observed), own, leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)
     segments = {s: dict(v) for s, v in segments_of(observed).items()}
@@ -163,13 +160,33 @@ def written(
         segment_model = _segment_model(model)
         checked: dict[str, BaseModel] = {}
         for s, own in segments.items():
-            path = ("segments", s)
-            whole = not any(starts_with(p, path) for p in unread)
-            with _checking(model, path):
-                checked[s] = _checked(segment_model, own, whole=whole)
+            with _checking(model, ("segments", s)):
+                checked[s] = _checked(segment_model, own, whole=not held)
         parts["segments"] = checked
     with _checking(model, ()):
-        return _checked(model, parts, whole=not unread)
+        return _checked(model, parts, whole=not held)
+
+
+def _refuse_new_problems(
+    model: type[BaseModel], own: Iterable[Leaves], merged: Leaves
+) -> None:
+    """Raise what is wrong with a *model* of *merged* and with none of its *own* parts.
+
+    What is wrong with the VCO's values or the files' alone comes from a field that
+    is not read, which neither may state.
+    """
+    known = {problem for leaves in own for problem in _unfit(model, leaves)}
+    if problems := tuple(p for p in _unfit(model, merged) if p not in known):
+        raise UnfitValue(problems)
+
+
+def _unfit(model: type[BaseModel], leaves: Leaves) -> tuple[FieldProblem, ...]:
+    try:
+        with _checking(model, ()):
+            _ = model.model_validate(_model(model, (), leaves))
+    except UnfitValue as error:
+        return error.problems
+    return ()
 
 
 def _checked[M: BaseModel](

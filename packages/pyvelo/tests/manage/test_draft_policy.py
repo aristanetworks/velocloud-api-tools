@@ -5,6 +5,7 @@ from typing import Final
 import pytest
 from execute_helpers import configuration_named, writes
 from fake_vco import UPDATE, FakeVco, held
+from fill_helpers import row_named
 from pyvelo.manage.draft import DraftError, edit
 
 PROFILE: Final = "ut1-spoke"
@@ -136,7 +137,7 @@ async def test_a_rule_names_a_hub_and_a_port_that_only_the_vco_can_check(
     settings = held(fake, configuration_named(fake, PROFILE))
     settings["data"]["segments"][0]["vpn"]["edgeToEdge"] = True
     (family,) = settings["data"]["models"].values()
-    family["routedInterfaces"][0]["addressing"]["type"] = "UNKNOWN"
+    row_named(family["routedInterfaces"], "GE5")["addressing"]["type"] = "UNKNOWN"
     async with edit(fake.client()) as draft:
         branch = await draft.profile(PROFILE)
         rule = branch.business_policy.add_last(

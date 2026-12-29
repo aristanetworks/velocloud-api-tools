@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Final
 
 from config_strategies import (
@@ -28,10 +28,13 @@ from pyvelo.manage.bindings.resources_get import edge_family
 from pyvelo.manage.bindings.vlans_get import VLANS, vlan_id_of, vlan_names
 from pyvelo.manage.bindings.vpn_get import hub_services
 from pyvelo.manage.identity import Wire
-from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.common import lag_ports, lan_ports
 from pyvelo.manage.model.edge_overrides import (
     AnyRoutedOverride,
     EdgeOverrides,
+    Lag,
+    LagLan,
+    LagWan,
     PortOverride,
 )
 from pyvelo.manage.model.edge_vlans import VlanOverride
@@ -39,10 +42,16 @@ from pyvelo.manage.model.high_availability import (
     ActiveStandby,
     NoHighAvailability,
 )
-from pyvelo.manage.model.profile import CloudSecurity, Interface, Routed, RoutedWan, Vpn
+from pyvelo.manage.model.profile import (
+    CloudSecurity,
+    Disabled,
+    Interface,
+    Routed,
+    RoutedWan,
+    Vpn,
+)
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
-from pyvelo.wire.routed_rows import is_lag
 from wan_link_strategies import wan_links
 
 type Values = Callable[[Wire, Desired], st.SearchStrategy[object]]
@@ -170,9 +179,7 @@ def _edge_overrides(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     ports = [
         port
         for port, mode in modes.items()
-        if isinstance(mode, Routed)
-        and (row := profile_row(edge, family, port)) is not None
-        and not is_lag(row)
+        if isinstance(mode, Routed) and profile_row(edge, family, port) is not None
     ]
     segments = segments_in(wire, "deviceSettings")
     port = routed_override(segments)
@@ -188,6 +195,27 @@ def _edge_overrides(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
         if names
         else st.just({}),
     ).map(_taken_over)
+
+
+def _lag(settings: AnyRoutedOverride, members: Collection[str]) -> Lag:
+    kind = LagWan if settings.mode == "wan" else LagLan
+    return kind.model_validate({**dict(settings), "members": sorted(members)})
+
+
+def _lags(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    family, _ = _port_modes(wire, ctx)
+    ports = sorted(lan_ports(family))
+    settings = routed_override(segments_in(wire, "deviceSettings"))
+    disabled = st.just(Disabled(mode="disabled"))
+    first, second = sorted(lag_ports(family))[:2]
+    return st.fixed_dictionaries(
+        {},
+        optional={
+            first: st.builds(_lag, settings, st.sets(st.sampled_from(ports[::2]))),
+            second: st.builds(_lag, settings, st.sets(st.sampled_from(ports[1::2])))
+            | disabled,
+        },
+    )
 
 
 def _local_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
@@ -350,6 +378,7 @@ VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "default_rules"): _default_rules,
     ("Edge", "vlans"): _edge_vlans,
     ("Edge", "interfaces"): _edge_interfaces,
+    ("Edge", "lags"): _lags,
     ("Edge", "overrides"): _edge_overrides,
     ("Edge", "local_vlans"): _local_vlans,
     ("Edge", "wan_links"): _wan_links,

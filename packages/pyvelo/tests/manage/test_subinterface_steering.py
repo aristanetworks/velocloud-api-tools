@@ -44,8 +44,8 @@ def ports(fake: FakeVco, name: str) -> list[Row]:
     return [row for row in rows if row["name"] == name]
 
 
-def give(fake: FakeVco, *rows: Row) -> None:
-    for port in ports(fake, "GE3"):
+def give(fake: FakeVco, *rows: Row, to: str = "GE3") -> None:
+    for port in ports(fake, to):
         port["subinterfaces"] = list(rows)
 
 
@@ -70,6 +70,19 @@ async def test_a_file_steers_a_rule_to_a_subinterface_and_back(tmp_path: Path) -
     edit(files, SPOKE_FILE, ", subinterface: 100", "")
     assert (await run(fake, load(files), state)).ok
     assert stored_targets(fake) == [("GE3", "GE3", -1)] * 3
+
+
+async def test_a_lags_subinterface_stays_in_use_when_another_port_changes(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    give(fake, subinterface(100), to="LAG1")
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, ROUTES, STEERED.replace("GE3", "LAG1"))
+    assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKE_FILE, GE3, GE3.replace("wan", "lan"))
+    assert (await run(fake, load(files), state)).ok
+    assert stored_targets(fake) == [("LAG1", "LAG1", 100)] * 3
 
 
 @pytest.mark.parametrize(

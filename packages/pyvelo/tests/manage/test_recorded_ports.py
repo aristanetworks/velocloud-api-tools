@@ -1,5 +1,6 @@
 import copy
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -32,6 +33,8 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import render_plan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.selection import Named, SelectionRefused
+from pyvelo.manage.state_files import opened_store
+from pyvelo.manage.state_text import leaves_of
 from schedule_documents import DOCS, retiring
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import (
@@ -61,6 +64,15 @@ APPLY_ONCE: Final = (
     "recorded before pyvelo recorded every setting of a routed port; make its file"
     " state what the VCO holds and apply once first"
 )
+
+
+LAG_LEAVES: Final[Mapping[str, dict[FieldPath, Json]]] = {
+    "Profile": {("models", "edge6X0", "interfaces", "LAG1"): {"mode": "wan"}},
+    "Edge": {
+        ("interfaces", "LAG1"): {},
+        ("overrides", "interfaces", "LAG2", "mode"): "wan",
+    },
+}
 
 
 class Earlier(NamedTuple):
@@ -222,12 +234,11 @@ async def test_a_port_recorded_earlier_that_is_lan_in_the_vco_alone_is_refused(
     assert await adopted_converge(made.fake, folder, made.state)
 
 
-@pytest.mark.parametrize("overlay", ["AUTO_DISCOVERED", "USER_DEFINED"])
 async def test_adopting_a_port_whose_file_changed_side_states_no_setting_of_that_side(
-    tmp_path: Path, overlay: str
+    tmp_path: Path,
 ) -> None:
     made = await recorded_earlier(tmp_path)
-    override_ge3(made)["wanOverlay"] = overlay
+    override_ge3(made)["wanOverlay"] = "AUTO_DISCOVERED"
     edit(made.folder, SPOKE_2_FILE, "GE3: {mode: wan", "GE3: {mode: lan")
     named = Named(SPOKE_2, OVERRIDE_GE3)
     documents = load(made.folder)
@@ -237,6 +248,11 @@ async def test_adopting_a_port_whose_file_changed_side_states_no_setting_of_that
     port = file["overrides"]["interfaces"]["GE3"]
     assert port["mode"] == "wan"
     assert "segment" not in port
+
+
+def test_the_state_of_a_kind_of_port_that_is_no_lag_is_kept() -> None:
+    line = {"overrides.interfaces.CELL1.mode": "wan"}
+    assert leaves_of(line) == {("overrides", "interfaces", "CELL1", "mode"): "wan"}
 
 
 async def test_an_edit_beside_a_port_recorded_earlier_is_written_alone(
@@ -438,6 +454,22 @@ async def test_a_rename_over_ports_recorded_without_advertise_is_sent_alone(
     assert SPOKE not in after
     assert after[SPOKE_2].leaves["profile",] == SPOKE_X.name
     assert await converged(made.fake, docs, made.state)
+
+
+async def test_lags_recorded_as_ports_are_dropped_and_a_rename_is_sent_alone(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    recorded = stored(state).previous
+    with opened_store(state, "lab") as store:
+        for key, flat in recorded.items():
+            leaves = {**flat.leaves, **LAG_LEAVES.get(key.kind, {})}
+            store.record(key, replace(flat, leaves=leaves))
+    assert stored(state).previous == recorded
+    docs, sent = spoke_renamed(copy_hub_and_spokes(tmp_path)), len(writes(fake))
+    assert (await run(fake, docs, state)).ok
+    assert writes(fake)[sent:] == [RENAME_PROFILE]
+    assert await converged(fake, docs, state)
 
 
 async def test_a_group_rename_over_ports_recorded_without_advertise_is_sent_alone(

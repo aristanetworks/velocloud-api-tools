@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_interfaces_get import read_port
@@ -12,7 +12,6 @@ from pyvelo.manage.bindings.interfaces_put import ROUTED, port_segment_id
 from pyvelo.manage.bindings.override_rows import (
     address_row,
     inherited_row,
-    is_sfp,
     override_row,
     profile_row,
 )
@@ -23,11 +22,13 @@ from pyvelo.manage.bindings.put_helpers import (
     stamped,
 )
 from pyvelo.manage.bindings.switched_rows import (
+    given_back_other,
     given_back_routed,
-    given_back_switched,
     override_refusal,
     put_switched_override,
+    rewritten,
 )
+from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import EdgeInterface, PortOverride
 from pyvelo.manage.model.profile import Routed
 from pyvelo.manage.snapshot import EdgeWire
@@ -46,14 +47,6 @@ def _addressed(row: dict[str, Json], port: str, interface: EdgeInterface) -> Non
         fill_absent(row, stamped("edge_routed_first_address"))
 
 
-def _append_routed(module: dict[str, Json], row: dict[str, Json]) -> None:
-    """Add *row* to the routed rows of edge device settings *module*."""
-    rows = as_object(module.get("data")).get("routedInterfaces")
-    if not is_list(rows):
-        raise PutError("the edge's device settings hold no routed rows")
-    rows.append(row)
-
-
 def _routed_row(module: dict[str, Json], port: str) -> dict[str, Json] | None:
     """The edge's routed row of *port* in deviceSettings module *module*, if any."""
     return named_row(rows_at(as_object(module.get("data")), *ROUTED), port)
@@ -65,16 +58,16 @@ def _put_missing_row(
     profile: Mapping[str, Json],
     want: EdgeInterface,
     *,
-    switched: bool,
+    rebuild: bool,
 ) -> None:
-    if not switched:
+    if not rebuild:
         if want == EdgeInterface():
             return
         raise PutError(f"the edge has no routed row for port {port}")
     rebuilt = inherited_row(profile, want, stored=profile)
     if want.address is not None:
         fill_absent(rebuilt, stamped("edge_routed_first_address"))
-    _append_routed(module, rebuilt)
+    _ = rewritten(module, ROUTED, port, rebuilt)
 
 
 def inherit_port(
@@ -93,13 +86,13 @@ def inherit_port(
         raise PutError(f"port {port}: the profile sets no static address")
     profile = profile_row(wire, family, port)
 
-    switched = given_back_switched(module, port)
+    dropped = given_back_other(module, port)
     if profile is None:
         _ = given_back_routed(module, port)
         return
     row = _routed_row(module, port)
     if row is None:
-        _put_missing_row(module, port, profile, want, switched=switched)
+        _put_missing_row(module, port, profile, want, rebuild=dropped)
         return
     if row.get("override") is True:
         replace_row(row, inherited_row(profile, want, stored=row))
@@ -128,12 +121,9 @@ def put_override_port(
         raise PutError(f"the profile has no routed row for port {port}")
     segment = port_segment_id(wire, want)
 
-    _ = given_back_switched(module, port)
+    _ = given_back_other(module, port)
     stored = _routed_row(module, port)
     row = override_row(
-        made, want, segment, sfp=is_sfp(family, port), stored=stored or {}
+        made, want, segment, of=lan_ports(family)[port].type, stored=stored or {}
     )
-    if stored is not None:
-        replace_row(stored, row)
-        return
-    _append_routed(module, row)
+    _ = rewritten(module, ROUTED, port, row)

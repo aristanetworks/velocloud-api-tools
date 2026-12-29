@@ -17,10 +17,10 @@ from pyvelo.manage.bindings.switched_rows import (
     edge_switched_rows,
     is_access_row,
 )
-from pyvelo.manage.checks.after_run import AfterRun
+from pyvelo.manage.checks.after_run import AfterRun, ports_overridden
 from pyvelo.manage.checks.profile_refusals import changes_high_availability
 from pyvelo.manage.compare import FieldChange
-from pyvelo.manage.flatten import FieldPath, Leaves, render_path, starts_with
+from pyvelo.manage.flatten import FieldPath, Leaves, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, ResourceKey
 from pyvelo.manage.model.high_availability import (
@@ -83,10 +83,10 @@ def _fits_after(
 
     *inherited* says so for the profile the edge is then on.
     """
-    mode = ("overrides", "interfaces", port, "mode")
-    if mode in after:
-        return after[mode] == "access"
-    own = None if edge is None or mode in before else _own_row_fits(edge, port)
+    if port in ports_overridden(after):
+        return after.get(("overrides", "interfaces", port, "mode")) == "access"
+    was_own = port in ports_overridden(before)
+    own = None if edge is None or was_own else _own_row_fits(edge, port)
     return inherited if own is None else own
 
 
@@ -156,7 +156,7 @@ def _unfit_ports(
             inherited=after.profile(file.profile).is_access(file.model, port),
         ):
             continue
-        override = ("overrides", "interfaces", port)
+        override = ports_overridden(change.path for change in written).get(port)
         if edge is None or _pair_port(edge) != port:
             at: FieldPath = (HIGH_AVAILABILITY_FIELD, "interface")
             message = (
@@ -171,7 +171,7 @@ def _unfit_ports(
                 f"{port} is not an enabled access port on profile {file.profile};"
                 f" {_kept_access(port)}"
             )
-        elif any(starts_with(change.path, override) for change in written):
+        elif override is not None:
             at, message = override, _kept_access(port)
         else:
             at = (HIGH_AVAILABILITY_FIELD,)

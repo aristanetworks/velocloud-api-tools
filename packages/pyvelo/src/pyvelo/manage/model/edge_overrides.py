@@ -7,7 +7,13 @@ from typing import Annotated, Final, Self
 from pydantic import Field, model_validator
 
 from pyvelo.manage.flatten import FieldPath
-from pyvelo.manage.model.common import FieldProblem, Name, UserModel, refuse
+from pyvelo.manage.model.common import (
+    FieldProblem,
+    Name,
+    SortedSet,
+    UserModel,
+    refuse,
+)
 from pyvelo.manage.model.edge_vlans import VlanOverride
 from pyvelo.manage.model.profile import (
     Access,
@@ -22,6 +28,13 @@ from pyvelo.manage.model.profile import (
 from pyvelo.manage.ownership import KeysOf, Tagged, TakesOver
 
 _MODE: Final = "mode"
+_MOST_MEMBERS: Final = 8
+PORT_OVERRIDES: Final[FieldPath] = ("overrides", "interfaces")
+LAGS: Final[FieldPath] = ("lags",)
+PORTS_TAKEN_OVER: Final = (PORT_OVERRIDES, LAGS)
+"""Each map of the ports an Edge takes over, by its path."""
+UNITS_TAKEN_OVER: Final = (*PORTS_TAKEN_OVER, ("overrides", "vlans"), ("local_vlans",))
+"""Each map of what an Edge states whole for itself, by its path."""
 
 
 class EdgeInterface(UserModel):
@@ -94,6 +107,31 @@ type PortOverride = Annotated[
 ]
 
 
+class _Joining(UserModel):
+    """What a LAG states besides its settings as a routed port."""
+
+    members: Annotated[SortedSet[str], Field(max_length=_MOST_MEMBERS)] = ()
+    """The wired and SFP ports it joins, each stated nowhere else; none when absent."""
+
+
+class LagWan(RoutedWanOverride, _Joining):
+    """A LAG on the WAN side, stated whole."""
+
+
+class LagLan(RoutedLanOverride, _Joining):
+    """A LAG on the LAN side, stated whole."""
+
+
+type Lag = Annotated[
+    LagWan | LagLan | Disabled, Field(discriminator=_MODE), Tagged(_MODE)
+]
+
+
+def members_of(lag: Lag) -> tuple[str, ...]:
+    """The ports *lag* joins; a disabled one joins none."""
+    return () if isinstance(lag, Disabled) else lag.members
+
+
 class EdgeOverrides(UserModel):
     """What the Edge takes over from its profile; each unit stated whole."""
 
@@ -119,9 +157,26 @@ def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, VlanOverri
     return {} if overrides is None else overrides.vlans
 
 
+def members_at(lag: str) -> FieldPath:
+    """Where the members of LAG *lag* lie."""
+    return (*LAGS, lag, "members")
+
+
 def effective_routed(
-    inherited: Mapping[str, Interface], overrides: Mapping[str, PortOverride]
+    inherited: Mapping[str, Interface],
+    overrides: Mapping[str, PortOverride],
+    lags: Mapping[str, Lag],
 ) -> dict[str, RoutedPort]:
-    """The Edge's routed ports by name: the profile's *inherited*, then *overrides*."""
-    ports: dict[str, Interface | PortOverride] = {**inherited, **overrides}
+    """The Edge's routed ports by name that carry traffic of their own.
+
+    The profile's *inherited*, then *overrides*, then the *lags* with members; no
+    member is one.
+    """
+    joining = {name: lag for name, lag in lags.items() if members_of(lag)}
+    members = {port for lag in joining.values() for port in members_of(lag)}
+    ports: dict[str, Interface | PortOverride | Lag] = {
+        **{port: mode for port, mode in inherited.items() if port not in members},
+        **overrides,
+        **joining,
+    }
     return {port: mode for port, mode in ports.items() if isinstance(mode, Routed)}

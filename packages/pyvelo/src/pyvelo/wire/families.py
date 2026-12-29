@@ -9,7 +9,7 @@ from pydantic import TypeAdapter
 
 from pyvelo.wire import resource_json
 
-type PortType = Literal["wired", "sfp", "cell", "usb", "wireless"]
+type PortType = Literal["wired", "sfp", "lag", "cell", "usb", "wireless"]
 type PortMode = Literal["ROUTED", "SWITCHED"]
 
 _RESOURCE: Final = "device_families.json"

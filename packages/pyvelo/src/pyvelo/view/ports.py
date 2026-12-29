@@ -11,9 +11,10 @@ from pyvelo.core import Origin
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
-from pyvelo.manage.bindings.interface_rows import UNMODELLED_TYPES
+from pyvelo.manage.bindings.interface_rows import is_not_listed
 from pyvelo.manage.bindings.interfaces_get import read_ports, row_context
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
+from pyvelo.manage.model.edge_overrides import PORTS_TAKEN_OVER
 from pyvelo.manage.model.profile import Interface, Routed, RoutedLan, RoutedWan
 from pyvelo.manage.snapshot import edge_record_family
 from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
@@ -90,13 +91,13 @@ def _stored_take_over(row: Mapping[str, Json]) -> str:
 
 
 def _edge_rows(subject: Subject) -> dict[str, dict[str, Json]]:
-    """The edge's port rows by port, less the kinds of port no answer covers."""
+    """The edge's port rows by port, less inherited ones `interfaces` leave out."""
     data = subject.data(Origin.EDGE, _DEVICE_SETTINGS)
     rows = [*rows_at(data, "routedInterfaces"), *edge_switched_rows(data)]
     return {
         str(row.get("name")): row
         for row in rows
-        if row.get("type") not in UNMODELLED_TYPES
+        if row.get("override") is True or not is_not_listed(row)
     }
 
 
@@ -104,7 +105,9 @@ def _edge_lines(
     subject: Subject, inherited: Mapping[str, Read[Interface]]
 ) -> Iterator[Line]:
     reading = subject.edge_reading
-    taken = {} if reading is None else reading.value.port_overrides
+    maps = () if reading is None else reading.value.port_maps
+    lag_of = {} if reading is None else reading.value.lag_of
+    taken = {port: mode for _, ports in maps for port, mode in ports.items()}
     rows = _edge_rows(subject)
     switched = {
         str(row.get("name"))
@@ -114,6 +117,8 @@ def _edge_lines(
         row = rows.get(port, {})
         if port in taken:
             yield Line(port, f"{words(taken[port])} {EDGE}", overridden=True)
+        elif port in lag_of:
+            yield Line(port, f"member of {lag_of[port]} {EDGE}", overridden=True)
         elif row.get("override") is True or port in switched:
             text = f"{_stored_take_over(row)} {EDGE}"
             yield Line(port, text, whole=False, overridden=True)
@@ -142,7 +147,7 @@ def interfaces(subject: Subject) -> Shown:
             Origin.EDGE,
             subject.edge_reading,
             ("interfaces",),
-            ("overrides", "interfaces"),
+            *PORTS_TAKEN_OVER,
         ),
     ]
     if not inherited and subject.profile is not None:

@@ -15,6 +15,7 @@ from execute_helpers import (
 from fake_vco import UPDATE, FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
+from manage_segment_helpers import unreadable_default_rule
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.selection import Named
 from schedule_edits import SPOKE_FILE, add_lab_vlan
@@ -205,10 +206,14 @@ async def test_changes_that_may_not_be_the_cause_are_not_said_to_be_rolled_back(
     assert "roll" not in text
 
 
+@pytest.mark.parametrize("read", [True, False], ids=["all read", "one field unread"])
 async def test_a_vlan_id_used_twice_names_the_changed_vlans_as_possible_causes(
-    tmp_path: Path,
+    tmp_path: Path, *, read: bool
 ) -> None:
     fake, state = await u1_applied(tmp_path)
+    if not read:
+        policy = fake.store.module_row(ids_of(state)[SPOKE], "QOS")
+        unreadable_default_rule(policy["data"]["segments"][0])
     made = Applied(fake, state, copy_hub_and_spokes(tmp_path))
     settings = device_settings_row(fake, ids_of(state)[SPOKE])
     networks = settings["data"]["lan"]["networks"]

@@ -165,5 +165,9 @@ def without_routed_or_vlans(data: dict[str, Json]) -> Json:
     return without(data, frozenset({"routedInterfaces", "lan.networks"}))
 
 
+def without_edge_ports(data: dict[str, Json]) -> Json:
+    return without(data, frozenset(map(".".join, PORT_LISTS)))
+
+
 def without_routed(data: dict[str, Json]) -> Json:
     return without(data, frozenset({"routedInterfaces"}))

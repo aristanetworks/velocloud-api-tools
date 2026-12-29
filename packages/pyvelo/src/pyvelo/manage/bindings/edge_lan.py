@@ -27,10 +27,12 @@ from pyvelo.manage.bindings.edge_vlans_get import (
 )
 from pyvelo.manage.bindings.helpers import built
 from pyvelo.manage.bindings.interfaces_get import edge_profile_ports
+from pyvelo.manage.bindings.lag_rows import lag_of_ports, read_lags
 from pyvelo.manage.bindings.resources_get import edge_family
 from pyvelo.manage.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
+    Lag,
     PortOverride,
 )
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan
@@ -66,12 +68,22 @@ class EdgeLan:
     @cached_property
     def ports(self) -> PerKey[PortOverride]:
         """The original overrides, including unreadable ports."""
-        return override_ports(self.wire)
+        return override_ports(self.wire, self.lag_of)
+
+    @cached_property
+    def lags(self) -> PerKey[Lag]:
+        """The LAGs the edge takes over or gives members."""
+        return read_lags(self.wire)
+
+    @cached_property
+    def lag_of(self) -> Mapping[str, Read[str]]:
+        """The LAG each member joins, or why that LAG cannot be read."""
+        return lag_of_ports(self.wire, self.lags)
 
     @cached_property
     def interfaces(self) -> PerKey[EdgeInterface]:
         """The inherited ports and their edge addresses."""
-        return edge_interfaces(self.wire, self.profile_ports, self.ports)
+        return edge_interfaces(self.wire, self.profile_ports, self.ports, self.lag_of)
 
     @cached_property
     def networks(self) -> VlanOverrides:
@@ -118,6 +130,9 @@ EDGE_VLANS: Final = EdgeReadingField[dict[str, EdgeVlan]](
 )
 EDGE_INTERFACES: Final = EdgeReadingField[dict[str, EdgeInterface]](
     "interfaces", lambda lan: keyed_field(lan.interfaces)
+)
+EDGE_LAGS: Final = EdgeReadingField[dict[str, Lag]](
+    "lags", lambda lan: keyed_field(lan.lags)
 )
 LOCAL_VLANS: Final = EdgeReadingField[dict[str, LocalVlan]](
     "local_vlans", lambda lan: keyed_field(lan.networks.local)

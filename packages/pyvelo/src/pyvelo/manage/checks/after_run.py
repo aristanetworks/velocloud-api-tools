@@ -24,6 +24,8 @@ from pyvelo.manage.flatten import (
 )
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.edge_overrides import LAGS, PORTS_TAKEN_OVER, members_at
 from pyvelo.manage.model.profile import ROUTED_MODES, SWITCHED_MODES
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen, held_in, observed_flat
@@ -39,10 +41,24 @@ from pyvelo.manage.steps import (
 from pyvelo.wire.families import ports
 
 
-def ports_overridden(paths: Iterable[FieldPath]) -> frozenset[str]:
-    """The ports whose override *paths* lie in."""
-    ports = (entry_of(path, ("overrides", "interfaces")) for path in paths)
-    return frozenset(port for port in ports if port is not None)
+def members_in(paths: Iterable[FieldPath]) -> dict[str, FieldPath]:
+    """The ports that *paths* state as members of a LAG, each with its path."""
+    return {
+        path[-1]: path
+        for path in paths
+        if (lag := entry_of(path, LAGS)) and path[:-1] == members_at(lag)
+    }
+
+
+def ports_overridden(paths: Iterable[FieldPath]) -> dict[str, FieldPath]:
+    """The ports that *paths* take over, each with where: LAGs and members too."""
+    paths = tuple(paths)
+    return members_in(paths) | {
+        port: (*at, port)
+        for path in paths
+        for at in PORTS_TAKEN_OVER
+        if (port := entry_of(path, at)) is not None
+    }
 
 
 class PortRow(NamedTuple):
@@ -75,20 +91,20 @@ class ProfileAfter:
 
     def is_routed(self, row: PortRow) -> bool:
         """Whether *row*'s port is an enabled routed port after the run."""
-        if not self._changes_ports(row.family):
+        if not self._decides(row.family, row.port):
             return row.enabled
         return self._written_mode(row.family, row.port) in ROUTED_MODES
 
     def is_removed(self, row: PortRow) -> bool:
         """Whether the run removes the settings of *row*'s port."""
-        return self._changes_ports(row.family) and not self._written(
+        return self._decides(row.family, row.port) and not self._written(
             row.family, row.port
         )
 
     def makes_switched(self, row: PortRow) -> bool:
         """Whether the run writes *row*'s port as a switched port."""
         return (
-            self._changes_ports(row.family)
+            self._decides(row.family, row.port)
             and self._written_mode(row.family, row.port) in SWITCHED_MODES
         )
 
@@ -97,7 +113,7 @@ class ProfileAfter:
 
         Disabling a port keeps how it is stored.
         """
-        written = self._changes_ports(family)
+        written = self._decides(family, port)
         if written and (mode := self._written_mode(family, port)) != "disabled":
             return mode in SWITCHED_MODES
         if self.wire is None:
@@ -107,7 +123,7 @@ class ProfileAfter:
 
     def is_access(self, family: str, port: str) -> bool:
         """Whether *port* of *family* is an enabled access port after the run."""
-        if self._changes_ports(family):
+        if self._decides(family, port):
             return self._written_mode(family, port) == "access"
         block = {} if self.wire is None else stored_models(self.wire).get(family)
         return is_access_row(named_row(rows_at(block, *SWITCHED), port))
@@ -137,10 +153,17 @@ class ProfileAfter:
         """What the run's settings state for *port*; empty without the port."""
         return as_object(self.after.get(("models", family, "interfaces", port)))
 
-    def _changes_ports(self, family: str) -> bool:
-        """Whether the ports of *family* are read and written, not left as stored."""
-        leaves = () if self.device_settings_held else (*self.before, *self.after)
-        return any(starts_with(path, ("models", family)) for path in leaves)
+    def _decides(self, family: str, port: str) -> bool:
+        """Whether the run's settings decide *port*, and not what is stored.
+
+        A family the run keeps leaves a port that no file names as stored.
+        """
+        at: FieldPath = ("models", family)
+        if self.device_settings_held:
+            return False
+        if any(starts_with(path, at) for path in self.after):
+            return port in lan_ports(family)
+        return any(starts_with(path, at) for path in self.before)
 
 
 def _differences(wanted: Leaves, stored: Leaves) -> Iterator[FieldChange]:
@@ -227,8 +250,11 @@ class AfterRun:
             if source_of(key.kind, binding_field(change.path)) == source
         )
 
-    def changed_port_overrides(self, edge: ResourceKey) -> frozenset[str]:
-        """The ports of *edge* whose override the run states, changes or removes."""
+    def changed_port_overrides(self, edge: ResourceKey) -> dict[str, FieldPath]:
+        """The ports of *edge* whose override the run states, changes or removes.
+
+        Each with where the override lies.
+        """
         return ports_overridden(change.path for change in self.changes(edge))
 
     def settings(self, key: ResourceKey) -> Flat:

@@ -19,10 +19,12 @@ from pyvelo.manage.bindings.helpers import (
     built,
     expect,
     module_data,
+    named_row,
     read_keyed,
     rows_at,
     typed,
 )
+from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.flatten import render_path, render_value
 from pyvelo.manage.model.common import Name, UserModel
 from pyvelo.manage.model.edge_overrides import effective_routed
@@ -241,7 +243,7 @@ class _Ports(NamedTuple):
     wan: frozenset[str]
     """The edge's routed wan ports."""
     held: Mapping[str, str]
-    """Why each override port whose role cannot be told is held."""
+    """Why each LAG, and each override port whose role cannot be told, is held."""
 
 
 def _held_roles(wire: EdgeWire, held: Mapping[str, str]) -> dict[str, Read[PortRole]]:
@@ -261,17 +263,30 @@ def _wan_ports(lan: EdgeLan) -> Read[_Ports]:
     if isinstance(overrides, Unrepresentable):
         return overrides
     taken = by_key(overrides)
-    routed = effective_routed(ports, taken.value)
+    lags = lan.lags
+    if isinstance(lags, Unrepresentable):
+        return lags
+    joined = by_key(lags)
+    routed = effective_routed(ports, taken.value, joined.value)
     held = by_key(_held_roles(lan.wire, taken.held))
     roles = {port: mode.mode for port, mode in routed.items()} | held.value
     return _Ports(
-        frozenset(port for port, role in roles.items() if role == "wan"), held.held
+        frozenset(port for port, role in roles.items() if role == "wan"),
+        {**held.held, **joined.held},
     )
 
 
 def wan_link_rows(wire: EdgeWire) -> list[dict[str, Json]]:
     """The link rows of the edge's WAN module; none when it has no WAN module."""
     return rows_at(wire.modules.get("WAN", {}), "data", "links")
+
+
+def carries_no_link(wire: EdgeWire, port: str) -> bool:
+    """Whether the edge takes *port* over as a LAG member or a LAN port."""
+    row = named_row(rows_at(module_data(wire, "deviceSettings"), *ROUTED), port) or {}
+    overlay = PORT_OVERLAYS.get(row.get("wanOverlay"))
+    is_lan = overlay is not None and overlay.role == "lan"
+    return row.get("slave") is True or (row.get("override") is True and is_lan)
 
 
 def link_ports(

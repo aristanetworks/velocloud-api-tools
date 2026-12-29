@@ -272,7 +272,7 @@ def test_moving_an_edge_that_states_an_override_is_refused() -> None:
     assert messages(found) == [
         (
             "moving to profile ut1-spoke while overriding GE4 is not supported yet;"
-            " move the edge in a run that states no overrides"
+            " move the edge in a run that states no overrides or lags"
         )
     ]
     assert found[0].location == "profile"
@@ -290,7 +290,7 @@ def test_a_move_with_overrides_refuses_the_schedule_before_any_call() -> None:
     assert refusal(lambda: schedule(plan_offline(docs), docs, SEEN)).problems == (
         (
             "Edge ut1-hub-1: moving to profile ut1-spoke while overriding GE4 is not"
-            " supported yet; move the edge in a run that states no overrides"
+            " supported yet; move the edge in a run that states no overrides or lags"
         ),
     )
 

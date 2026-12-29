@@ -21,11 +21,13 @@ from put_frames_lan import (
     EDGE_VLAN_KEYS,
     PORT_KEYS,
     VLAN_KEYS,
+    inherited_routed_rows,
     inherited_rows,
     inherited_vlan_rows,
     port_rows,
     routed_rows,
     vlan_rows,
+    without_edge_ports,
     without_ports,
     without_routed,
     without_routed_or_vlans,
@@ -142,6 +144,9 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ),
     ("Edge", "interfaces"): Frame(
         "deviceSettings", routed_rows, EDGE_INTERFACE_KEYS, without_routed
+    ),
+    ("Edge", "lags"): Frame(
+        "deviceSettings", inherited_routed_rows, frozenset(), without_edge_ports
     ),
     ("Edge", "overrides"): Frame(
         "deviceSettings", inherited_rows, frozenset(), without_routed_or_vlans

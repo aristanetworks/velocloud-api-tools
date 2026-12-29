@@ -5,8 +5,6 @@ create Edge ut1-spoke-3
   + interfaces.GE4 = {}
   + interfaces.GE5 = {}
   + interfaces.GE6 = {}
-  + interfaces.LAG1 = {}
-  + interfaces.LAG2 = {}
   + interfaces.SFP1 = {}
   + interfaces.SFP2 = {}
   + kind = "Edge"

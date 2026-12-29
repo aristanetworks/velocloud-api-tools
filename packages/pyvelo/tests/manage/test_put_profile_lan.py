@@ -315,6 +315,9 @@ def test_a_port_setting_reads_back_as_written(
     assert {path: dig(meant, *path) for path in case.wire} == case.wire
 
 
+LAGS: Final = ("LAG1", "LAG2")
+
+
 def hub_port_written(
     port: str, mode: RoutedPort, stored: Changes = UNCHANGED
 ) -> dict[str, Json]:
@@ -400,11 +403,18 @@ def test_a_role_change_moves_the_settings_the_file_leaves_out() -> None:
     assert [back[key] for key in ROLE_KEYS] == [False, True, True]
 
 
-def test_a_lag_port_carries_the_same_settings() -> None:
-    stated = stating(wan_dhcp("auto_detected"), rpf="loose")
-    row = hub_port_written("LAG1", stated)
-    assert "lacp" in row
-    assert (row["trusted"], row["rpf"]) == (True, "LOOSE")
+def test_a_write_leaves_the_profiles_lag_rows_as_stored() -> None:
+    def change(modules: Any) -> None:
+        rows = modules["deviceSettings"]["data"]["models"]["edge6X0"]
+        row_named(rows["routedInterfaces"], "LAG1")["disabled"] = True
+        del row_named(rows["routedInterfaces"], "LAG2")["lacp"]
+
+    wire = edited(spoke(HUB_STAGE, "ut1-hub"), change)
+    value = with_port(HUB_STAGE, "GE3", LAN_DHCP, "ut1-hub")
+    before = ports(wire, "routedInterfaces")
+    after = ports(put_models(wire, value, desired_at(HUB_STAGE)), "routedInterfaces")
+    assert after["GE3"] != before["GE3"]
+    assert [after[lag] for lag in LAGS] == [before[lag] for lag in LAGS]
 
 
 def with_edge510_port(

@@ -26,7 +26,7 @@ class Gap:
 
 NOT_COVERED: Final[tuple[Gap, ...]] = (
     Gap(
-        "IPv6, multicast, link aggregation and DHCP server on ports",
+        "IPv6, multicast, LACP settings and DHCP server on ports",
         "interfaces",
         keys=tuple(
             f"routedInterfaces[].{key}"
@@ -34,13 +34,12 @@ NOT_COVERED: Final[tuple[Gap, ...]] = (
                 "v6Detail",
                 "multicast",
                 "lacp",
-                "slaveInterfaces",
                 "dhcpServer",
             )
         ),
     ),
     Gap(
-        "Wi-Fi and USB ports and radio settings",
+        "Wi-Fi, USB and cell ports, radio settings",
         "interfaces",
         keys=(
             "radioSettings",

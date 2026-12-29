@@ -18,7 +18,7 @@ from pyvelo.manage.model.common import (
     names_of,
     repeated_problem,
 )
-from pyvelo.manage.model.edge_overrides import PortOverride, effective_routed
+from pyvelo.manage.model.edge_overrides import Lag, PortOverride, effective_routed
 from pyvelo.manage.model.edge_vlans import VlanOverride
 from pyvelo.manage.model.high_availability import (
     HIGH_AVAILABILITY_FIELD,
@@ -212,8 +212,9 @@ def _interface_problems(
 def _wan_link_problems(
     file: PurePosixPath | None, edge: Edge, profile: Profile, section: ModelSettings
 ) -> Iterator[Problem]:
-    routed = effective_routed(section.interfaces, edge.port_overrides)
-    where = f"profile {profile.name}" if not edge.port_overrides else "this edge"
+    routed = effective_routed(section.interfaces, edge.port_overrides, edge.lags)
+    own = {port: (*path, port) for path, ports in edge.port_maps for port in ports}
+    where = f"profile {profile.name}" if not own else "this edge"
     wan_ports = {p: mode for p, mode in routed.items() if isinstance(mode, RoutedWan)}
     links = edge.wan_links or {}
     for name, link in links.items():
@@ -229,8 +230,8 @@ def _wan_link_problems(
     for port, mode in wan_ports.items():
         if mode.overlay != "user_defined" or port in linked:
             continue
-        if port in edge.port_overrides:
-            at, owner = ("overrides", "interfaces", port, "overlay"), "this edge"
+        if port in own:
+            at, owner = (*own[port], "overlay"), "this edge"
         else:
             at, owner = ("wan_links",), f"profile {profile.name}"
         yield Problem(
@@ -242,7 +243,7 @@ def _wan_link_problems(
 
 
 def _high_availability_problems(
-    file: PurePosixPath | None, edge: Edge, section: ModelSettings
+    file: PurePosixPath | None, edge: Edge
 ) -> Iterator[Problem]:
     """A pair on a port the edge lacks or itself overrides as no access port.
 
@@ -253,13 +254,14 @@ def _high_availability_problems(
         return
     port = edge.high_availability.interface
     own = edge.port_overrides.get(port)
-    if own is None and port in section.interfaces:
+    if port in edge.interfaces or (own is not None and own.mode == "access"):
         return
-    if own is not None and own.mode == "access":
-        return
-    found = (
-        f"{port} is {own.mode} on this edge" if own else f"{edge.model} has no {port}"
-    )
+    if own is not None:
+        found = f"{port} is {own.mode} on this edge"
+    elif (lag := edge.lag_of.get(port)) is not None:
+        found = f"{port} is a member of {lag} on this edge"
+    else:
+        found = f"{edge.model} has no {port}"
     yield Problem(
         file,
         render_path((HIGH_AVAILABILITY_FIELD, "interface")),
@@ -279,7 +281,7 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
             yield from _interface_problems(file, edge, profile, section)
             if section is not None:
                 yield from _wan_link_problems(file, edge, profile, section)
-                yield from _high_availability_problems(file, edge, section)
+                yield from _high_availability_problems(file, edge)
         if edge.wan_links == {}:
             yield Problem(
                 file,
@@ -364,11 +366,16 @@ def _hub_problems(documents: Documents) -> Iterator[Problem]:
 
 
 def _routed_segments(
-    path: FieldPath, ports: Mapping[str, Interface | PortOverride]
+    path: FieldPath, ports: Mapping[str, Interface | PortOverride | Lag]
 ) -> Iterator[tuple[str, str]]:
     for port, mode in ports.items():
         if isinstance(mode, RoutedLan):
             yield mode.segment, render_path((*path, port, "segment"))
+
+
+def _port_segments(edge: Edge) -> Iterator[tuple[str, str]]:
+    for path, ports in edge.port_maps:
+        yield from _routed_segments(path, ports)
 
 
 def _vlan_segments(edge: Edge) -> Iterator[tuple[str, str]]:
@@ -395,10 +402,7 @@ def _segments_used(
         file = documents.files.get(ResourceKey("Edge", name))
         for segment in edge.segments:
             yield segment, file, render_path(("segments", segment))
-        path = ("overrides", "interfaces")
-        for segment, at in _routed_segments(path, edge.port_overrides):
-            yield segment, file, at
-        for segment, at in _vlan_segments(edge):
+        for segment, at in (*_port_segments(edge), *_vlan_segments(edge)):
             yield segment, file, at
 
 
