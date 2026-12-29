@@ -83,7 +83,7 @@ class Target(UserModel):
     enterprise: str
     """The enterprise name as the VCO shows it."""
     licence: str | None = None
-    """The Edge licence that new Edges get, by name."""
+    """The Edge licence that new Edges get, by name; absent gives them none."""
     retire: NamedObjects = NamedObjects()
     """Objects the next apply deletes; one the files still state is a problem."""
     stop_managing: NamedObjects = NamedObjects()

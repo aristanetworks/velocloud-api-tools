@@ -786,7 +786,6 @@ def edges(
     profile: Profile,
     name: str | None = None,
     *,
-    licensed: bool = False,
     model: str | None = None,
 ) -> Edge:
     family = model or draw(_one_of(tuple(sorted(profile.models))))
@@ -809,7 +808,7 @@ def edges(
         name=name or draw(EDGE_NAME),
         profile=profile.name,
         model=family,
-        licence="std" if licensed else draw(LICENCES),
+        licence=draw(LICENCES),
         vlans={n: draw(strategy) for n, strategy in per_edge.items()},
         interfaces=interfaces,
         segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(MAYBE_BGP))}
@@ -842,7 +841,7 @@ def documents(draw: st.DrawFn, profile_name: str | None = None) -> Drawn:
             service_groups=service_names,
         )
     )
-    drawn = tuple(draw(edges(profile, name=n, licensed=True)) for n in edge_names)
+    drawn = tuple(draw(edges(profile, name=n)) for n in edge_names)
     return Drawn(
         profile=profile,
         edges=drawn,

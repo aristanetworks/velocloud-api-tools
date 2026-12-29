@@ -233,11 +233,7 @@ def drawn_edge_values(draw: st.DrawFn) -> Documents:
     drawn = {
         name: edge.model_copy(update={"vlans": new.vlans, "interfaces": new.interfaces})
         for name, edge in U1.edges.items()
-        for new in [
-            draw(
-                edges(U1.profiles[edge.profile], name, licensed=True, model=edge.model)
-            )
-        ]
+        for new in [draw(edges(U1.profiles[edge.profile], name, model=edge.model))]
     }
     return replace(U1, edges=drawn)
 

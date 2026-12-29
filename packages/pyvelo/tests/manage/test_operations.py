@@ -12,7 +12,7 @@ from pyvelo.manage.bindings.resources_ops import (
     prefix_operations,
 )
 from pyvelo.manage.bindings.vpn_ops import vpn_operations
-from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.operations import (
@@ -95,10 +95,13 @@ def test_create_operations_of_the_hub_and_spoke_files() -> None:
         )
 
 
-def test_create_without_a_licence_is_an_error() -> None:
-    edge: Edge = DOCS.edges[HUB_1.name].model_copy(update={"licence": None})
-    with pytest.raises(ValueError, match="licence"):
-        create_operation(HUB_1, edge)
+def test_an_edge_without_a_licence_is_provisioned_without_one() -> None:
+    edge = DOCS.edges[HUB_1.name].model_copy(update={"licence": None})
+    made = create_operation(HUB_1, edge)
+    assert made == ProvisionEdge(HUB_1, HUB, "edge6X0", None)
+    assert made.describe() == (
+        "provision Edge ut1-hub-1 on ut1-hub (edge6X0, no licence)"
+    )
 
 
 def test_creation_steps() -> None:
@@ -171,7 +174,7 @@ def test_changing_a_stated_licence_is_refused() -> None:
     refused = [Refused(SPOKE_1, "changing an Edge's licence is not supported yet")]
     assert licence_operations(SPOKE_1, None, "lab-licence", "pro") == refused
     assert licence_operations(SPOKE_1, None, "pro", "pro") == []
-    assert licence_operations(SPOKE_1, None, None, "pro") == []
+    assert licence_operations(SPOKE_1, None, None, "pro") == refused
 
 
 def test_updating_an_address_group() -> None:

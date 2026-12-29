@@ -657,7 +657,6 @@ class ObjectStore:
         path = "edge/edgeProvision"
         profile = self._required(params, "configurationId", path)
         model = self._required(params, "modelNumber", path)
-        _ = self._required(params, "edgeLicenseId", path)
         name = params.get("name")
         self._write()
         if profile not in self.store.configurations:
@@ -675,7 +674,7 @@ class ObjectStore:
             "cluster": None,
             "modelNumber": model,
             "description": params.get("description"),
-            "edgeLicenseId": params["edgeLicenseId"],
+            "edgeLicenseId": params.get("edgeLicenseId"),
             "site": {
                 "id": edge_id,
                 "logicalId": _logical_id(edge_id),

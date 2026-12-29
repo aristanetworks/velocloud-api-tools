@@ -169,6 +169,16 @@ async def test_provision_edge_returns_the_new_id() -> None:
     assert made in fake.store.edges
 
 
+async def test_provisioning_without_a_licence_sends_and_looks_up_none() -> None:
+    fake, made = await sent(
+        "08-hub-designated", ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", None)
+    )
+    ((method, params),) = fake.calls
+    assert method == PROVISION
+    assert "edgeLicenseId" not in params
+    assert made in fake.store.edges
+
+
 async def test_create_profile_returns_the_new_id() -> None:
     fake, made = await sent("00-baseline", CreateProfile(HUB))
     assert fake.calls[-1] == (

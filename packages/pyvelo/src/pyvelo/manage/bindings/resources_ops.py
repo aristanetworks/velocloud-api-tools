@@ -75,8 +75,6 @@ def create_operation(key: ResourceKey, resource: Resource) -> Operation:
         case Profile():
             return CreateProfile(key)
         case Edge():
-            if resource.licence is None:
-                raise ValueError(f"{key.name}: no licence to provision with")
             return ProvisionEdge(
                 key,
                 ResourceKey("Profile", resource.profile),
@@ -109,7 +107,7 @@ def _assign(resource: ResourceKey, before: str | None, after: str | None) -> Out
 
 
 def _licence(resource: ResourceKey, before: str | None, after: str | None) -> Outcomes:
-    if _changed(before, after) is not None:
+    if after is not None and before != after:
         return [Refused(resource, "changing an Edge's licence is not supported yet")]
     return []
 
@@ -128,7 +126,7 @@ def _update[T](
 assign_operations: Final = ResourceFieldOperations(_is_name, _assign)
 """Moves an edge to its new profile."""
 licence_operations: Final = ResourceFieldOperations(_is_name, _licence)
-"""Refuses a changed licence."""
+"""Refuses a changed licence, and one named for an edge that has none."""
 prefix_operations: Final = ResourceFieldOperations(
     _is_tuple_of(IPv4Network), _update(UpdateAddressGroupPrefixes)
 )

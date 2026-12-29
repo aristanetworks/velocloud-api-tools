@@ -237,26 +237,8 @@ def test_address_on_a_port_that_is_not_static(root: Path) -> None:
     )
 
 
-def test_no_licence_anywhere(root: Path) -> None:
+def test_edges_need_no_licence(root: Path) -> None:
     edit(root, TARGET, "licence: lab-licence", "")
-    problems = found(root)
-    assert len(problems) == 3
-    assert (
-        Problem(
-            SPOKE_2,
-            "licence",
-            "no licence: state one on the edge or in target.yaml",
-        )
-        in problems
-    )
-
-
-def test_edge_licence_satisfies_a_target_without_one(root: Path) -> None:
-    edit(root, TARGET, "licence: lab-licence", "")
-    for name in ("ut1-hub-1", "ut1-spoke-1", "ut1-spoke-2"):
-        edit(
-            root, PurePosixPath(f"edges/{name}.yaml"), "model:", "licence: std\nmodel:"
-        )
     assert found(root) == ()
 
 

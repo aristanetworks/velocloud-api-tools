@@ -50,7 +50,7 @@ class ProvisionEdge(OperationRecord):
     resource: ResourceKey
     profile: ResourceKey
     model: str
-    licence: str
+    licence: str | None
 
     @override
     def needs(self) -> frozenset[ResourceKey]:
@@ -59,7 +59,8 @@ class ProvisionEdge(OperationRecord):
     @override
     def describe(self) -> str:
         text = f"provision {self.resource.label} on {self.profile.name} "
-        return text + f"({self.model}, licence {self.licence})"
+        licence = "no licence" if self.licence is None else f"licence {self.licence}"
+        return text + f"({self.model}, {licence})"
 
     @override
     def done(self, shown: Shown) -> bool:
