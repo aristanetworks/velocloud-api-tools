@@ -15,7 +15,11 @@ from anyio import Lock
 
 from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group, ListCall
-from pyvelo.client.exceptions import VcoOperationError, VcoTokenOwnerError
+from pyvelo.client.exceptions import (
+    VcoOperationError,
+    VcoTokenOwnerError,
+    is_dead_token,
+)
 from pyvelo.client.schemas.api_token import (
     ApiTokenRow,
     EnterpriseOwner,
@@ -187,7 +191,7 @@ async def _find_row(
         try:
             rows = await read_rows()
         except VcoOperationError as error:
-            if error.code is None:
+            if error.code is None or is_dead_token(error):
                 raise
             refusals.append(f"{scope}: {error.error}")
             continue
@@ -246,6 +250,8 @@ async def token_owner(client: VcoClientProtocol) -> TokenOwner:
     """The user *client*'s API token was created for, looked up once per client.
 
     Raises:
+        VcoOperationError: the VCO refuses the token itself, as ``is_dead_token`` tells,
+            or the read of its user.
         VcoTokenOwnerError: the owner cannot be found; the next call looks again.
     """
     return (await _found(client)).owner
@@ -255,6 +261,8 @@ async def token_details(client: VcoClientProtocol) -> ApiTokenDetails:
     """The owner, ID and lifetime of *client*'s API token, looked up once per client.
 
     Raises:
+        VcoOperationError: the VCO refuses the token itself, as ``is_dead_token`` tells,
+            or the read of its user.
         VcoTokenOwnerError: the owner cannot be found, or the VCO leaves out the
             token's ID or lifetime.
     """

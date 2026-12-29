@@ -13,9 +13,18 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 from pyvelo.client.certificates import only_certificate
+from pyvelo.client.endpoints import Call
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.groups.network import NetworkGroup
-from pyvelo.client.schemas.api_token import ApiTokenId, ApiTokenValue, CreateApiToken
+from pyvelo.client.schemas.api_token import (
+    ApiTokenId,
+    ApiTokenValue,
+    CreateApiToken,
+    GetUserByName,
+    TokenOwnerRecord,
+)
+from pyvelo.client.token_owner import ENTERPRISE_USER_BY_NAME, MSP_USER_BY_NAME
+from pyvelo.core.json import Json
 from pyvelo.manage import token_login
 from pyvelo.manage.token_login import (
     EnterpriseLogin,
@@ -195,6 +204,42 @@ async def test_a_login_without_a_session_points_to_token_add(
             pytest.fail("logged in")
     assert_tells_nothing(refused.value, "invented page")
     assert len(arrived) == 1
+
+
+@pytest.mark.parametrize("cookie", [False, True], ids=["no cookie", "cookie"])
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        ("invented text", "The VCO refused the login"),
+        ({}, "The VCO refused the login"),
+        ({"message": None}, "The VCO refused the login"),
+        ({"message": "User is locked"}, "User is locked"),
+    ],
+)
+async def test_any_error_in_the_answer_is_a_refusal(
+    certificates: Certificates,
+    verify: ssl.SSLContext,
+    error: Json,
+    shown: str,
+    *,
+    cookie: bool,
+) -> None:
+    arrived: list[httpx2.Request] = []
+    set_cookie = {"Set-Cookie": f"{COOKIE_NAME}={COOKIE_START}1; Path=/"}
+
+    def answer(_request: httpx2.Request) -> httpx2.Response:
+        headers = set_cookie if cookie else {}
+        return httpx2.Response(200, headers=headers, json={"error": error})
+
+    with (
+        tls_server(certificates.self_signed, answer, arrived=arrived) as host,
+        pytest.raises(LoginRefused, match=f"^{shown}. An operator") as refused,
+    ):
+        async with opened(host, verify, operator=False):
+            pytest.fail("logged in")
+    assert_tells_nothing(refused.value, "invented text")
+    paths = [request.url.path.removeprefix("/portal/rest/") for request in arrived]
+    assert paths == ["login/enterpriseLogin", *["logout"] * cookie]
 
 
 async def test_a_redirect_is_not_followed(
@@ -442,25 +487,32 @@ async def test_a_login_at_no_level_shows_both_refusals(
     vco.failing("enterprise/getEnterprise", "refused")
     async with opened(host, verify, "enterprise") as session:
         with pytest.raises(
-            LoginRefused, match=f"not allowed for this user.*{REFUSED_ON_PURPOSE}"
+            LoginRefused,
+            match=rf"\[ENTERPRISE_USER\] not allowed.*{REFUSED_ON_PURPOSE}",
         ):
             _ = await login_level(
                 session, LEVELS["enterprise"].username, operator=False
             )
 
 
-@pytest.mark.parametrize("level", ["msp", "enterprise"])
+@pytest.mark.parametrize(
+    ("level", "by_name"),
+    [("msp", MSP_USER_BY_NAME), ("enterprise", ENTERPRISE_USER_BY_NAME)],
+)
 async def test_password_hashes_are_not_kept(
     host: str,
     verify: ssl.SSLContext,
     caplog: pytest.LogCaptureFixture,
     level: LevelName,
+    by_name: Call[..., GetUserByName, TokenOwnerRecord],
 ) -> None:
     caplog.set_level(logging.DEBUG)
+    username = LEVELS[level].username
     async with opened(host, verify, level) as session:
-        found = await login_level(session, LEVELS[level].username, operator=False)
-    told = f"{found!r} {session!r} {caplog.text}"
-    assert_hidden(told, PASSWORD_HASH, SALT, PASSWORD)
+        user = await session.send(by_name, GetUserByName(username=username))
+    assert user.username == username
+    assert user.model_extra is None
+    assert_hidden(f"{user!r} {caplog.text}", PASSWORD_HASH, SALT, PASSWORD)
 
 
 async def test_no_secret_is_logged_while_a_login_is_open(
@@ -493,6 +545,25 @@ async def test_the_level_of_the_wire_log_is_put_back(
         async with opened(host, verify):
             assert wire.level == during
         assert wire.level == before
+    finally:
+        wire.setLevel(own)
+
+
+@pytest.mark.parametrize("first_to_close", [0, 1])
+async def test_the_wire_log_stays_quiet_until_the_last_login_closes(
+    host: str, verify: ssl.SSLContext, first_to_close: int
+) -> None:
+    wire = logging.getLogger("httpcore2")
+    own = wire.level
+    wire.setLevel(logging.DEBUG)
+    try:
+        logins = [opened(host, verify), opened(host, verify)]
+        for login in logins:
+            _ = await login.__aenter__()
+        _ = await logins.pop(first_to_close).__aexit__(None, None, None)
+        assert wire.level == logging.INFO
+        _ = await logins.pop().__aexit__(None, None, None)
+        assert wire.level == logging.DEBUG
     finally:
         wire.setLevel(own)
 

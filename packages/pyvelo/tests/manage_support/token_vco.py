@@ -36,6 +36,15 @@ REFRESHED: Final = RpcError(-32000, "tokenError [api token invalid]")
 REVOKED: Final = RpcError(-32000, "tokenError [Invalid API Token]")
 EXPIRED: Final = RpcError(-32000, "tokenError [API Token has expired]")
 
+OTHER_LEVEL: Final[Mapping[tuple[LevelName, str], RpcError]] = {
+    ("enterprise", "enterpriseProxy/getEnterpriseProxy"): RpcError(
+        -32603,
+        "user type [ENTERPRISE_USER] not allowed to method"
+        " [enterpriseProxy/getEnterpriseProxy]",
+    ),
+    ("msp", "enterprise/getEnterprise"): RpcError(-32003, "validationError"),
+}
+
 
 class Level(NamedTuple):
     scope: str
@@ -244,6 +253,8 @@ class TokenVco:
 
     def _result(self, name: LevelName, method: str, params: Params) -> Json:
         level = LEVELS[name]
+        if (name, method) in OTHER_LEVEL:
+            raise OTHER_LEVEL[name, method]
         if method == level.read_owner:
             return {
                 "id": level.owner_id,

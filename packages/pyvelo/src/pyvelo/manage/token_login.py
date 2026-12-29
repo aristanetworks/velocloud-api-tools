@@ -7,7 +7,8 @@ import ssl
 from collections.abc import AsyncGenerator, Coroutine, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import Final, final
+from threading import Lock
+from typing import Final, Literal, final
 
 import httpx2
 from anyio import CancelScope
@@ -23,6 +24,7 @@ from pyvelo.client.schemas.enterprise import GetEnterprise
 from pyvelo.client.schemas.enterprise_proxy import GetEnterpriseProxy
 from pyvelo.client.token_owner import ENTERPRISE_USER_BY_NAME, MSP_USER_BY_NAME
 from pyvelo.core import JsonRpcRequest, JsonRpcResponse, VcoModel
+from pyvelo.core.json import Json, dig
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,37 @@ _LOGOUT_LIMIT: Final = 5.0
 _PATIENCE: Final = 5.0
 """How long a cancelled login or logout is still waited for."""
 _SESSION_COOKIE: Final = "velocloud.session"
+
+
+@final
+class _WireLog:
+    """Keeps httpcore2 from logging, at DEBUG, the headers that carry the cookie."""
+
+    def __init__(self) -> None:
+        self._logger = logging.getLogger("httpcore2")
+        self._lock = Lock()
+        self._logins = 0
+        self._level = self._logger.level
+
+    @contextmanager
+    def quiet(self) -> Generator[None]:
+        """Raise the level to INFO, until the last login that asked for it has ended."""
+        with self._lock:
+            if self._logins == 0:
+                self._level = self._logger.level
+                level = max(self._logger.getEffectiveLevel(), logging.INFO)
+                self._logger.setLevel(level)
+            self._logins += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._logins -= 1
+                if self._logins == 0:
+                    self._logger.setLevel(self._level)
+
+
+_WIRE_LOG: Final = _WireLog()
 
 
 class LoginRefused(Exception):  # noqa: N818 (a refusal, not a failure)
@@ -59,9 +92,9 @@ class LoginSession:
     ) -> Res:
         """The result of *call*, sent once.
 
-        Raises `VcoOperationError` when the VCO refuses it, `VcoEmptyResultError`,
-        `VcoHttpError`, `UnreadableAnswerError`, and `OSError` when no answer came: the
-        call may have worked all the same.
+        Raises `VcoOperationError` when the VCO refused it. After any other error it may
+        have worked: `VcoEmptyResultError`, `VcoHttpError`, `UnreadableAnswerError`, and
+        `OSError` when no answer came.
         """
         method = call.method
         body = JsonRpcRequest(method=method, params=call.adjusted(request))
@@ -85,7 +118,7 @@ async def logged_in(
     password: SecretStr,
     *,
     operator: bool,
-    verify: bool | ssl.SSLContext,
+    verify: Literal[True] | ssl.SSLContext,
 ) -> AsyncGenerator[LoginSession]:
     """Log in to *host*, and log out at the end, also after an error or a cancellation.
 
@@ -94,7 +127,7 @@ async def logged_in(
     `ValueError` or `ImportError` before anything is sent. A logout that fails is only
     logged.
     """
-    with _cookies_unlogged():
+    with _WIRE_LOG.quiet():
         async with httpx2.AsyncClient(
             base_url=f"https://{host}",
             headers={"Content-Type": "application/json"},
@@ -184,12 +217,8 @@ async def _unless_refused[Req: VcoModel, Res: BaseModel](
         return error
 
 
-class _LoginError(BaseModel):
-    message: str = "The VCO refused the login"
-
-
 class _LoginAnswer(BaseModel):
-    error: _LoginError | None = None
+    error: Json = None
 
 
 async def _log_in(
@@ -211,7 +240,9 @@ async def _log_in(
             if operator
             else "An operator's user logs in with --operator."
         )
-        raise LoginRefused(f"{error.message}. {advice}")
+        message = dig(error, "message")
+        told = message if isinstance(message, str) else "The VCO refused the login"
+        raise LoginRefused(f"{told}. {advice}")
     if not _has_session(client):
         raise LoginRefused(
             "The VCO opened no session for this user name and password, and did not "
@@ -273,15 +304,3 @@ async def _seen_through(work: Coroutine[object, object, None]) -> None:
             _ = await asyncio.gather(task, return_exceptions=True)
         raise
     task.result()
-
-
-@contextmanager
-def _cookies_unlogged() -> Generator[None]:
-    """Keep httpcore2 from logging, at DEBUG, the headers that carry the cookie."""
-    wire = logging.getLogger("httpcore2")
-    level = wire.level
-    wire.setLevel(max(wire.getEffectiveLevel(), logging.INFO))
-    try:
-        yield
-    finally:
-        wire.setLevel(level)

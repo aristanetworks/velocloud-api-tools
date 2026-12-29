@@ -1,8 +1,11 @@
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
-from typing import Final, get_args
+from functools import partial
+from typing import Final, Literal, NamedTuple, get_args
 
 import httpx2
 import pytest
+from manage_testing import RpcError
 from pydantic import SecretStr
 from pyvelo.client import VcoClient
 from pyvelo.client.exceptions import (
@@ -14,16 +17,20 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.schemas.api_token import (
     ApiTokenId,
     ApiTokenValue,
+    CreateApiToken,
     CreatedApiToken,
     CreateUserApiToken,
     RefreshApiToken,
 )
 from pyvelo.client.token_owner import token_details, token_owner
+from pyvelo.core import RowsModifiedConfirmation
 from pyvelo.testing import make_jsonrpc_response
 from token_vco import CREATED, EXPIRED, LEVELS, REFRESHED, REVOKED, LevelName, TokenVco
 
 from ._client_support import make_client
 from ._type_support import JsonObject, JsonValue, parse_json_object
+
+type Scope = Literal["network", "enterpriseProxy", "enterprise"]
 
 SECRET: Final = "invented-token-value"
 MONTH_MS: Final = 2_592_000_000
@@ -35,7 +42,11 @@ ANSWERS: Final[dict[str, JsonValue]] = {
     "revokeApiToken": {"rows": 1},
     "refreshApiToken": {"token": SECRET},
 }
-SCOPES: Final = ["network", "enterpriseProxy", "enterprise"]
+TOKEN_ID: Final = ApiTokenId(id_=5)
+OLD_VALUE: Final = RefreshApiToken(api_token=SecretStr("invented-old-value"))
+NEW_OF_USER: Final = CreateUserApiToken(
+    name="pyvelo", lifetime_ms=MONTH_MS, enterprise_user_id=7
+)
 
 
 class Vco:
@@ -51,91 +62,83 @@ class Vco:
         return httpx2.Response(200, json=make_jsonrpc_response(answer))
 
 
-async def create(client: VcoClient, scope: str) -> CreatedApiToken:
-    if scope == "network":
-        return await client.network.create_network_api_token(
-            name="pyvelo", lifetime_ms=MONTH_MS
-        )
-    of_user = CreateUserApiToken(
-        name="pyvelo", lifetime_ms=MONTH_MS, enterprise_user_id=7
+class TokenCalls(NamedTuple):
+    create: Callable[[], Awaitable[CreatedApiToken]]
+    download: Callable[[], Awaitable[ApiTokenValue]]
+    revoke: Callable[[], Awaitable[RowsModifiedConfirmation]]
+    refresh: Callable[[], Awaitable[ApiTokenValue]] | None
+
+
+def network_calls(client: VcoClient) -> TokenCalls:
+    group = client.network
+    new = CreateApiToken(name="pyvelo", lifetime_ms=MONTH_MS)
+    return TokenCalls(
+        partial(group.create_network_api_token.send, new),
+        partial(group.download_network_api_token.send, TOKEN_ID),
+        partial(group.revoke_network_api_token.send, TOKEN_ID),
+        partial(group.refresh_network_api_token.send, OLD_VALUE),
     )
-    if scope == "enterpriseProxy":
-        return await client.enterprise_proxy.create_enterprise_proxy_api_token.send(
-            of_user
-        )
-    return await client.enterprise.create_enterprise_api_token.send(of_user)
 
 
-async def download(client: VcoClient, scope: str) -> ApiTokenValue:
-    request = ApiTokenId(id_=5)
-    if scope == "network":
-        return await client.network.download_network_api_token.send(request)
-    if scope == "enterpriseProxy":
-        return await client.enterprise_proxy.download_enterprise_proxy_api_token.send(
-            request
-        )
-    return await client.enterprise.download_enterprise_api_token.send(request)
+def enterprise_proxy_calls(client: VcoClient) -> TokenCalls:
+    group = client.enterprise_proxy
+    return TokenCalls(
+        partial(group.create_enterprise_proxy_api_token.send, NEW_OF_USER),
+        partial(group.download_enterprise_proxy_api_token.send, TOKEN_ID),
+        partial(group.revoke_enterprise_proxy_api_token.send, TOKEN_ID),
+        None,
+    )
 
 
-async def revoke(client: VcoClient, scope: str) -> int | None:
-    request = ApiTokenId(id_=5)
-    if scope == "network":
-        answer = await client.network.revoke_network_api_token.send(request)
-    elif scope == "enterpriseProxy":
-        proxy = client.enterprise_proxy
-        answer = await proxy.revoke_enterprise_proxy_api_token.send(request)
-    else:
-        answer = await client.enterprise.revoke_enterprise_api_token.send(request)
-    return answer.rows
+def enterprise_calls(client: VcoClient) -> TokenCalls:
+    group = client.enterprise
+    return TokenCalls(
+        partial(group.create_enterprise_api_token.send, NEW_OF_USER),
+        partial(group.download_enterprise_api_token.send, TOKEN_ID),
+        partial(group.revoke_enterprise_api_token.send, TOKEN_ID),
+        partial(group.refresh_enterprise_api_token.send, OLD_VALUE),
+    )
 
 
-async def refresh(client: VcoClient, scope: str) -> ApiTokenValue:
-    request = RefreshApiToken(api_token=SecretStr("invented-old-value"))
-    if scope == "network":
-        return await client.network.refresh_network_api_token.send(request)
-    return await client.enterprise.refresh_enterprise_api_token.send(request)
+CALLS: Final[Mapping[Scope, Callable[[VcoClient], TokenCalls]]] = {
+    "network": network_calls,
+    "enterpriseProxy": enterprise_proxy_calls,
+    "enterprise": enterprise_calls,
+}
 
 
-@pytest.mark.parametrize("scope", SCOPES)
-async def test_the_token_calls_send_what_the_vco_takes(scope: str) -> None:
+@pytest.mark.parametrize("scope", CALLS)
+async def test_the_token_calls_send_what_the_vco_takes(scope: Scope) -> None:
     vco = Vco()
-    client = make_client(vco, enterprise_id=1)
-    assert (await create(client, scope)).id_ == 5
-    assert (await download(client, scope)).token.get_secret_value() == SECRET
-    assert await revoke(client, scope) == 1
+    calls = CALLS[scope](make_client(vco, enterprise_id=1))
+    assert (await calls.create()).id_ == 5
+    assert (await calls.download()).token.get_secret_value() == SECRET
+    assert (await calls.revoke()).rows == 1
     expected: list[tuple[JsonValue, JsonValue]] = [
-        (
-            f"{scope}/createApiToken",
-            OF_OPERATOR if scope == "network" else OF_USER,
-        ),
+        (f"{scope}/createApiToken", OF_OPERATOR if scope == "network" else OF_USER),
         (f"{scope}/downloadApiToken", {"id": 5}),
         (f"{scope}/revokeApiToken", {"id": 5}),
     ]
-    if scope != "enterpriseProxy":
-        assert (await refresh(client, scope)).token.get_secret_value() == SECRET
-        expected.append(
-            (f"{scope}/refreshApiToken", {"apiToken": "invented-old-value"})
-        )
+    if calls.refresh is not None:
+        assert (await calls.refresh()).token.get_secret_value() == SECRET
+        old: JsonObject = {"apiToken": "invented-old-value"}
+        expected.append((f"{scope}/refreshApiToken", old))
     assert vco.sent == expected
 
 
-@pytest.mark.parametrize("scope", SCOPES)
-async def test_a_read_only_client_refuses_them(scope: str) -> None:
+@pytest.mark.parametrize("scope", CALLS)
+async def test_a_read_only_client_refuses_them(scope: Scope) -> None:
     vco = Vco()
-    client = make_client(vco, read_only=True)
-    calls = [create, download, revoke]
-    if scope != "enterpriseProxy":
-        calls.append(refresh)
-    for call in calls:
-        with pytest.raises(VcoReadOnlyError, match=f"{scope}/"):
-            _ = await call(client, scope)
+    for call in CALLS[scope](make_client(vco, read_only=True)):
+        if call is not None:
+            with pytest.raises(VcoReadOnlyError, match=f"{scope}/"):
+                _ = await call()
     assert vco.sent == []
 
 
 async def test_a_token_value_shows_in_no_repr() -> None:
-    answer = await download(make_client(Vco()), "network")
-    request = RefreshApiToken(api_token=SecretStr(SECRET))
-    for model in (answer, request):
+    answer = await network_calls(make_client(Vco())).download()
+    for model in (answer, RefreshApiToken(api_token=SecretStr(SECRET))):
         assert SECRET not in f"{model!r} {model} {model.model_dump()}"
 
 
@@ -152,6 +155,21 @@ async def test_token_details_give_the_id_and_the_lifetime(level: LevelName) -> N
     asked = len(vco.arrived)
     assert await token_owner(client) is details.owner
     assert len(vco.arrived) == asked
+
+
+@pytest.mark.parametrize("refusal", [REFRESHED, REVOKED, EXPIRED])
+@pytest.mark.parametrize("look_up", [token_owner, token_details])
+async def test_a_dead_token_is_refused_after_one_request(
+    refusal: RpcError, look_up: Callable[[VcoClient], Awaitable[object]]
+) -> None:
+    vco = TokenVco()
+    token = vco.add_token("enterprise")
+    token.dead = refusal
+    with pytest.raises(VcoOperationError) as refused:
+        _ = await look_up(make_client(vco, token=token.value))
+    assert is_dead_token(refused.value)
+    assert refused.value.error == refusal.message
+    assert len(vco.arrived) == 1
 
 
 @pytest.mark.parametrize("missing", ["id", "created", "expiration"])
