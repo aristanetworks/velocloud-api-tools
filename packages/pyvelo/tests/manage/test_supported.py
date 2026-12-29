@@ -8,12 +8,20 @@ from pyvelo.manage.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.manage.load import Documents, load_documents
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.model.edge_overrides import (
+    AnyRoutedOverride,
     EdgeOverrides,
     PortOverride,
-    RoutedOverride,
+    RoutedLanOverride,
+    RoutedWanOverride,
 )
 from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
-from pyvelo.manage.model.profile import Access, Disabled, Routed, Trunk
+from pyvelo.manage.model.profile import (
+    Access,
+    Disabled,
+    RoutedLan,
+    RoutedWan,
+    Trunk,
+)
 from pyvelo.manage.plan import plan_offline
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import read_snapshot
@@ -27,9 +35,7 @@ from pyvelo.manage.validate import validate
 from schedule_documents import DOCS, SEEN, with_edge
 from schedule_helpers import HUB_AND_SPOKES, refusal
 
-GE4_DHCP: Final = RoutedOverride(
-    mode="routed", role="wan", addressing="dhcp", advertise=False
-)
+GE4_DHCP: Final = RoutedWanOverride(mode="wan", addressing="dhcp", advertise=False)
 
 
 def profile_at(stage: str, name: str) -> Profile:
@@ -145,9 +151,7 @@ def test_a_port_changing_kind_outside_edge6x0_is_refused() -> None:
     observed = profile_at("10-vlans", "ut1-spoke")
     section = observed.models["edge840"]
     port = next(p for p, m in section.interfaces.items() if isinstance(m, Access))
-    routed = Routed(
-        mode="routed", role="lan", addressing="dhcp", advertise=True, segment="global"
-    )
+    routed = RoutedLan(mode="lan", addressing="dhcp", advertise=True, segment="global")
     changed = section.model_copy(
         update={"interfaces": {**section.interfaces, port: routed}}
     )
@@ -174,17 +178,15 @@ def test_a_port_changing_kind_outside_edge6x0_is_refused() -> None:
         ("edge6X0", []),
     ],
 )
-def test_a_role_change_outside_the_changeable_families_is_refused(
+def test_a_change_of_side_outside_the_changeable_families_is_refused(
     family: str, expected: list[str]
 ) -> None:
     observed = profile_at("10-vlans", "ut1-spoke")
     section = observed.models[family]
-    assert section.interfaces["GE3"] == Routed(
-        mode="routed", role="wan", addressing="dhcp", advertise=False
+    assert section.interfaces["GE3"] == RoutedWan(
+        mode="wan", addressing="dhcp", advertise=False
     )
-    lan = Routed(
-        mode="routed", role="lan", addressing="dhcp", advertise=True, segment="global"
-    )
+    lan = RoutedLan(mode="lan", addressing="dhcp", advertise=True, segment="global")
     changed = section.model_copy(
         update={"interfaces": {**section.interfaces, "GE3": lan}}
     )
@@ -230,7 +232,9 @@ def test_every_changeable_port_family_has_templates() -> None:
     assert {family for _, family in PORT_TEMPLATES} == PORT_KINDS_CHANGEABLE
 
 
-def overriding(edge: Edge, port: str, override: RoutedOverride, **update: str) -> Edge:
+def overriding(
+    edge: Edge, port: str, override: AnyRoutedOverride, **update: str
+) -> Edge:
     interfaces = {p: i for p, i in edge.interfaces.items() if p != port}
     overrides = EdgeOverrides(interfaces={port: override})
     return edge.model_copy(
@@ -241,8 +245,8 @@ def overriding(edge: Edge, port: str, override: RoutedOverride, **update: str) -
 def test_moving_an_address_into_an_override_is_not_removing_it() -> None:
     observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
     address = observed.interfaces["GE4"].address
-    static = RoutedOverride(
-        mode="routed", role="lan", addressing="static", advertise=True, address=address
+    static = RoutedLanOverride(
+        mode="lan", addressing="static", advertise=True, address=address
     )
     desired = overriding(observed, "GE4", static)
     assert list(unsupported_changes(desired, observed, held=())) == []
@@ -405,14 +409,14 @@ def test_moving_an_edge_whose_vco_overrides_cannot_be_read_at_all_is_refused(
     [
         ("GE3", Trunk(mode="trunk", vlans=("corp",)), "trunk"),
         ("GE3", Disabled(mode="disabled"), "disabled"),
-        ("GE1", GE4_DHCP, "routed"),
+        ("GE1", GE4_DHCP, "wan"),
     ],
 )
 def test_overriding_a_port_across_switched_and_routed_is_refused(
     port: str, override: PortOverride, mode: str
 ) -> None:
     docs = spoke_2_with(overrides=EdgeOverrides(interfaces={port: override}))
-    was = "access" if port == "GE1" else "routed"
+    was = "access" if port == "GE1" else "wan"
     assert messages(list(unsupported(docs))) == [
         (
             f"{port} is {was} on profile ut1-spoke; overriding it as {mode} is not"

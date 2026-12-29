@@ -30,16 +30,16 @@ from pyvelo.manage.bindings.vpn_get import hub_services
 from pyvelo.manage.identity import Wire
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import (
+    AnyRoutedOverride,
     EdgeOverrides,
     PortOverride,
-    RoutedOverride,
 )
 from pyvelo.manage.model.edge_vlans import VlanOverride
 from pyvelo.manage.model.high_availability import (
     ActiveStandby,
     NoHighAvailability,
 )
-from pyvelo.manage.model.profile import CloudSecurity, Interface, Routed, Vpn
+from pyvelo.manage.model.profile import CloudSecurity, Interface, Routed, RoutedWan, Vpn
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.wire.routed_rows import is_lag
@@ -156,7 +156,7 @@ def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
 
 
 def _taken_over(
-    drawn: tuple[dict[str, RoutedOverride], dict[str, VlanOverride]],
+    drawn: tuple[dict[str, AnyRoutedOverride], dict[str, VlanOverride]],
 ) -> EdgeOverrides | None:
     ports, vlans = drawn
     if not ports and not vlans:
@@ -201,9 +201,7 @@ def _local_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
 
 def _wan_links(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     _, modes = _port_modes(wire, ctx)
-    return wan_links(
-        tuple(p for p, m in modes.items() if isinstance(m, Routed) and m.role == "wan")
-    )
+    return wan_links(tuple(p for p, m in modes.items() if isinstance(m, RoutedWan)))
 
 
 def _high_availability(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:

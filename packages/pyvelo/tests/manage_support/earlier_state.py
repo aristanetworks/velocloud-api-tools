@@ -4,6 +4,7 @@ from typing import Final
 
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.flatten import FieldPath, Leaves
+from pyvelo.manage.model.profile import ROUTED_MODES
 from pyvelo.manage.state import Building, Sending
 from pyvelo.manage.state_files import opened_store
 
@@ -30,18 +31,24 @@ def _is_port(path: FieldPath) -> bool:
             return False
 
 
-def _earlier(value: Json) -> Json:
-    if not is_dict(value):
-        return value
-    return {name: item for name, item in value.items() if name not in ADDED_SETTINGS}
+def _earlier(port: dict[str, Json]) -> dict[str, Json]:
+    kept = {name: v for name, v in port.items() if name not in ADDED_SETTINGS}
+    if (side := kept.get("mode")) not in ROUTED_MODES:
+        return kept
+    unstated: dict[str, Json] = {"overlay": "auto_detected", "segment": None}
+    return unstated | kept | {"mode": "routed", "role": side}
 
 
 def _recorded_earlier(leaves: Leaves) -> dict[FieldPath, Json]:
-    return {
-        path: _earlier(value) if _is_port(path) else value
+    found: dict[FieldPath, Json] = {
+        path: _earlier(value) if _is_port(path) and is_dict(value) else value
         for path, value in leaves.items()
-        if not (_is_port(path[:-1]) and path[-1] in ADDED_SETTINGS)
     }
+    for port in {path[:-1] for path in leaves if _is_port(path[:-1])}:
+        own = {p: found.pop(p) for p in leaves if p[:-1] == port}
+        earlier = _earlier({path[-1]: value for path, value in own.items()})
+        found |= {(*port, name): v for name, v in earlier.items() if v is not None}
+    return found
 
 
 def record_without_port_settings(root: Path, target: str = "lab") -> None:

@@ -22,7 +22,7 @@ from pyvelo.manage.model import (
     json_schemas,
 )
 from pyvelo.manage.model.common import Duration, SortedSet, UserModel, refuse
-from pyvelo.manage.model.edge_overrides import RoutedOverride
+from pyvelo.manage.model.edge_overrides import AnyRoutedOverride
 from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
     PolicyAction,
@@ -30,7 +30,7 @@ from pyvelo.manage.model.policy import (
     PolicyRoutes,
     Steering,
 )
-from pyvelo.manage.model.profile import ROLE_DEFAULTS, Routed
+from pyvelo.manage.model.profile import Interface, RoutedLan, RoutedWan
 from pyvelo.manage.model.target import LIST_FIELDS, NamedObjects
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge
 from pyvelo.manage.ownership import Kind
@@ -165,7 +165,7 @@ def test_access_on_routed_only_port_refused() -> None:
     }
     message = refused(Profile, data)
     assert "models.edge6X0.interfaces.LAG1" in message
-    assert "routed" in message
+    assert "LAG1 cannot be switched; use mode wan, lan or disabled" in message
 
 
 def test_trunk_naming_unknown_vlan_refused() -> None:
@@ -207,7 +207,7 @@ def test_a_problem_under_a_quoted_key_is_located_by_its_path() -> None:
     assert problem.message.endswith("is used more than once; give each its own")
 
 
-def test_wan_routed_port_stating_a_segment_refused() -> None:
+def test_a_wan_port_stating_a_segment_refused() -> None:
     data = load("profiles/ut1-hub.yaml")
     data["models"]["edge6X0"]["interfaces"]["GE3"]["segment"] = "Global Segment"
     message = refused(Profile, data)
@@ -215,29 +215,29 @@ def test_wan_routed_port_stating_a_segment_refused() -> None:
     assert "segment" in message
 
 
-def test_lan_routed_port_without_a_segment_dumps_global_segment() -> None:
+def test_a_lan_port_without_a_segment_is_in_the_global_segment() -> None:
     data = load("profiles/ut1-hub.yaml")
     del data["models"]["edge6X0"]["interfaces"]["GE4"]["segment"]
     port = Profile.model_validate(data).models["edge6X0"].interfaces["GE4"]
     assert port.model_dump(mode="json", exclude_defaults=True) == {
-        "mode": "routed",
-        "role": "lan",
+        "mode": "lan",
         "addressing": "static",
         "advertise": True,
-        "segment": "Global Segment",
     }
+    assert isinstance(port, RoutedLan)
+    assert port.segment == "Global Segment"
 
 
+PORT: Final[TypeAdapter[Interface]] = TypeAdapter(Interface)
+OVERRIDE: Final[TypeAdapter[AnyRoutedOverride]] = TypeAdapter(AnyRoutedOverride)
+SIDE_SETTINGS: Final = ("nat_direct", "edge_to_edge_encryption", "underlay_accounting")
 LAN_PORT: Final[dict[str, Json]] = {
-    "mode": "routed",
-    "role": "lan",
+    "mode": "lan",
     "addressing": "static",
-    "segment": "Global Segment",
     "advertise": True,
 }
 WAN_PORT: Final[dict[str, Json]] = {
-    "mode": "routed",
-    "role": "wan",
+    "mode": "wan",
     "addressing": "static",
     "advertise": True,
 }
@@ -248,18 +248,21 @@ ADDRESSED: Final[dict[str, Json]] = {
 
 
 @pytest.mark.parametrize(("port", "usual"), [(LAN_PORT, False), (WAN_PORT, True)])
-def test_a_port_takes_its_roles_settings(port: dict[str, Json], *, usual: bool) -> None:
-    found = Routed.model_validate(port)
+def test_a_port_takes_the_usual_settings_of_its_side(
+    port: dict[str, Json], *, usual: bool
+) -> None:
+    found = PORT.validate_python(port)
+    assert isinstance(found, RoutedLan | RoutedWan)
     assert found.nat_direct is usual
     assert found.edge_to_edge_encryption is usual
     assert found.underlay_accounting is usual
 
 
-@pytest.mark.parametrize(("model", "own"), [(Routed, {}), (RoutedOverride, ADDRESSED)])
+@pytest.mark.parametrize(("model", "own"), [(PORT, {}), (OVERRIDE, ADDRESSED)])
 @pytest.mark.parametrize(("port", "usual"), [(LAN_PORT, False), (WAN_PORT, True)])
-@pytest.mark.parametrize("setting", ROLE_DEFAULTS["lan"])
-def test_a_dump_without_defaults_states_only_what_differs_from_the_role(
-    model: type[Routed],
+@pytest.mark.parametrize("setting", SIDE_SETTINGS)
+def test_a_dump_without_defaults_states_only_what_differs_from_its_side(
+    model: TypeAdapter[Any],
     own: dict[str, Json],
     port: dict[str, Json],
     setting: str,
@@ -268,36 +271,31 @@ def test_a_dump_without_defaults_states_only_what_differs_from_the_role(
 ) -> None:
     least = port | own
     for value, dumped in ((usual, least), (not usual, least | {setting: not usual})):
-        found = model.model_validate(least | {setting: value})
-        assert found.model_dump(mode="json", exclude_defaults=True) == dumped
-        assert model.model_validate(dumped) == found
-        assert found.model_dump(mode="json")[setting] is value
-
-
-def test_a_role_that_is_not_known_is_the_only_problem_of_its_port() -> None:
-    assert problems(Routed, WAN_PORT | {"role": "dmz"}) == [
-        "role: Input should be 'lan' or 'wan'"
-    ]
+        found = model.validate_python(least | {setting: value})
+        assert model.dump_python(found, mode="json", exclude_defaults=True) == dumped
+        assert model.validate_python(dumped) == found
+        assert model.dump_python(found, mode="json")[setting] is value
 
 
 def test_a_port_states_its_source_check_in_one_field() -> None:
-    assert Routed.model_validate(WAN_PORT).rpf == "specific"
-    assert Routed.model_validate(WAN_PORT | {"rpf": "loose"}).rpf == "loose"
-    assert problems(Routed, WAN_PORT | {"rpf": "strict"}) == [
+    assert RoutedWan.model_validate(WAN_PORT).rpf == "specific"
+    assert RoutedWan.model_validate(WAN_PORT | {"rpf": "loose"}).rpf == "loose"
+    assert problems(RoutedWan, WAN_PORT | {"rpf": "strict"}) == [
         "rpf: Input should be 'specific', 'loose' or 'disabled'"
     ]
 
 
-def test_the_schema_gives_no_default_for_the_settings_a_role_decides() -> None:
-    defs = cast("dict[str, Any]", json_schemas()["Edge"])["$defs"]
-    override = defs["RoutedOverride"]
-    for setting in ROLE_DEFAULTS["lan"]:
-        assert "default" not in override["properties"][setting]
-        assert (
-            "false on lan and true on wan"
-            in (override["properties"][setting]["description"])
-        )
-    assert override["required"] == ["mode", "role", "addressing", "advertise"]
+def test_the_schema_tells_a_wan_from_a_lan_port_by_its_mode() -> None:
+    for kind, name in (("Profile", "Routed{}"), ("Edge", "Routed{}Override")):
+        defs = cast("dict[str, Any]", json_schemas()[kind])["$defs"]
+        for mode, other, usual in (("wan", "segment", True), ("lan", "overlay", False)):
+            port = defs[name.format(mode.title())]
+            assert port["required"] == ["mode", "addressing", "advertise"]
+            assert port["additionalProperties"] is False
+            assert port["properties"]["mode"]["const"] == mode
+            assert other not in port["properties"]
+            for setting in SIDE_SETTINGS:
+                assert port["properties"][setting]["default"] is usual
 
 
 def test_neighbor_inbound_naming_no_filter_refused() -> None:
@@ -407,7 +405,7 @@ def test_markers_reach_flatten() -> None:
 
 def test_interface_modes_are_required_in_the_schema() -> None:
     defs = cast("dict[str, Any]", json_schemas()["Profile"])["$defs"]
-    for name in ("Access", "Trunk", "Routed", "Disabled"):
+    for name in ("Access", "Trunk", "RoutedWan", "RoutedLan", "Disabled"):
         assert "mode" in defs[name]["required"]
 
 

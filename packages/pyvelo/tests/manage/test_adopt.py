@@ -27,7 +27,7 @@ from pyvelo.manage.flatten import FieldPath, flatten, starts_with
 from pyvelo.manage.load import Documents, document_file, folder_of
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT, NAME, RENAMED_FROM
-from pyvelo.manage.model.edge_overrides import RoutedOverride
+from pyvelo.manage.model.edge_overrides import RoutedLanOverride
 from pyvelo.manage.model.policy import BusinessPolicyRule
 from pyvelo.manage.model.profile import FirewallRule
 from pyvelo.manage.model.vlan import Vlan
@@ -125,9 +125,29 @@ async def test_adopting_a_ui_made_lan_port_states_what_differs(tmp_path: Path) -
     port = Named(SPOKE, ("models", "edge6X0", "interfaces", "GE6"))
     _ = await adopted(fake, DOCS, folder, state, port)
     assert (folder / SPOKE_FILE).read_text() == before.replace(
-        "GE6: {mode: routed, role: wan, addressing: dhcp, advertise: false}",
-        "GE6: {mode: routed, role: lan, addressing: dhcp, advertise: true,"
-        " segment: Global Segment, nat_direct: true, edge_to_edge_encryption: true,"
+        "GE6: {mode: wan, addressing: dhcp, advertise: false}",
+        "GE6: {mode: lan, addressing: dhcp, advertise: true,"
+        " nat_direct: true, edge_to_edge_encryption: true,"
+        " underlay_accounting: true}",
+    )
+
+
+async def test_adopting_a_ports_change_of_side_keeps_the_edits_beside_it(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    ports = spoke_profile_family(fake, state)["routedInterfaces"]
+    row_named(ports, "GE6").update(segmentId=0, wanOverlay="DISABLED")
+    wan = "GE4: {mode: wan, addressing: dhcp, advertise: false"
+    edit(folder, SPOKE_FILE, f"{wan}}}", f"{wan}, lldp: true}}")
+    before = (folder / SPOKE_FILE).read_text()
+    port = Named(SPOKE, ("models", "edge6X0", "interfaces", "GE6"))
+    _ = await adopted(fake, load(folder), folder, state, port)
+    assert (folder / SPOKE_FILE).read_text() == before.replace(
+        "GE6: {mode: wan, addressing: dhcp, advertise: false}",
+        "GE6: {mode: lan, addressing: dhcp, advertise: false,"
+        " nat_direct: true, edge_to_edge_encryption: true,"
         " underlay_accounting: true}",
     )
 
@@ -140,9 +160,8 @@ async def test_adopting_a_ui_made_lan_override_states_what_differs(
     profile = spoke_profile_family(fake, state)["routedInterfaces"]
     rows = edge_device_settings(fake, state)["routedInterfaces"]
     stored_row = row_named(rows, "GE6")
-    lan = RoutedOverride(
-        mode="routed",
-        role="lan",
+    lan = RoutedLanOverride(
+        mode="lan",
         addressing="dhcp",
         advertise=True,
         nat_direct=True,
@@ -156,11 +175,9 @@ async def test_adopting_a_ui_made_lan_override_states_what_differs(
     assert yaml.safe_load((folder / SPOKE_2_FILE).read_text())["overrides"] == {
         "interfaces": {
             "GE6": {
-                "mode": "routed",
-                "role": "lan",
+                "mode": "lan",
                 "addressing": "dhcp",
                 "advertise": True,
-                "segment": "Global Segment",
                 "nat_direct": True,
                 "edge_to_edge_encryption": True,
                 "underlay_accounting": True,

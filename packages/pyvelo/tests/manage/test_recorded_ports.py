@@ -55,7 +55,7 @@ from vlan_override_helpers import (
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
 GE3: Final = ("models", "edge6X0", "interfaces", "GE3")
 OVERRIDE_GE3: Final = ("overrides", "interfaces", "GE3")
-GE3_YAML: Final = "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
+GE3_YAML: Final = "GE3: {mode: wan, addressing: dhcp, advertise: false}\n"
 APPLY_ONCE: Final = (
     "recorded before pyvelo recorded every setting of a routed port; make its file"
     " state what the VCO holds and apply once first"
@@ -204,6 +204,23 @@ async def test_a_ports_unstated_setting_is_adopted_and_then_applies(
     assert await adopted_converge(made.fake, made.folder, made.state)
 
 
+@pytest.mark.parametrize("on_edge", [False, True], ids=["profile", "override"])
+async def test_a_port_recorded_earlier_that_is_lan_in_the_vco_alone_is_refused(
+    tmp_path: Path, *, on_edge: bool
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    _lan(override_ge3(made) if on_edge else profile_ge3(made))
+    key, port = (SPOKE_2, OVERRIDE_GE3) if on_edge else (SPOKE, GE3)
+    assert (await refused_run(made)).refused == apply_once(key, port)
+    assert await roll_back_refused(made, Named(key, port)) == apply_once(key, port)
+    folder, docs = made.folder, load(made.folder)
+    named = Named(key, port)
+    assert isinstance(
+        await adopted(made.fake, docs, folder, made.state, named), Adopted
+    )
+    assert await adopted_converge(made.fake, folder, made.state)
+
+
 async def test_an_edit_beside_a_port_recorded_earlier_is_written_alone(
     tmp_path: Path,
 ) -> None:
@@ -301,7 +318,7 @@ def _mtu(row: Row) -> None:
 HELD_DELETE: Final = f"refused: {SPOKE_2.label}: {RefusalKind.HELD_DELETE}"
 RETIRED_CHANGES: Final[dict[str, tuple[Change, str]]] = {
     "description": (_described, retired_early(SPOKE_2)),
-    "role": (_lan, retired_early(SPOKE_2)),
+    "side": (_lan, retired_early(SPOKE_2)),
     "give-back": (
         _given_back,
         f"refused: {SPOKE_2.label}: {RefusalKind.RETIRED_CHANGED}",

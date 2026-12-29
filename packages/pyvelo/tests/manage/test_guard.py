@@ -12,12 +12,15 @@ from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
 MODELS: Final[FieldPath] = ("models",)
 LAN: Final[Json] = {
-    "mode": "routed",
-    "role": "lan",
+    "mode": "lan",
     "addressing": "dhcp",
     "advertise": True,
 }
-SWITCHED: Final[Json] = {"mode": "switched", "role": "lan", "addressing": "dhcp"}
+SWITCHED: Final[Json] = {
+    "mode": "switched",
+    "segment": "Global Segment",
+    "addressing": "dhcp",
+}
 HUB_LEAVES: Final = dict(flatten(DOCS.profiles["ut1-hub"]).leaves)
 
 

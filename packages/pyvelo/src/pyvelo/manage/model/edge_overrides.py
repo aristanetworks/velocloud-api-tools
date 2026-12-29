@@ -9,7 +9,16 @@ from pydantic import Field, model_validator
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import FieldProblem, Name, UserModel, refuse
 from pyvelo.manage.model.edge_vlans import VlanOverride
-from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
+from pyvelo.manage.model.profile import (
+    Access,
+    Disabled,
+    Interface,
+    Routed,
+    RoutedLan,
+    RoutedPort,
+    RoutedWan,
+    Trunk,
+)
 from pyvelo.manage.ownership import KeysOf, Tagged, TakesOver
 
 _MODE: Final = "mode"
@@ -49,7 +58,7 @@ def gateway_problems(at: FieldPath, interface: EdgeInterface) -> list[FieldProbl
 
 
 class RoutedOverride(EdgeInterface, Routed):
-    """A routed port the Edge takes over from its profile, stated whole."""
+    """What a routed port the Edge takes over states on either side."""
 
     @model_validator(mode="after")
     def _addressed(self) -> Self:
@@ -68,9 +77,18 @@ class RoutedOverride(EdgeInterface, Routed):
         return self
 
 
+class RoutedWanOverride(RoutedOverride, RoutedWan):
+    """A routed WAN port the Edge takes over from its profile, stated whole."""
+
+
+class RoutedLanOverride(RoutedOverride, RoutedLan):
+    """A routed LAN port the Edge takes over from its profile, stated whole."""
+
+
+type AnyRoutedOverride = RoutedWanOverride | RoutedLanOverride
 SwitchedOverride = Access | Trunk | Disabled
 type PortOverride = Annotated[
-    RoutedOverride | SwitchedOverride,
+    RoutedWanOverride | RoutedLanOverride | SwitchedOverride,
     Field(discriminator=_MODE),
     Tagged(_MODE),
 ]
@@ -103,7 +121,7 @@ def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, VlanOverri
 
 def effective_routed(
     inherited: Mapping[str, Interface], overrides: Mapping[str, PortOverride]
-) -> dict[str, Routed]:
+) -> dict[str, RoutedPort]:
     """The Edge's routed ports by name: the profile's *inherited*, then *overrides*."""
     ports: dict[str, Interface | PortOverride] = {**inherited, **overrides}
     return {port: mode for port, mode in ports.items() if isinstance(mode, Routed)}

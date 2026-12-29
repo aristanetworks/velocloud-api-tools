@@ -24,7 +24,7 @@ from pyvelo.manage.flatten import (
 )
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.model.profile import SWITCHED_MODES
+from pyvelo.manage.model.profile import ROUTED_MODES, SWITCHED_MODES
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen, held_in, observed_flat
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
@@ -73,11 +73,17 @@ class ProfileAfter:
     rules_held: bool
     """Whether the run leaves the business policy as stored."""
 
-    def mode(self, row: PortRow) -> Json:
-        """The mode of *row*'s port after the run, or None if the run removes it."""
+    def is_routed(self, row: PortRow) -> bool:
+        """Whether *row*'s port is an enabled routed port after the run."""
         if not self._changes_ports(row.family):
-            return "routed" if row.enabled else "disabled"
-        return self._written_mode(row.family, row.port)
+            return row.enabled
+        return self._written_mode(row.family, row.port) in ROUTED_MODES
+
+    def is_removed(self, row: PortRow) -> bool:
+        """Whether the run removes the settings of *row*'s port."""
+        return self._changes_ports(row.family) and not self._written(
+            row.family, row.port
+        )
 
     def is_switched(self, family: str, port: str) -> bool:
         """Whether *port* of *family* is stored as switched after the run.

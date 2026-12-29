@@ -96,7 +96,8 @@ def override_refusal(
     wire: EdgeWire, family: str, port: str, mode: PortOverride
 ) -> str | None:
     """Why *port* cannot be taken over as *mode*, or None when it can."""
-    if reason := capability_refusal(wire, family, port, mode.mode):
+    stored = "routed" if isinstance(mode, Routed) else mode.mode
+    if reason := capability_refusal(wire, family, port, stored):
         return reason
     made = profile_row(wire, family, port) if isinstance(mode, Routed) else None
     return None if made is None else take_over_refusal(made)

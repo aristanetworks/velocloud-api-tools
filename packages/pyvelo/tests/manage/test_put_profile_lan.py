@@ -30,7 +30,9 @@ from pyvelo.manage.model.profile import (
     Disabled,
     Interface,
     ModelSettings,
-    Routed,
+    RoutedLan,
+    RoutedPort,
+    RoutedWan,
     Trunk,
 )
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Shared, Vlan
@@ -215,10 +217,8 @@ def test_routed_port_changing_role_is_written_as_the_ui_does() -> None:
 HUB_STAGE: Final = "03-hub-ge4-routed"
 
 
-def wan_dhcp(overlay: WanOverlay) -> Routed:
-    return Routed(
-        mode="routed", role="wan", addressing="dhcp", advertise=False, overlay=overlay
-    )
+def wan_dhcp(overlay: WanOverlay) -> RoutedPort:
+    return RoutedWan(mode="wan", addressing="dhcp", advertise=False, overlay=overlay)
 
 
 def overlay_written(wire: ProfileWire, overlay: WanOverlay) -> ProfileWire:
@@ -243,15 +243,15 @@ def test_an_overlay_set_back_to_auto_detected_restores_the_row() -> None:
     assert ports(back, "routedInterfaces") == ports(wire, "routedInterfaces")
 
 
-LAN_DHCP: Final = Routed(
-    mode="routed", role="lan", addressing="dhcp", advertise=True, segment=GLOBAL_SEGMENT
+LAN_DHCP: Final = RoutedLan(
+    mode="lan", addressing="dhcp", advertise=True, segment=GLOBAL_SEGMENT
 )
 UNCHANGED: Final[Changes] = {}
 STATED_KEYS: Final = ("advertise", *ROLE_KEYS)
 
 
 def stated_keys_written_over(
-    lacking: Value, port: str, mode: Routed
+    lacking: Value, port: str, mode: RoutedPort
 ) -> dict[str, Json]:
     wire = spoke(HUB_STAGE, "ut1-hub")
     stored = with_values(
@@ -297,7 +297,7 @@ def test_a_port_write_states_the_keys_whose_absence_means_another_value(
 def test_a_port_write_sets_only_the_key_whose_absence_has_no_meaning(
     lacking: Value, kept: dict[str, Json]
 ) -> None:
-    static = Routed(mode="routed", role="wan", addressing="static", advertise=False)
+    static = RoutedWan(mode="wan", addressing="static", advertise=False)
     written = stated_keys_written_over(lacking, "GE3", static)
     assert written == kept | {"natDirect": True}
 
@@ -306,7 +306,9 @@ def test_a_port_write_sets_only_the_key_whose_absence_has_no_meaning(
     "port", [LAN_DHCP, wan_dhcp("auto_detected")], ids=["lan", "wan"]
 )
 @pytest.mark.parametrize("case", SETTING_CASES, ids=SETTING_IDS)
-def test_a_port_setting_reads_back_as_written(port: Routed, case: SettingCase) -> None:
+def test_a_port_setting_reads_back_as_written(
+    port: RoutedPort, case: SettingCase
+) -> None:
     stated = with_case(port, case)
     row = hub_port_written("GE3", stated)
     meant = meanings(row, ROUTED_ROW)
@@ -314,7 +316,7 @@ def test_a_port_setting_reads_back_as_written(port: Routed, case: SettingCase) -
 
 
 def hub_port_written(
-    port: str, mode: Routed, stored: Changes = UNCHANGED
+    port: str, mode: RoutedPort, stored: Changes = UNCHANGED
 ) -> dict[str, Json]:
     def change(modules: Any) -> None:
         block = modules["deviceSettings"]["data"]["models"]["edge6X0"]
@@ -354,9 +356,9 @@ SOURCE_CHECKS: Final[dict[str, tuple[Changes, str, Changes]]] = {
     ("stored", "rpf", "written"), SOURCE_CHECKS.values(), ids=SOURCE_CHECKS
 )
 def test_a_changed_source_check_writes_both_its_keys(
-    usual: Routed, stored: Changes, rpf: str, written: Changes
+    usual: RoutedPort, stored: Changes, rpf: str, written: Changes
 ) -> None:
-    port = "GE4" if usual.role == "lan" else "GE3"
+    port = "GE4" if usual.mode == "lan" else "GE3"
     row = hub_port_written(port, stating(usual, rpf=rpf, dns_proxy=True), stored)
     assert row["dnsProxy"] is True
     assert {path: dig(row, *path) for path in written} == written
@@ -429,9 +431,8 @@ def test_enabling_a_disabled_port_as_the_other_kind_needs_a_template() -> None:
 def test_a_routed_role_change_without_a_template_is_refused() -> None:
     wire = spoke("10-vlans")
     before = copy.deepcopy(wire)
-    lan = Routed(
-        mode="routed",
-        role="lan",
+    lan = RoutedLan(
+        mode="lan",
         addressing="dhcp",
         advertise=True,
         segment=GLOBAL_SEGMENT,

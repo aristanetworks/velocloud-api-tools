@@ -107,7 +107,7 @@ def _change(was: Interface | None, now: Interface) -> str | None:
     before, after = (None if was is None else _kind(was)), _kind(now)
     if before and after and before != after:
         return "a port between switched and routed"
-    if isinstance(was, Routed) and isinstance(now, Routed) and was.role != now.role:
+    if isinstance(was, Routed) and isinstance(now, Routed) and was.mode != now.mode:
         return "a routed port between LAN and WAN"
     return None
 

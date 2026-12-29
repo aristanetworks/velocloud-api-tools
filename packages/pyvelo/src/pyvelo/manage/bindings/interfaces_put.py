@@ -16,6 +16,7 @@ from pyvelo.manage.bindings.interface_rows import (
     WAN_SEGMENT_ID,
     WIRE_ADDRESSING,
     set_setting,
+    wire_overlay,
     wire_settings,
 )
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
@@ -26,13 +27,15 @@ from pyvelo.manage.bindings.put_helpers import (
     with_module,
 )
 from pyvelo.manage.bindings.vlans_get import networks, vlan_id_of
-from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.model.profile import (
     Access,
     Disabled,
     Interface,
     ModelSettings,
     Routed,
+    RoutedLan,
+    RoutedPort,
     Trunk,
 )
 from pyvelo.manage.snapshot import ProfileWire
@@ -40,8 +43,6 @@ from pyvelo.wire import TemplateName
 from pyvelo.wire.routed_rows import (
     OVERLAYS,
     ROLES,
-    WAN_OVERLAYS,
-    PortOverlay,
 )
 from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
@@ -70,17 +71,17 @@ def port_template(kind: PortKind, family: str) -> dict[str, Json] | None:
 
 
 def _placed(
-    block: dict[str, Json], family: str, port: str, mode: Access | Trunk | Routed
+    block: dict[str, Json], family: str, port: str, mode: Access | Trunk | RoutedPort
 ) -> dict[str, Json]:
     switched = isinstance(mode, Access | Trunk)
     into, out = (SWITCHED, ROUTED) if switched else (ROUTED, SWITCHED)
     rows, others = _rows(block, family, into), _rows(block, family, out)
     kind: PortKind = (
-        "switched" if switched else "routed_lan" if mode.role == "lan" else "routed_wan"
+        "switched" if switched else "routed_lan" if mode.mode == "lan" else "routed_wan"
     )
     if (row := named_row(rows, port)) is not None:
         role = ROLES.get(row.get("wanOverlay"))
-        if isinstance(mode, Routed) and role not in {None, mode.role}:
+        if isinstance(mode, Routed) and role not in {None, mode.mode}:
             if (template := port_template(kind, family)) is None:
                 raise PutError(
                     f"models.{family} {port}: changing a routed port between"
@@ -126,14 +127,19 @@ def set_switched(
         row.pop("untaggedVlan", None)
 
 
-def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
-    overlay = WAN_OVERLAYS[PortOverlay(mode.role, mode.overlay)]
-    row |= {"disabled": False, "wanOverlay": overlay}
-    row["segmentId"] = (
-        segment_id(wire, mode.segment or GLOBAL_SEGMENT)
-        if mode.role == "lan"
-        else WAN_SEGMENT_ID
-    )
+def port_segment_id(wire: ConfiguredWire, port: RoutedPort) -> int:
+    """The `segmentId` of a routed row that states *port*."""
+    if isinstance(port, RoutedLan):
+        return segment_id(wire, port.segment)
+    return WAN_SEGMENT_ID
+
+
+def _routed(wire: ProfileWire, row: dict[str, Json], mode: RoutedPort) -> None:
+    row |= {
+        "disabled": False,
+        "wanOverlay": wire_overlay(mode),
+        "segmentId": port_segment_id(wire, mode),
+    }
     meant = meanings(row, ROUTED_ROW)
     for keys in wire_settings(mode):
         if any(not same_json(dig(meant, *path), value) for path, value in keys.items()):
@@ -142,7 +148,7 @@ def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
     if meant["description"] != mode.description:
         row["description"] = mode.description
     if is_dict(v6 := row.get("v6Detail")):
-        v6["wanOverlay"] = OVERLAYS[mode.role]
+        v6["wanOverlay"] = OVERLAYS[mode.mode]
     if is_dict(addressing := row.get("addressing")):
         addressing["type"] = WIRE_ADDRESSING[mode.addressing]
 

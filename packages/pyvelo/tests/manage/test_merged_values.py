@@ -26,12 +26,10 @@ from vlan_override_helpers import (
 )
 
 GE3: Final = ("overrides", "interfaces", "GE3")
-DHCP: Final = "role: wan, addressing: dhcp, advertise: false"
-STATIC: Final = "role: wan, addressing: static, address: 192.0.2.2/30, advertise: false"
+DHCP: Final = "mode: wan, addressing: dhcp, advertise: false"
+STATIC: Final = "mode: wan, addressing: static, address: 192.0.2.2/30, advertise: false"
 GATEWAY: Final = f"{STATIC}, gateway: 192.0.2.1"
-PROFILE_GE3: Final = (
-    "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}"
-)
+PROFILE_GE3: Final = "GE3: {mode: wan, addressing: dhcp, advertise: false}"
 NO_GATEWAY: Final = "a dhcp port takes its gateway from the link; drop it"
 OTHER_NETWORK: Final = (
     "192.0.2.1 is outside 198.51.100.0/30; write a gateway in the address's network"
@@ -62,9 +60,7 @@ async def overriding(root: Path, settings: str) -> Applied:
     folder = copy_hub_and_spokes(root)
     edit(folder, SPOKE_2_FILE, "  GE3: {}\n", "")
     with (folder / SPOKE_2_FILE).open("a") as file:
-        _ = file.write(
-            f"overrides:\n  interfaces:\n    GE3: {{mode: routed, {settings}}}\n"
-        )
+        _ = file.write(f"overrides:\n  interfaces:\n    GE3: {{{settings}}}\n")
     assert (await run(fake, load(folder), state)).ok
     return Applied(fake, state, folder)
 
@@ -96,11 +92,6 @@ def told(field: str, why: str, left: str) -> str:
         f" in the VCO: {left}; roll that back too, or make the files state what the VCO"
         " holds"
     )
-
-
-def _lan(row: Row) -> None:
-    row.update(segmentId=0, wanOverlay="DISABLED")
-    row["v6Detail"]["wanOverlay"] = "DISABLED"
 
 
 def _gateway(row: Row) -> None:
@@ -160,60 +151,31 @@ async def test_a_change_that_does_not_fit_the_vcos_values_is_refused_before_any_
     assert (await settled(made, case.settles)).ok
 
 
-async def test_a_roll_back_of_the_role_alone_is_refused_before_any_call(
+async def test_another_side_in_the_files_and_other_links_in_the_vco_is_refused(
     tmp_path: Path,
 ) -> None:
     made = await overriding(tmp_path, DHCP)
-    _lan(made.row)
-    assert await refused(made, Named(SPOKE_2, (*GE3, "role"))) == told(
-        "segment",
-        NO_SEGMENT,
-        "overrides.interfaces.GE3.segment (files absent, VCO Global Segment)",
-    )
-    assert (await settled(made, "role", "segment")).ok
+    made.row["wanOverlay"] = "USER_DEFINED"
+    made.state_ge3(DHCP, DHCP.replace("mode: wan", "mode: lan"))
+    assert "GE3.overlay: last applied, files and VCO all differ" in await refused(made)
+    assert (await settled(made, "overlay")).ok
+    assert (made.row["wanOverlay"], made.row["segmentId"]) == ("DISABLED", 0)
 
 
-class Dropped(NamedTuple):
-    before: str
-    change: Callable[[Row], None]
-    named: tuple[str, ...]
-    left: str
-    settles: tuple[str, ...]
-
-
-DROPPED: Final[dict[str, Dropped]] = {
-    "gateway in the VCO": Dropped(
-        STATIC,
-        _gateway,
-        (),
-        "overrides.interfaces.GE3.gateway (files absent, VCO 192.0.2.1)",
-        ("gateway",),
-    ),
-    "LAN in the VCO, only the role rolled back": Dropped(
-        DHCP,
-        _lan,
-        ("role",),
-        "overrides.interfaces.GE3.segment (files absent, VCO Global Segment)",
-        ("role", "segment"),
-    ),
-}
-
-
-@pytest.mark.parametrize("case", DROPPED.values(), ids=DROPPED)
 async def test_a_dropped_override_that_would_stay_in_part_is_refused_before_any_call(
-    tmp_path: Path, case: Dropped
+    tmp_path: Path,
 ) -> None:
-    made = await overriding(tmp_path, case.before)
-    case.change(made.row)
+    made = await overriding(tmp_path, STATIC)
+    _gateway(made.row)
     text = (made.folder / SPOKE_2_FILE).read_text()
     kept, _, _ = text.partition("overrides:\n")
     _ = (made.folder / SPOKE_2_FILE).write_text(
         kept.replace("  GE4: {}\n", "  GE3: {}\n  GE4: {}\n")
     )
     edit(made.folder, SPOKE_FILE, "priority: high", "priority: low")
-    named = [Named(SPOKE_2, (*GE3, field)) for field in case.named]
-    assert await refused(made, *named) == told("", NO_MODE, case.left)
-    assert (await settled(made, *case.settles)).ok
+    left = "overrides.interfaces.GE3.gateway (files absent, VCO 192.0.2.1)"
+    assert await refused(made) == told("", NO_MODE, left)
+    assert (await settled(made, "gateway")).ok
     assert made.row["override"] is False
 
 

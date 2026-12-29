@@ -263,7 +263,7 @@ def _wan_ports(lan: EdgeLan) -> Read[_Ports]:
     taken = by_key(overrides)
     routed = effective_routed(ports, taken.value)
     held = by_key(_held_roles(lan.wire, taken.held))
-    roles = {port: mode.role for port, mode in routed.items()} | held.value
+    roles = {port: mode.mode for port, mode in routed.items()} | held.value
     return _Ports(
         frozenset(port for port, role in roles.items() if role == "wan"), held.held
     )

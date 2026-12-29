@@ -1,8 +1,10 @@
 import copy
+from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
+import yaml
 from drift_helpers import adopted, adopted_converge, lines, rolled
 from execute_helpers import (
     converged,
@@ -22,9 +24,10 @@ from pyvelo.manage.bindings.override_rows import override_row
 from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.load import Documents
-from pyvelo.manage.model.edge_overrides import RoutedOverride
+from pyvelo.manage.model.edge_overrides import RoutedWanOverride
 from pyvelo.manage.run_report import Stuck
 from pyvelo.manage.selection import Named, SelectionRefused
+from pyvelo.manage.yaml_write import WriteRefused
 from schedule_documents import DOCS
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
@@ -33,9 +36,7 @@ from vlan_override_helpers import edge_device_settings, spoke_profile_family
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
 GE3: Final = ("interfaces", "GE3")
 OVERRIDE_GE3: Final = ("overrides", "interfaces", "GE3")
-UI_WAN_DHCP: Final = RoutedOverride(
-    mode="routed", role="wan", addressing="dhcp", advertise=False
-)
+UI_WAN_DHCP: Final = RoutedWanOverride(mode="wan", addressing="dhcp", advertise=False)
 TAKEN_OVER: Final = (
     "edges/ut1-spoke-2.yaml interfaces.GE3 (device settings): last applied and files"
     " inherited from the profile, VCO overridden"
@@ -46,7 +47,7 @@ GIVEN_BACK: Final = (
 )
 OVERRIDES_YAML: Final = (
     "overrides:\n  interfaces:\n"
-    "    GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
+    "    GE3: {mode: wan, addressing: dhcp, advertise: false}\n"
 )
 
 
@@ -121,6 +122,97 @@ async def test_a_change_inside_a_stated_override_is_a_line_per_field(
     ]
 
 
+def ui_turn_to_lan(fake: FakeVco, state: Path) -> Row:
+    row = row_named(spoke_2_rows(fake, state), "GE3")
+    row |= {"segmentId": 0, "wanOverlay": "DISABLED"}
+    row["v6Detail"]["wanOverlay"] = "DISABLED"
+    return row
+
+
+@pytest.mark.parametrize("part", ["mode", "overlay", "segment", "description"])
+@pytest.mark.parametrize("verb", [adopted, rolled])
+async def test_part_of_a_change_of_side_is_not_settled_alone(
+    tmp_path: Path, part: str, verb: Callable[..., Awaitable[object]]
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    docs = overriding_ge3(folder)
+    assert (await run(fake, docs, state)).ok
+    ui_turn_to_lan(fake, state)["description"] = "to the core"
+    folders = (folder, state) if verb is adopted else (state,)
+    named = Named(SPOKE_2, (*OVERRIDE_GE3, part))
+    with pytest.raises(SelectionRefused) as refused:
+        _ = await verb(fake, docs, *folders, named)
+    at = render_path(named.path)
+    assert str(refused.value) == (
+        f"refused: Edge ut1-spoke-2 {at}: part of overrides.interfaces.GE3,"
+        " which is settled whole; name overrides.interfaces.GE3"
+    )
+
+
+async def test_a_change_of_side_in_the_vco_is_adopted_whole(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    docs = overriding_ge3(folder)
+    assert (await run(fake, docs, state)).ok
+    row = ui_turn_to_lan(fake, state)
+    row |= {"natDirect": False, "advertise": True}
+    named = Named(SPOKE_2, OVERRIDE_GE3)
+    assert isinstance(await adopted(fake, docs, folder, state, named), Adopted)
+    written = yaml.safe_load((folder / SPOKE_2_FILE).read_text())
+    assert written["overrides"]["interfaces"]["GE3"] == {
+        "mode": "lan",
+        "addressing": "dhcp",
+        "advertise": True,
+        "edge_to_edge_encryption": True,
+        "underlay_accounting": True,
+    }
+    assert await adopted_converge(fake, folder, state)
+
+
+async def test_adopting_a_change_of_side_keeps_the_files_own_edits(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    assert (await run(fake, overriding_ge3(folder), state)).ok
+    _ = ui_turn_to_lan(fake, state)
+    edit(folder, SPOKE_2_FILE, "advertise: false}", "advertise: false, lldp: true}")
+    named = Named(SPOKE_2, OVERRIDE_GE3)
+    result = await adopted(fake, load(folder), folder, state, named)
+    assert isinstance(result, Adopted)
+    port = yaml.safe_load((folder / SPOKE_2_FILE).read_text())["overrides"][
+        "interfaces"
+    ]["GE3"]
+    assert port["mode"] == "lan"
+    assert port["lldp"] is True
+
+
+async def test_adopting_an_overlay_does_not_undo_the_files_change_of_side(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    assert (await run(fake, overriding_ge3(folder), state)).ok
+    row_named(spoke_2_rows(fake, state), "GE3")["wanOverlay"] = "USER_DEFINED"
+    edit(folder, SPOKE_2_FILE, "mode: wan", "mode: lan")
+    before = (folder / SPOKE_2_FILE).read_text()
+    named = Named(SPOKE_2, (*OVERRIDE_GE3, "overlay"))
+    with pytest.raises((WriteRefused, SelectionRefused)):
+        _ = await adopted(fake, load(folder), folder, state, named)
+    assert (folder / SPOKE_2_FILE).read_text() == before
+
+
+async def test_a_change_of_side_in_the_vco_is_rolled_back_whole(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    docs = overriding_ge3(copy_hub_and_spokes(tmp_path))
+    assert (await run(fake, docs, state)).ok
+    before = ge3_row(fake, state)
+    ui_turn_to_lan(fake, state)["description"] = "to the core"
+    assert (await rolled(fake, docs, state, Named(SPOKE_2, OVERRIDE_GE3))).ok
+    assert ge3_row(fake, state) == before
+
+
 def pppoe(fake: FakeVco, state: Path, port: str) -> None:
     ui_take_over(fake, state, port)
     row_named(spoke_2_rows(fake, state), port)["addressing"]["type"] = "PPPOE"
@@ -165,10 +257,10 @@ async def test_naming_part_of_a_moved_port_is_refused(tmp_path: Path) -> None:
     ui_take_over(fake, state, "GE3")
     with pytest.raises(SelectionRefused) as refused:
         _ = await adopted(
-            fake, DOCS, tmp_path, state, Named(SPOKE_2, (*OVERRIDE_GE3, "role"))
+            fake, DOCS, tmp_path, state, Named(SPOKE_2, (*OVERRIDE_GE3, "mode"))
         )
     assert str(refused.value) == (
-        "refused: Edge ut1-spoke-2 overrides.interfaces.GE3.role: part of"
+        "refused: Edge ut1-spoke-2 overrides.interfaces.GE3.mode: part of"
         " interfaces.GE3, which is settled whole; name interfaces.GE3"
     )
 
@@ -241,7 +333,7 @@ async def test_a_wanted_change_under_a_held_port_is_stuck(tmp_path: Path) -> Non
     with (folder / SPOKE_2_FILE).open("a") as file:
         _ = file.write(
             OVERRIDES_YAML
-            + "    GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
+            + "    GE4: {mode: wan, addressing: dhcp, advertise: false}\n"
         )
     stuck = (Stuck(SPOKE_2, (GE3, OVERRIDE_GE3)),)
     assert (await run(fake, load(folder), state)).stuck == stuck

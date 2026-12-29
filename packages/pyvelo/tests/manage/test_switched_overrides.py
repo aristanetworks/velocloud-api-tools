@@ -321,7 +321,7 @@ async def test_switching_a_disabled_routed_port_is_refused_before_any_call(
     edit(
         folder,
         SPOKE_FILE,
-        "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}",
+        "GE3: {mode: wan, addressing: dhcp, advertise: false}",
         "GE3: {mode: disabled}",
     )
     docs = stated(

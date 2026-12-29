@@ -25,6 +25,7 @@ from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.helpers import rows_at
+from pyvelo.manage.bindings.interface_rows import wire_overlay
 from pyvelo.manage.bindings.override_rows import (
     is_sfp,
     override_row,
@@ -34,10 +35,13 @@ from pyvelo.manage.bindings.puts import EDGE_OVERRIDES_PUT
 from pyvelo.manage.bindings.wan_links_get import WAN_LINKS, read_link
 from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.edge_overrides import (
+    AnyRoutedOverride,
     EdgeInterface,
     EdgeOverrides,
     PortOverride,
+    RoutedLanOverride,
     RoutedOverride,
+    RoutedWanOverride,
 )
 from pyvelo.manage.model.wan_link import WanLink
 from pyvelo.manage.read import Observation, read_edge
@@ -65,13 +69,10 @@ UI_ADDRESSED: Final = json.loads(
 UI_USER_OVERLAY: Final = json.loads(
     (LAB / "overrides" / "ui_user_overlay.jsonl").read_text()
 )
-UI_WAN_DHCP: Final = RoutedOverride(
-    mode="routed", role="wan", addressing="dhcp", advertise=False
-)
+UI_WAN_DHCP: Final = RoutedWanOverride(mode="wan", addressing="dhcp", advertise=False)
 USER_DEFINED: Final = UI_WAN_DHCP.model_copy(update={"overlay": "user_defined"})
-LAN_STATIC: Final = RoutedOverride(
-    mode="routed",
-    role="lan",
+LAN_STATIC: Final = RoutedLanOverride(
+    mode="lan",
     addressing="static",
     advertise=True,
     segment="Global Segment",
@@ -142,9 +143,8 @@ def test_a_ui_take_over_reads_and_is_rebuilt_as_the_ui_wrote_it(
 def test_an_addressed_ui_take_over_reads_and_is_rebuilt() -> None:
     profile, ui = UI_ADDRESSED["profile"], UI_ADDRESSED["ui"]
     found = read_override("port", ui, profile, {0: "Global Segment"}, sfp=False)
-    assert found == RoutedOverride(
-        mode="routed",
-        role="lan",
+    assert found == RoutedLanOverride(
+        mode="lan",
         addressing="static",
         advertise=True,
         segment="Global Segment",
@@ -195,7 +195,9 @@ WIRE_OVERLAYS: Final = {
 
 
 @pytest.mark.parametrize(("port", "override"), P1_CASES.values(), ids=P1_CASES)
-def test_an_override_reads_back_as_written(port: str, override: RoutedOverride) -> None:
+def test_an_override_reads_back_as_written(
+    port: str, override: AnyRoutedOverride
+) -> None:
     wire, edge = hub()
     after = written_at(STAGE, wire, taking_over(edge, **{port: override}))
     observed = read_back(after)
@@ -205,11 +207,11 @@ def test_an_override_reads_back_as_written(port: str, override: RoutedOverride) 
     row = routed(after, port)
     assert row["override"] is True
     stated = WIRE_OVERLAYS[row["wanOverlay"]]
-    assert (stated.role, stated.overlay) == (override.role, override.overlay)
+    assert wire_overlay(stated) == wire_overlay(override)
     assert row["v6Detail"]["wanOverlay"] == (
-        "DISABLED" if override.role == "lan" else "AUTO_DISCOVERED"
+        "DISABLED" if override.mode == "lan" else "AUTO_DISCOVERED"
     )
-    assert row["segmentId"] == (0 if override.role == "lan" else -1)
+    assert row["segmentId"] == (0 if override.mode == "lan" else -1)
 
 
 def test_an_override_turned_off_writes_the_profile_row_with_the_edge_address() -> None:
@@ -457,7 +459,7 @@ def ge3_read(wire: EdgeWire) -> Read[PortOverride]:
 @pytest.mark.parametrize("port", [LAN_STATIC, UI_WAN_DHCP], ids=["lan", "wan"])
 @pytest.mark.parametrize("case", SETTING_CASES, ids=SETTING_IDS)
 def test_an_override_setting_reads_back_as_written(
-    port: RoutedOverride, case: SettingCase
+    port: AnyRoutedOverride, case: SettingCase
 ) -> None:
     wire, edge = hub()
     stated = with_case(port, case)

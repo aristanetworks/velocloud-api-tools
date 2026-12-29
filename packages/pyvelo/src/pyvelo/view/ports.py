@@ -14,7 +14,7 @@ from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.bindings.interface_rows import UNMODELLED_TYPES
 from pyvelo.manage.bindings.interfaces_get import read_ports, row_context
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
-from pyvelo.manage.model.profile import ROLE_DEFAULTS, Interface, Routed
+from pyvelo.manage.model.profile import Interface, Routed, RoutedLan, RoutedWan
 from pyvelo.manage.snapshot import edge_record_family
 from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
 from pyvelo.view.layers import Subject
@@ -37,7 +37,7 @@ from pyvelo.view.words import usual, words
 _DEVICE_SETTINGS: Final = "deviceSettings"
 _DHCP: Final = "DHCP"
 
-_USUAL_PORT: Final = usual(Routed, ROLE_DEFAULTS)
+_USUAL_PORT: Final = usual(Routed, {"lan": RoutedLan, "wan": RoutedWan})
 
 
 def _models(subject: Subject) -> dict[str, Json]:

@@ -35,7 +35,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import Family
 from pyvelo.manage.model.edge import Edge
-from pyvelo.manage.model.profile import Routed
+from pyvelo.manage.model.profile import RoutedWan
 from pyvelo.manage.observe import ObserveError, checked_read
 from pyvelo.manage.plan import removed_edges
 from pyvelo.manage.problems import Problem
@@ -166,10 +166,9 @@ def _overlay_changes(
         mode = settings.interfaces.get(port) if settings is not None else None
         old = change.observed
         if (
-            isinstance(mode, Routed)
-            and mode.role == "wan"
+            isinstance(mode, RoutedWan)
             and is_dict(old)
-            and old.get("role") == "wan"
+            and old.get("mode") == "wan"
             and old.get("overlay") == _DIRECTIONS[mode.overlay].before
         ):
             yield _Change(

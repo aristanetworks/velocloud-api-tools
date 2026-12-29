@@ -13,14 +13,22 @@ from pyvelo.manage.bindings.helpers import unread_key
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.vlans_get import VLANS
 from pyvelo.manage.model.common import lan_ports
-from pyvelo.manage.model.profile import Access, Interface, ModelSettings, Routed, Trunk
+from pyvelo.manage.model.profile import (
+    Access,
+    Interface,
+    ModelSettings,
+    Routed,
+    RoutedLan,
+    RoutedWan,
+    Trunk,
+)
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire.families import FAMILIES
 from pyvelo.wire.row_tables import ROUTED_ROW, VLAN_ROW, meanings
 from row_values import Changes, with_values
 
-WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp", advertise=False)
+WAN: Final = RoutedWan(mode="wan", addressing="dhcp", advertise=False)
 DAY: Final = DhcpServer(mode="server", lease=timedelta(hours=24))
 PER_EDGE: Final = PerEdge(mode="per_edge", prefix_length=24)
 STAGE_10_VLANS: Final = {
@@ -252,9 +260,8 @@ def test_a_trunk_untagged_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> N
 
 def test_stage_03_hub_ge4_is_a_routed_lan_port() -> None:
     assert read_models("03-hub-ge4-routed", "ut1-hub") == edge6x0(
-        GE4=Routed(
-            mode="routed",
-            role="lan",
+        GE4=RoutedLan(
+            mode="lan",
             addressing="static",
             advertise=True,
             segment="Global Segment",
@@ -350,10 +357,9 @@ def test_routed_port_with_a_static_wan_reads_static() -> None:
 
     wire, names = changed("03-hub-ge4-routed", "ut1-hub", static)
     assert INTERFACES.get(wire, names) == edge6x0(
-        GE1=Routed(mode="routed", role="wan", addressing="static", advertise=False),
-        GE4=Routed(
-            mode="routed",
-            role="lan",
+        GE1=RoutedWan(mode="wan", addressing="static", advertise=False),
+        GE4=RoutedLan(
+            mode="lan",
             addressing="static",
             advertise=True,
             segment="Global Segment",
@@ -369,9 +375,8 @@ def test_routed_port_with_a_user_defined_overlay_reads_it() -> None:
     wire, names = changed("03-hub-ge4-routed", "ut1-hub", user_defined)
     found = INTERFACES.get(wire, names)
     assert isinstance(found, dict)
-    assert found["edge6X0"].interfaces["GE1"] == Routed(
-        mode="routed",
-        role="wan",
+    assert found["edge6X0"].interfaces["GE1"] == RoutedWan(
+        mode="wan",
         addressing="dhcp",
         advertise=False,
         overlay="user_defined",
@@ -410,9 +415,8 @@ def port_read(port: str, changes: Changes) -> Interface | str:
     return found["edge6X0"].interfaces[port]
 
 
-LAN: Final = Routed(
-    mode="routed",
-    role="lan",
+LAN: Final = RoutedLan(
+    mode="lan",
     addressing="static",
     advertise=True,
     segment="Global Segment",

@@ -8,7 +8,7 @@ from pyvelo.core.json import Json
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.interfaces_put import put_models
 from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
-from pyvelo.manage.model.profile import ModelSettings, Routed
+from pyvelo.manage.model.profile import ModelSettings, RoutedWan
 from pyvelo.manage.snapshot import ProfileWire
 
 FRAME = PUT_FRAMES["Profile", "business_policy"]
@@ -60,7 +60,7 @@ def test_frame_sees_an_unmapped_key_changed_on_a_written_port_row() -> None:
     stage = "02-hub-profile-created"
     wire, names = profile_at(stage, "ut1-hub")
     value = readable(INTERFACES.get(wire, names))
-    static = Routed(mode="routed", role="wan", addressing="static", advertise=False)
+    static = RoutedWan(mode="wan", addressing="static", advertise=False)
     assert value["edge6X0"].interfaces["GE3"] != static
     value["edge6X0"] = ModelSettings(
         interfaces={**value["edge6X0"].interfaces, "GE3": static}
