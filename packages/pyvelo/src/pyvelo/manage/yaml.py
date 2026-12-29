@@ -1,6 +1,7 @@
-"""Strict YAML 1.2 core reading: true/false only, plain numbers, no duplicate keys."""
+"""Strict YAML 1.2 core: true/false only, plain numbers, no duplicate keys."""
 
 import re
+import sys
 from collections.abc import Hashable
 from pathlib import PurePosixPath
 from typing import Any, cast, override
@@ -79,7 +80,11 @@ _Loader.add_constructor("tag:yaml.org,2002:null", _null)
 
 def load_yaml(text: str, file: PurePosixPath) -> Json:
     """The one non-empty document in *text*; raises DocumentError naming *file*."""
-    loader = _Loader(text)
+    try:
+        loader = _Loader(text)
+    except yaml.reader.ReaderError as error:
+        line = text.count("\n", 0, error.position) + 1
+        raise DocumentError((Problem(file, f"line {line}", error.reason),)) from error
     try:
         documents: list[object] = []
         while loader.check_data():  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
@@ -99,3 +104,29 @@ def load_yaml(text: str, file: PurePosixPath) -> Json:
     if documents[0] is None:
         raise DocumentError((Problem(file, "", "file is empty"),))
     return cast("Json", documents[0])
+
+
+class _Dumper(yaml.SafeDumper):
+    pass
+
+
+def _text(dumper: yaml.SafeDumper, text: str) -> yaml.ScalarNode:
+    lines = text.split("\n")
+    style = None
+    if not all(line.isprintable() for line in lines):
+        style = '"'
+    elif len(lines) > 1:
+        style = "|"
+    return dumper.represent_scalar("tag:yaml.org,2002:str", text, style)
+
+
+# The dumper quotes a text that the loader would take for another type.
+_Dumper.yaml_implicit_resolvers = _Loader.yaml_implicit_resolvers
+_Dumper.add_representer(str, _text)
+
+
+def dump_yaml(document: object) -> str:
+    """*document* as text that `load_yaml` reads back as the same values."""
+    return yaml.dump(
+        document, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=sys.maxsize
+    )
