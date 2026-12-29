@@ -178,15 +178,15 @@ class TokenVco:
         self.sessions: dict[str, LevelName] = {}
         self.tokens: dict[int, Token] = {}
         self._cookies_given = 0
-        self._failing: dict[str, Failure] = {}
+        self._failing: dict[str, Failure | RpcError] = {}
         self._one_at_a_time = Lock()
 
     @property
     def methods(self) -> list[str]:
         return [request.method for request in self.arrived]
 
-    def failing(self, method: str, how: Failure) -> None:
-        """Make the next request of *method* fail."""
+    def failing(self, method: str, how: Failure | RpcError) -> None:
+        """Make the next request of *method* fail; an error is the VCO's answer."""
         self._failing[method] = how
 
     def add_token(
@@ -213,7 +213,7 @@ class TokenVco:
         cookie = _cookie(request)
         self.arrived.append(Arrived(method, cookie, body))
         how = self._failing.pop(method, None)
-        if how in {"refused", "HTTP error"}:
+        if how in ("refused", "HTTP error"):
             return httpx2.Response(500, text=REFUSED_ON_PURPOSE)
         if method == "logout":
             _ = self.sessions.pop(cookie or "", None)
@@ -247,8 +247,9 @@ class TokenVco:
         self.arrived.append(Arrived(method, credential, params))
         how = self._failing.pop(method, None)
         if how == "refused":
-            refusal = make_error_response(RpcError(-32603, REFUSED_ON_PURPOSE))
-            return httpx2.Response(200, json=refusal)
+            how = RpcError(-32603, REFUSED_ON_PURPOSE)
+        if isinstance(how, RpcError):
+            return httpx2.Response(200, json=make_error_response(how))
         if how == "HTTP error":
             return httpx2.Response(500, text=REFUSED_ON_PURPOSE)
         try:

@@ -1,8 +1,8 @@
 """What differs between the tokens of an operator, an MSP and an enterprise."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from pydantic import BaseModel, SecretStr
 
@@ -10,6 +10,7 @@ from pyvelo.client.endpoints import Call
 from pyvelo.client.exceptions import (
     VcoCredentialsError,
     VcoOperationError,
+    VcoTokenFormatError,
     is_dead_token,
     is_revoke_of_ended_token,
 )
@@ -56,7 +57,9 @@ class OperatorLevel:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class _OwnedLevel:
+class OwnedLevel:
+    """The token or login of a user of an MSP or enterprise."""
+
     owner_id: int
     name: str
     """The name of the MSP or enterprise."""
@@ -64,12 +67,12 @@ class _OwnedLevel:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class MspLevel(_OwnedLevel):
+class MspLevel(OwnedLevel):
     """The token or login of a user of the MSP *owner_id*."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class EnterpriseLevel(_OwnedLevel):
+class EnterpriseLevel(OwnedLevel):
     """The token or login of a user of the enterprise *owner_id*."""
 
 
@@ -144,15 +147,17 @@ async def _unless_refused[Res](answer: Awaitable[Res]) -> Res | VcoOperationErro
         return error
 
 
-def who_has(level: Level, user: str) -> str:
+def owner_shown(level: OwnedLevel, *, by_id: bool) -> str:
+    """The MSP or enterprise of *level* as a message names it; *by_id* adds its ID."""
+    kind = "MSP" if isinstance(level, MspLevel) else "enterprise"
+    return f"{kind} {printable(level.name)}{f' (ID {level.owner_id})' if by_id else ''}"
+
+
+def who_has(level: Level, user: str, *, by_id: bool = False) -> str:
     """The user of a token, with the MSP or enterprise, as a message names them."""
-    match level:
-        case OperatorLevel():
-            return f"the operator {printable(user)}"
-        case MspLevel():
-            return f"the MSP {printable(level.name)} ({printable(user)})"
-        case EnterpriseLevel():
-            return f"the enterprise {printable(level.name)} ({printable(user)})"
+    if isinstance(level, OperatorLevel):
+        return f"the operator {printable(user)}"
+    return f"the {owner_shown(level, by_id=by_id)} ({printable(user)})"
 
 
 def saved_token(kept: VcoTokens, level: Level) -> SavedToken | None:
@@ -164,11 +169,6 @@ def saved_token(kept: VcoTokens, level: Level) -> SavedToken | None:
             return kept.msps.get(level.owner_id)
         case EnterpriseLevel():
             return kept.enterprises.get(level.owner_id)
-
-
-def by_name(tokens: Mapping[int, OwnedToken]) -> list[tuple[int, OwnedToken]]:
-    """*tokens* with the IDs of their MSPs or enterprises, in the order of the names."""
-    return sorted(tokens.items(), key=lambda item: (item[1].name.casefold(), item[0]))
 
 
 def with_token(kept: VcoTokens, level: Level, token: SavedToken | None) -> VcoTokens:
@@ -262,26 +262,43 @@ class Revocation(NamedTuple):
     """Whether that is a refusal, so that nothing changed."""
     was_dead: bool = False
     """Whether it did not work before either."""
+    sent: bool = True
+    """Whether the VCO was told to revoke it."""
 
 
 async def revoked(sender: Sender, level: Level, token_id: int) -> Revocation:
-    """Revoke the token *token_id*, which must be one that *sender* made, or its own.
+    """Revoke the token *token_id*, which must be one that *sender* made."""
+    return await _revoked(
+        sender,
+        level,
+        token_id,
+        is_over=lambda error: is_dead_token(error) or is_revoke_of_ended_token(error),
+    )
 
-    An ID that was saved can belong to another token after a VCO is installed again.
-    """
+
+async def _revoked(
+    sender: Sender,
+    level: Level,
+    token_id: int,
+    *,
+    is_over: Callable[[VcoOperationError], bool],
+) -> Revocation:
+    """Revoke the token *token_id*; *is_over* tells which refusals say it was dead."""
     try:
         answer = await level_calls(level).revoke(sender, ApiTokenId(id_=token_id))
     except VCO_FAILURES as error:
-        if not isinstance(error, VcoOperationError):
-            return Revocation(told(error))
-        if is_dead_token(error) or is_revoke_of_ended_token(error):
+        if isinstance(error, VcoOperationError) and is_over(error):
             return Revocation(was_dead=True)
-        return Revocation(told(error), refused=True)
+        return Revocation(told(error), refused=isinstance(error, VcoOperationError))
     if answer.error or answer.rows != 1:
         return Revocation(
             printable(answer.error) if answer.error else "the VCO did not confirm it"
         )
     return Revocation()
+
+
+type Revoking = Coroutine[object, object, Revocation]
+"""A revoke that is sent once this is awaited."""
 
 
 async def revoked_by_itself(
@@ -290,18 +307,37 @@ async def revoked_by_itself(
     token: SavedToken,
     *,
     verify: CertificateCheck,
+    carry_out: Callable[[Revoking], Awaitable[Revocation]] | None = None,
 ) -> Revocation:
-    """Revoke a saved token of *level* with a session of its own.
+    """Ask the VCO which token a saved one of *level* is, and let it revoke itself.
 
-    Only its own VCO accepts it, so no other token can be revoked in its place.
+    Its saved ID is not used: it can be wrong, or that of another token after the VCO
+    was installed again. *carry_out* awaits the revoke, once the VCO has told the ID.
     """
     try:
         async with signed_in(
             host, token.token, verify=verify, read_only=False
         ) as sender:
-            return await revoked(sender, level, token.token_id)
+            try:
+                own = await sender.details()
+            except VCO_FAILURES as error:
+                return _unsent(error)
+            # The VCO has accepted the token, so only its death since then is one.
+            revoking = _revoked(sender, level, own.token_id, is_over=is_dead_token)
+            return await (revoking if carry_out is None else carry_out(revoking))
     except VcoCredentialsError as error:
-        return Revocation(told(error), refused=True)
+        return _unsent(error)
+
+
+def _unsent(error: Exception) -> Revocation:
+    """How a revoke went that was not sent, because of the *error* before it."""
+    if isinstance(error, VcoOperationError) and is_dead_token(error):
+        return Revocation(was_dead=True, sent=False)
+    return Revocation(told(error), refused=isinstance(error, _REFUSALS), sent=False)
+
+
+_REFUSALS: Final = (VcoOperationError, VcoCredentialsError, VcoTokenFormatError)
+"""What a question about a token raises when the VCO, or the client, refuses it."""
 
 
 def token_entry(

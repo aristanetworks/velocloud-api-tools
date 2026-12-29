@@ -1,16 +1,20 @@
-"""The choice of one saved token by its level and the name of its MSP or enterprise."""
+"""The saved tokens of a VCO with their levels, and the choice of one of them."""
 
+from collections import Counter
 from collections.abc import Mapping
-from typing import Literal, NamedTuple
+from typing import Final, Literal, NamedTuple
 
-from pyvelo.manage.tokens.messages import CommandEndedError, printable, refusal
+from pyvelo.manage.tokens.messages import printable, refusal
 from pyvelo.manage.tokens.saved.file import OwnedToken, SavedToken, VcoTokens
 from pyvelo.manage.tokens.vco.levels import (
     EnterpriseLevel,
     Level,
     MspLevel,
     OperatorLevel,
-    by_name,
+    OwnedLevel,
+    owner_shown,
+    saved_token,
+    who_has,
 )
 
 type LevelWord = Literal["operator", "msp", "enterprise"]
@@ -22,6 +26,58 @@ class ChosenToken(NamedTuple):
 
     level: Level
     token: SavedToken
+    by_id: bool = False
+    """Whether another MSP or enterprise has the same name, so that the ID is shown."""
+
+    @property
+    def whose(self) -> str:
+        """The operator, or the MSP or enterprise, as `token list` shows it."""
+        if isinstance(self.level, OperatorLevel):
+            return "operator"
+        return owner_shown(self.level, by_id=self.by_id)
+
+    @property
+    def who(self) -> str:
+        """The user with the MSP or enterprise, as a message names them."""
+        return who_has(self.level, self.token.user, by_id=self.by_id)
+
+
+def saved_tokens(kept: VcoTokens) -> list[ChosenToken]:
+    """Every token *kept* for a VCO: the operator's, the MSPs', the enterprises'."""
+    operators = [] if kept.operator is None else [kept.operator]
+    return [
+        *(ChosenToken(OperatorLevel(), token) for token in operators),
+        *_owned(MspLevel, kept.msps),
+        *_owned(EnterpriseLevel, kept.enterprises),
+    ]
+
+
+def _owned(
+    level: type[MspLevel | EnterpriseLevel], saved: Mapping[int, OwnedToken]
+) -> list[ChosenToken]:
+    times = Counter(token.name for token in saved.values())
+    return [
+        ChosenToken(
+            level(owner_id=id_, name=token.name, user_id=token.user_id),
+            token,
+            by_id=times[token.name] > 1,
+        )
+        for id_, token in sorted(
+            saved.items(), key=lambda item: (item[1].name.casefold(), item[0])
+        )
+    ]
+
+
+class _LevelText(NamedTuple):
+    type_: type[Level]
+    owner: str
+
+
+_LEVELS: Final[Mapping[LevelWord, _LevelText]] = {
+    "operator": _LevelText(OperatorLevel, "operator"),
+    "msp": _LevelText(MspLevel, "MSP"),
+    "enterprise": _LevelText(EnterpriseLevel, "enterprise"),
+}
 
 
 def chosen_token(
@@ -29,62 +85,57 @@ def chosen_token(
 ) -> ChosenToken:
     """The one token *kept* for *host* at *level* that *name* fits.
 
-    *name* is that of the MSP or enterprise in any case, or its ID where no name fits,
-    or None for the only one. Raises `CommandEndedError` when that is not one token.
+    *name* is that of the MSP or enterprise in any case, or its ID, or None for the only
+    one. Raises `CommandEndedError` when that is not one token.
     """
-    match level:
-        case "operator":
-            if name is not None:
-                # What was typed is never repeated: it can be a secret.
-                raise refusal("the token of an operator has no NAME: leave it out")
-            if kept.operator is None:
-                raise _none_saved(host, "operator")
-            return ChosenToken(OperatorLevel(), kept.operator)
-        case "msp":
-            id_, token = _only_one(host, "MSP", kept.msps, name)
-            msp = MspLevel(owner_id=id_, name=token.name, user_id=token.user_id)
-            return ChosenToken(msp, token)
-        case "enterprise":
-            id_, token = _only_one(host, "enterprise", kept.enterprises, name)
-            enterprise = EnterpriseLevel(
-                owner_id=id_, name=token.name, user_id=token.user_id
-            )
-            return ChosenToken(enterprise, token)
-
-
-def _only_one(
-    host: str,
-    owner: Literal["MSP", "enterprise"],
-    saved: Mapping[int, OwnedToken],
-    name: str | None,
-) -> tuple[int, OwnedToken]:
+    # What was typed is never repeated: it can be a secret.
+    if level == "operator" and name is not None:
+        raise refusal("the token of an operator has no NAME: leave it out")
+    type_, owner = _LEVELS[level]
+    saved = [one for one in saved_tokens(kept) if isinstance(one.level, type_)]
     if not saved:
-        raise _none_saved(host, owner)
-    fitting = by_name(saved if name is None else _named(saved, name))
+        raise refusal(f"no token of an {owner} is saved for {host}: see token list")
+    fitting = saved if name is None else _fitting(saved, name)
     if not fitting:
         raise refusal(
             f"no {owner} with this name or ID has a token saved for {host}: see token"
             " list"
         )
     if len(fitting) > 1:
-        which, how = (
-            ("", "name one, or give its ID")
+        first = (
+            f"{len(fitting)} {owner}s have a token saved for {host}; name one, or give"
+            " its ID:"
             if name is None
-            else (" of this name", "give the ID")
+            else f"{len(fitting)} {owner}s with a token saved for {host} have this as"
+            " name or ID; give a name or ID that only one of them has:"
         )
-        first = f"{len(fitting)} {owner}s{which} have a token saved for {host}; {how}:"
-        lines = [f"  {printable(one.name)} (ID {id_})" for id_, one in fitting]
+        lines = [
+            f"  {printable(one.level.name)} (ID {one.level.owner_id})"
+            for one in fitting
+            if isinstance(one.level, OwnedLevel)
+        ]
         raise refusal("\n".join([first, *lines]))
     return fitting[0]
 
 
-def _named(saved: Mapping[int, OwnedToken], name: str) -> Mapping[int, OwnedToken]:
+def _fitting(saved: list[ChosenToken], name: str) -> list[ChosenToken]:
+    """Those that have *name* as name or ID; the ID decides between equal names."""
+    owned = [(one, one.level) for one in saved if isinstance(one.level, OwnedLevel)]
     wanted = name.casefold()
-    named = {id_: one for id_, one in saved.items() if one.name.casefold() == wanted}
-    return named or {id_: one for id_, one in saved.items() if str(id_) == name}
+    named = [one for one, level in owned if level.name.casefold() == wanted]
+    with_id = [one for one, level in owned if str(level.owner_id) == name]
+    if any(one in named for one in with_id):
+        return with_id
+    return [one for one in saved if one in named or one in with_id]
 
 
-def _none_saved(
-    host: str, owner: Literal["operator", "MSP", "enterprise"]
-) -> CommandEndedError:
-    return refusal(f"no token of an {owner} is saved for {host}: see token list")
+def chosen_again(kept: VcoTokens, first: ChosenToken) -> ChosenToken:
+    """The token *kept* by now for the same operator, MSP or enterprise as *first*.
+
+    Raises `CommandEndedError` when there is none.
+    """
+    now = saved_token(kept, first.level)
+    for one in saved_tokens(kept):
+        if one.token is now:
+            return one
+    raise refusal("the saved tokens changed meanwhile: run the command again")

@@ -22,6 +22,8 @@ class Opening(NamedTuple):
     path: Path
     certificate: str | None
     """The one certificate to accept, as PEM; None for normal checking."""
+    kept: VcoTokens
+    """What the file had for the host."""
 
 
 def opened(
@@ -44,4 +46,4 @@ def opened(
     if check is not None:
         check(name, kept)
     certificate = accepted_certificate(name, saved=kept.certificate, given=trust)
-    return Opening(name, path, certificate)
+    return Opening(name, path, certificate, kept)

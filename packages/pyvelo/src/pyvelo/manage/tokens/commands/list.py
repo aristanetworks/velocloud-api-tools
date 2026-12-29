@@ -2,19 +2,12 @@
 
 import os
 import sys
-from collections import Counter
-from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from pyvelo.manage.tokens.endings import Progress, carried_out
 from pyvelo.manage.tokens.messages import CommandEndedError, printable, unwritten
-from pyvelo.manage.tokens.saved.file import (
-    SavedToken,
-    VcoTokens,
-    read_tokens,
-    tokens_path,
-)
-from pyvelo.manage.tokens.vco.levels import by_name
+from pyvelo.manage.tokens.saved.choice import saved_tokens
+from pyvelo.manage.tokens.saved.file import SavedToken, read_tokens, tokens_path
 
 
 def list_tokens() -> int:
@@ -34,9 +27,9 @@ def _table() -> str:
     now = datetime.now(UTC)
     vcos = sorted(read_tokens(tokens_path(os.environ)).vcos.items())
     rows = [
-        (host, whose, printable(token.user), _validity(token, now))
+        (host, one.whose, printable(one.token.user), _validity(one.token, now))
         for host, kept in vcos
-        for whose, token in _by_level(kept)
+        for one in saved_tokens(kept)
     ]
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     return "\n".join(
@@ -45,17 +38,6 @@ def _table() -> str:
         ).rstrip()
         for row in rows
     )
-
-
-def _by_level(kept: VcoTokens) -> Iterator[tuple[str, SavedToken]]:
-    """The tokens of one VCO, each with whose it is."""
-    if kept.operator is not None:
-        yield "operator", kept.operator
-    for level, tokens in (("MSP", kept.msps), ("enterprise", kept.enterprises)):
-        times = Counter(token.name for token in tokens.values())
-        for owner_id, token in by_name(tokens):
-            by_id = f" (ID {owner_id})" if times[token.name] > 1 else ""
-            yield f"{level} {printable(token.name)}{by_id}", token
 
 
 def _validity(token: SavedToken, now: datetime) -> str:

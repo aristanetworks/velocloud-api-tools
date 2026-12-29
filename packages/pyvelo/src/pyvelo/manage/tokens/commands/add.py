@@ -59,7 +59,7 @@ def add_token(order: AddOrder) -> int:
 
 
 def _ask_and_keep(order: AddOrder, progress: Progress) -> None:
-    host, path, certificate = opened(order.host, trust=order.trust)
+    host, path, certificate, _ = opened(order.host, trust=order.trust)
     token = asked_secret(API_TOKEN, piped=order.token_stdin)
     _refuse_unsendable(token)
     with changing_tokens(path, waiting=tell_waiting) as file:

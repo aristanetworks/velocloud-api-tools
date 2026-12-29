@@ -42,6 +42,7 @@ from token_vco import (
     REFRESHED,
     REVOKED,
     SALT,
+    Failure,
     LevelName,
     Token,
     TokenVco,
@@ -206,12 +207,13 @@ class Commands:
         *,
         certificate: str | None = None,
         token: Token | None = None,
+        saved_id: int | None = None,
     ) -> Token:
         old = self.vco.add_token(level) if token is None else token
         self.secrets += old.values
         fields = {
             "token": SecretStr(old.value),
-            "token_id": old.id_,
+            "token_id": old.id_ if saved_id is None else saved_id,
             "user": LEVELS[level].username,
             "user_id": LEVELS[level].user_id,
             "expires": old.expires,
@@ -228,6 +230,15 @@ class Commands:
             kept = kept.with_owned(scope, owner_id, owned)
         self.keep(kept)
         return old
+
+    def save_old_with_wrong_id(
+        self, level: LevelName, *, of_other: bool
+    ) -> tuple[Token, list[Token]]:
+        """An old token and, if *of_other*, the live one whose ID is saved for it."""
+        others = [self.vco.add_token(level)] if of_other else []
+        old = self.vco.add_token(level)
+        wrong = others[0].id_ if of_other else 999
+        return self.save_old(level, token=old, saved_id=wrong), others
 
     def keep(self, kept: VcoTokens) -> None:
         with changing_tokens(self.path) as file:
@@ -293,8 +304,14 @@ needs_full = pytest.mark.skipif(
 REVOKE: Final = "network/revokeApiToken"
 DEAD: Final = pytest.mark.parametrize(
     "why",
-    [REFRESHED, REVOKED, EXPIRED, ALREADY_REVOKED, NO_SUCH_TOKEN],
-    ids=["refreshed", "revoked", "expired", "revoked before", "unknown"],
+    [REFRESHED, REVOKED, EXPIRED],
+    ids=["refreshed", "revoked", "expired"],
+)
+NO_LONGER_THERE: Final = pytest.mark.parametrize(
+    "why", [ALREADY_REVOKED, NO_SUCH_TOKEN], ids=["revoked before", "unknown"]
+)
+WRONG_ID: Final = pytest.mark.parametrize(
+    "of_other", [True, False], ids=["ID of another live token", "unknown ID"]
 )
 WHOSE_ID: Final = pytest.mark.parametrize(
     "of_new", [True, False], ids=["ID of the new token", "ID of another user's token"]
@@ -323,6 +340,13 @@ def folders_cannot_be_synced(
         sync(descriptor)
 
     commands.at[at] = lambda: monkeypatch.setattr(os, "fsync", folders_fail)
+
+
+def fail_second_operator_read(commands: Commands, how: Failure) -> None:
+    def first() -> None:
+        commands.at[OPERATOR_READ] = lambda: commands.vco.failing(OPERATOR_READ, how)
+
+    commands.at[OPERATOR_READ] = first
 
 
 CLOSED_OUTPUT: Final = ">&-"

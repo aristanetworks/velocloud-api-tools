@@ -1,8 +1,8 @@
 import os
 import signal
 import threading
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from typing import Final
 
 import pytest
@@ -16,9 +16,12 @@ from token_command_helpers import (
     ALL_LEVELS,
     CLOSED,
     DEAD,
+    NO_LONGER_THERE,
     NOT_REVOKED,
+    OPERATOR_READ,
     REVOKE,
     WHO,
+    WRONG_ID,
     Commands,
     cannot_save,
     fingerprint,
@@ -41,6 +44,8 @@ MAY_BE_REVOKED: Final = "the token may be revoked: run the command again\n"
 STOPPING: Final = (
     "stopping: waiting for the answer to the revoke, which can take 5 seconds\n"
 )
+NOT_REVOKED_AT_ALL: Final = "the token was not revoked\n"
+TOKEN_ROWS: Final = "network/getApiTokens"
 MSP_ID: Final = LEVELS["msp"].owner_id
 OTHER_ID: Final = 99
 
@@ -84,7 +89,7 @@ def test_revoke_ends_the_token_and_then_removes_it(
     assert commands.revoke(level) == (0, revoked(commands, level), "")
     assert there == [True]
     assert signers_of_revokes(commands) == [(token.value, token.id_)]
-    assert commands.vco.methods == [method]
+    assert commands.vco.methods[-1] == method
     assert commands.live == [*saved.values()]
     assert [one for one in ALL_LEVELS if commands.entry(one) is None] == [level]
     assert commands.prompts == []
@@ -119,6 +124,87 @@ def test_any_other_error_keeps_the_entry(commands: Commands, how: Failure) -> No
     assert commands.path.read_bytes() == before
 
 
+@WRONG_ID
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_revoke_ends_the_token_itself_whatever_id_is_saved(
+    commands: Commands, level: LevelName, *, of_other: bool
+) -> None:
+    token, others = commands.save_old_with_wrong_id(level, of_other=of_other)
+    assert commands.revoke(level) == (0, revoked(commands, level), "")
+    assert signers_of_revokes(commands) == [(token.value, token.id_)]
+    assert commands.live == others
+    assert commands.entry(level) is None
+
+
+@NO_LONGER_THERE
+def test_a_token_that_the_vco_accepted_is_never_called_dead(
+    commands: Commands, why: RpcError
+) -> None:
+    _ = commands.save_old("operator")
+    before = commands.path.read_bytes()
+    commands.vco.failing(REVOKE, why)
+    ran = commands.revoke("operator")
+    assert ran[::2] == (3, "")
+    assert ran.out.startswith(f"refused: {REVOKE} failed: {why.message}")
+    assert commands.path.read_bytes() == before
+
+
+def test_a_token_that_dies_before_the_revoke_was_dead(commands: Commands) -> None:
+    token = commands.save_old("operator")
+    commands.at[REVOKE] = lambda: _kill(token)
+    assert commands.revoke("operator") == (0, was_dead(commands), "")
+    assert commands.entry("operator") is None
+
+
+def _kill(token: Token) -> None:
+    token.dead = REVOKED
+
+
+@pytest.mark.parametrize(
+    ("method", "how", "status", "reason"),
+    [
+        (OPERATOR_READ, "refused", 3, f"{OPERATOR_READ} failed: {REFUSED_ON_PURPOSE}"),
+        (OPERATOR_READ, "lost", 1, "{}" + CLOSED),
+        (OPERATOR_READ, "HTTP error", 1, "the VCO answered with HTTP 500"),
+        (TOKEN_ROWS, "lost", 1, "{}" + CLOSED),
+        (TOKEN_ROWS, "refused", 1, "No scope lists the API token's row. "),
+    ],
+)
+def test_a_failed_question_about_the_token_revokes_nothing(
+    commands: Commands, method: str, how: Failure, status: int, reason: str
+) -> None:
+    token = commands.save_old("operator")
+    before = commands.path.read_bytes()
+    commands.vco.failing(method, how)
+    ran = commands.revoke("operator")
+    assert ran.status == status
+    told, silent = (ran.out, ran.err) if status == 3 else (ran.err, ran.out)
+    assert silent == ""
+    start = "refused: " if status == 3 else ""
+    assert told.startswith(start + reason.format(commands.host))
+    assert told.endswith(f"\n{NOT_REVOKED_AT_ALL}")
+    assert signers_of_revokes(commands) == []
+    assert commands.path.read_bytes() == before
+    assert commands.live == [token]
+
+
+@pytest.mark.usefixtures("interrupts")
+@pytest.mark.parametrize("how", [None, "lost"])
+def test_ctrl_c_during_the_question_about_the_token_revokes_nothing(
+    commands: Commands, how: Failure | None
+) -> None:
+    token = commands.save_old("operator")
+    before = commands.path.read_bytes()
+    commands.at[TOKEN_ROWS] = interrupt
+    if how is not None:
+        commands.vco.failing(TOKEN_ROWS, how)
+    told = f"stopped: {NOT_REVOKED_AT_ALL}"
+    assert commands.revoke("operator") == (130, "", told)
+    assert signers_of_revokes(commands) == []
+    assert commands.path.read_bytes() == before
+    assert commands.live == [token]
+
+
 @pytest.mark.parametrize(("instead", "why"), NOT_REVOKED)
 def test_an_answer_that_confirms_nothing_keeps_the_entry(
     commands: Commands, instead: bytes, why: str
@@ -146,16 +232,26 @@ def test_a_vco_that_cannot_be_reached_keeps_the_entry(
     assert commands.live == [token]
 
 
-def test_a_saved_text_that_cannot_be_sent_is_refused(commands: Commands) -> None:
+@pytest.mark.parametrize(
+    ("value", "why"),
+    [
+        ("hidden-wörd", "The API token has a character that cannot be sent"),
+        ("hidden-word", "The API token has no tokenUuid claim that is a UUID."),
+    ],
+)
+def test_a_saved_text_that_is_no_token_is_refused(
+    commands: Commands, value: str, why: str
+) -> None:
     _ = commands.save_old("operator")
     entry = commands.entry("operator")
     assert entry is not None
-    commands.secrets.append("hidden-wörd")
-    changed = entry.model_copy(update={"token": SecretStr("hidden-wörd")})
+    commands.secrets.append(value)
+    changed = entry.model_copy(update={"token": SecretStr(value)})
     commands.keep(VcoTokens(operator=changed))
     ran = commands.revoke("operator")
     assert ran[::2] == (3, "")
-    assert ran.out.startswith("refused: The API token has a character that cannot be")
+    assert ran.out.startswith(f"refused: {why}")
+    assert ran.out.endswith(f"\n{NOT_REVOKED_AT_ALL}")
     assert commands.vco.arrived == []
     assert commands.entry("operator") == changed
 
@@ -235,7 +331,8 @@ def test_a_choice_between_msps_lists_them(
     first = (
         f"2 MSPs have a token saved for {commands.host}; name one, or give its ID:"
         if left_out
-        else f"2 MSPs of this name have a token saved for {commands.host}; give the ID:"
+        else f"2 MSPs with a token saved for {commands.host} have this as name or ID;"
+        " give a name or ID that only one of them has:"
     )
     listed = [f"  {name} (ID {MSP_ID})"]
     if left_out:
@@ -275,12 +372,49 @@ def test_names_that_cannot_be_printed_are_escaped_by_revoke(
     assert commands.revoke("msp") == (0, told, "")
 
 
-def test_a_name_goes_before_an_id(commands: Commands) -> None:
+def test_a_name_that_is_the_id_of_another_is_refused(commands: Commands) -> None:
     token = commands.save_old("msp")
-    _ = save_other_msp(commands, str(MSP_ID))
-    assert commands.revoke("msp", str(MSP_ID)).status == 0
+    other = save_other_msp(commands, str(MSP_ID))
+    name = OWNER_NAMES["msp"]
+    assert commands.revoke("msp", str(MSP_ID)) == (
+        3,
+        (
+            f"refused: 2 MSPs with a token saved for {commands.host} have this as name"
+            " or ID; give a name or ID that only one of them has:\n"
+            f"  {MSP_ID} (ID {OTHER_ID})\n"
+            f"  {name} (ID {MSP_ID})\n"
+        ),
+        "",
+    )
+    assert commands.live == [token, other]
+    assert commands.revoke("msp", name).status == 0
+    assert commands.live == [other]
+
+
+def test_an_id_decides_between_those_that_have_it_as_their_name(
+    commands: Commands,
+) -> None:
+    other = commands.save_old("msp")
+    _ = save_other_msp(commands, str(OTHER_ID))
+    kept = commands.tokens
+    renamed = kept.msps[MSP_ID].model_copy(update={"name": str(OTHER_ID)})
+    commands.keep(kept.with_owned("msps", MSP_ID, renamed))
+    assert commands.revoke("msp", str(OTHER_ID)).status == 0
     assert commands.tokens.msps.keys() == {MSP_ID}
-    assert commands.live == [token]
+    assert commands.live == [other]
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_the_id_is_told_when_two_have_one_name(
+    commands: Commands, *, same: bool
+) -> None:
+    _ = commands.save_old("msp")
+    name = OWNER_NAMES["msp"]
+    _ = save_other_msp(commands, name if same else "Other")
+    ran = commands.revoke("msp", str(MSP_ID))
+    by_id = f" (ID {MSP_ID})" if same else ""
+    who = f"the MSP {name}{by_id} ({LEVELS['msp'].username})"
+    assert ran == (0, f"revoked the token for {who} on {commands.host}\n", "")
 
 
 def test_the_name_can_be_left_out_when_there_is_one(commands: Commands) -> None:
@@ -369,11 +503,16 @@ def test_an_accepted_certificate_stays_when_it_is_not_needed_any_more(
 @pytest.mark.parametrize("how", [None, "dead", "refused", "lost"])
 def test_ctrl_c_during_revoke(commands: Commands, how: str | None) -> None:
     token = commands.save_old("operator")
-    commands.at[REVOKE] = interrupt
+
+    def stopped() -> None:
+        if how == "dead":
+            _kill(token)
+        interrupt()
+
+    commands.at[REVOKE] = stopped
     told = revoked(commands)
     match how:
         case "dead":
-            token.dead = REVOKED
             told = was_dead(commands)
         case "refused":
             commands.vco.failing(REVOKE, "refused")
@@ -439,18 +578,28 @@ def test_a_signal_while_the_token_is_revoked_waits_for_the_answer(
     assert commands.entry("operator") is None
 
 
+@contextmanager
 def _when_the_lock_is_waited_for(
     commands: Commands, monkeypatch: pytest.MonkeyPatch, act: Callable[[], None]
-) -> ExitStack:
-    held = ExitStack()
-    held.enter_context(changing_tokens(commands.path))
+) -> Generator[None]:
+    called: list[bool] = []
+    with ExitStack() as held:
+        held.enter_context(changing_tokens(commands.path))
 
-    def waiting() -> None:
-        held.close()
-        act()
+        def waiting() -> None:
+            called.append(True)
+            held.close()
+            act()
 
-    monkeypatch.setattr(revoke, "tell_waiting", waiting)
-    return held
+        monkeypatch.setattr(revoke, "tell_waiting", waiting)
+        release = threading.Timer(LIMIT / 2, held.close)
+        release.start()
+        try:
+            yield
+        finally:
+            release.cancel()
+            release.join(LIMIT)
+    assert called
 
 
 def test_the_entry_is_chosen_again_under_the_lock(
@@ -471,18 +620,38 @@ def test_the_entry_is_chosen_again_under_the_lock(
     assert commands.entry("msp") is None
 
 
+@pytest.mark.parametrize("by_other", [True, False])
 def test_an_entry_that_is_gone_under_the_lock_is_refused(
-    commands: Commands, monkeypatch: pytest.MonkeyPatch
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, by_other: bool
 ) -> None:
     token = commands.save_old("msp")
 
     def removed() -> None:
-        commands.keep(VcoTokens())
+        kept = commands.tokens
+        moved = kept.msps[MSP_ID] if by_other else None
+        commands.keep(VcoTokens().with_owned("msps", OTHER_ID, moved))
 
     with _when_the_lock_is_waited_for(commands, monkeypatch, removed):
         ran = commands.revoke("msp")
-    assert ran.status == 3
+    told = "refused: the saved tokens changed meanwhile: run the command again\n"
+    assert ran == (3, told, "")
+    assert commands.vco.arrived == []
     assert commands.live == [token]
+
+
+def test_a_token_that_is_added_meanwhile_changes_no_choice(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = commands.save_old("msp")
+    added: list[Token] = []
+
+    def another() -> None:
+        added.append(save_other_msp(commands, "Other"))
+
+    with _when_the_lock_is_waited_for(commands, monkeypatch, another):
+        ran = commands.revoke("msp")
+    assert ran == (0, revoked(commands, "msp"), "")
+    assert commands.live == added
 
 
 @pytest.mark.usefixtures("interrupts")

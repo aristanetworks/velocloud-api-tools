@@ -33,15 +33,18 @@ from token_command_helpers import (
     CLOSED,
     CLOSED_OUTPUT,
     DEAD,
+    NO_LONGER_THERE,
     NOT_REVOKED,
     OPERATOR_READ,
     REVOKE,
     USER,
     WHO,
     WHOSE_ID,
+    WRONG_ID,
     Commands,
     Ran,
     cannot_save,
+    fail_second_operator_read,
     fingerprint,
     folders_cannot_be_synced,
     interrupt,
@@ -550,6 +553,44 @@ def test_replace_of_a_dead_token_has_nothing_left_to_do(
     assert was_dead == old_was_dead(old)
 
 
+@WRONG_ID
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_create_replace_revokes_the_old_token_whatever_id_is_saved(
+    commands: Commands, level: LevelName, *, of_other: bool
+) -> None:
+    old, others = commands.save_old_with_wrong_id(level, of_other=of_other)
+    ran = commands.create("--replace", level=level)
+    assert ran[::2] == (0, "")
+    assert ran.out.endswith(" was revoked\n")
+    assert signers_of_revokes(commands) == [(old.value, old.id_)]
+    assert commands.live == [*others, commands.new]
+
+
+@NO_LONGER_THERE
+def test_create_replace_does_not_call_a_token_dead_that_the_vco_accepted(
+    commands: Commands, why: RpcError
+) -> None:
+    old = commands.save_old("operator")
+    commands.vco.failing(REVOKE, why)
+    ran = commands.create("--replace", level="operator")
+    assert ran.status == 5
+    assert f"the old token (ID {old.id_}, made for {USER}, valid" in ran.out
+    assert "may still work" in ran.out
+
+
+@pytest.mark.parametrize("how", ["refused", "lost", "HTTP error"])
+def test_create_replace_names_an_old_token_that_the_vco_tells_nothing_about(
+    commands: Commands, how: Failure
+) -> None:
+    old = commands.save_old("operator")
+    fail_second_operator_read(commands, how)
+    ran = commands.create("--replace", level="operator")
+    assert ran.status == 5
+    assert f"the old token (ID {old.id_}, " in ran.out
+    assert signers_of_revokes(commands) == []
+    assert commands.live == [old, commands.new]
+
+
 @WHOSE_ID
 @pytest.mark.parametrize("level", ALL_LEVELS)
 def test_replace_leaves_the_token_that_has_the_old_ones_id_now(
@@ -578,6 +619,17 @@ def test_replace_that_is_refused_for_another_reason_names_the_old_token(
     assert ran.out.endswith(
         f"the command could not: {REVOKE} failed: {REFUSED_ON_PURPOSE}\n"
     )
+
+
+@NO_LONGER_THERE
+def test_a_new_token_that_is_gone_already_leaves_nothing_to_do(
+    commands: Commands, why: RpcError
+) -> None:
+    commands.vco.failing("network/downloadApiToken", "refused")
+    commands.vco.failing(REVOKE, why)
+    ran = commands.create("--name", "mine")
+    assert ran.status == 1
+    assert ran.err.endswith('\nthe new token "mine" was revoked\n')
 
 
 @pytest.mark.parametrize("revoked", [True, False])

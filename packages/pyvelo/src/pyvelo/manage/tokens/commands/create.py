@@ -129,7 +129,7 @@ def create_token(order: CreateOrder) -> int:
 def _make_and_keep(order: CreateOrder, progress: _CreationProgress) -> None:
     if order.printed and sys.stdout is None:  # pyright: ignore[reportUnnecessaryComparison]  # it is None when the process starts with it closed
         raise refusal("--print needs standard output, and it is closed")
-    host, path, certificate = opened(
+    host, path, certificate, _ = opened(
         order.host,
         trust=order.trust,
         changes=not order.printed,

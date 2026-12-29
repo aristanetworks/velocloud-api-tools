@@ -128,10 +128,10 @@ AWAITED_REVOKE: Final = "waiting for the answer to the revoke, which can take 5 
 """What Ctrl-C waits for while a token revokes itself."""
 
 
-async def telling_when_stopped(
-    work: Coroutine[object, object, None], waiting: str
-) -> None:
-    """Run *work*; when Ctrl-C stops it, say at once what its end is *waiting* for."""
+async def telling_when_stopped[T](
+    work: Coroutine[object, object, T], waiting: str
+) -> T:
+    """The result of *work*; on Ctrl-C, say at once what its end is *waiting* for."""
     task = asyncio.create_task(work)
     try:
         _ = await asyncio.wait({task})
@@ -140,4 +140,4 @@ async def telling_when_stopped(
         _ = task.cancel()
         _ = await asyncio.gather(task, return_exceptions=True)
         raise
-    task.result()
+    return task.result()

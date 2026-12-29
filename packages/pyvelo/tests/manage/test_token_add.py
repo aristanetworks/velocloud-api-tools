@@ -19,14 +19,17 @@ from token_command_helpers import (
     ALL_LEVELS,
     CLOSED,
     DEAD,
+    NO_LONGER_THERE,
     NOT_REVOKED,
     OPERATOR_READ,
     REVOKE,
     USER,
     WHO,
     WHOSE_ID,
+    WRONG_ID,
     Commands,
     cannot_save,
+    fail_second_operator_read,
     folders_cannot_be_synced,
     interrupt,
     old_revoked,
@@ -269,6 +272,44 @@ def test_add_replace_of_a_dead_token_has_nothing_left_to_do(
     assert was_dead == old_was_dead(old)
 
 
+@WRONG_ID
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_add_replace_revokes_the_old_token_whatever_id_is_saved(
+    commands: Commands, level: LevelName, *, of_other: bool
+) -> None:
+    old, others = commands.save_old_with_wrong_id(level, of_other=of_other)
+    ran = commands.add(commands.vco.add_token(level).value, "--replace")
+    assert ran[::2] == (0, "")
+    assert ran.out.endswith(" was revoked\n")
+    assert signers_of_revokes(commands) == [(old.value, old.id_)]
+    assert commands.live == [*others, commands.new]
+
+
+@NO_LONGER_THERE
+def test_add_replace_does_not_call_a_token_dead_that_the_vco_accepted(
+    commands: Commands, why: RpcError
+) -> None:
+    old = commands.save_old("operator")
+    commands.vco.failing(REVOKE, why)
+    ran = commands.add(commands.vco.add_token("operator").value, "--replace")
+    assert ran.status == 5
+    assert f"the old token (ID {old.id_}, made for {USER}, valid" in ran.out
+    assert "may still work" in ran.out
+
+
+@pytest.mark.parametrize("how", ["refused", "lost", "HTTP error"])
+def test_add_replace_names_an_old_token_that_the_vco_tells_nothing_about(
+    commands: Commands, how: Failure
+) -> None:
+    old = commands.save_old("operator")
+    fail_second_operator_read(commands, how)
+    ran = commands.add(commands.vco.add_token("operator").value, "--replace")
+    assert ran.status == 5
+    assert f"the old token (ID {old.id_}, " in ran.out
+    assert signers_of_revokes(commands) == []
+    assert commands.live == [old, commands.new]
+
+
 @WHOSE_ID
 @pytest.mark.parametrize("level", ALL_LEVELS)
 def test_add_replace_leaves_the_token_that_has_the_old_ones_id_now(
@@ -294,11 +335,11 @@ def test_add_replace_leaves_the_token_that_has_the_old_ones_id_now(
     ("value", "why"),
     [
         ("hidden-wörd", "The API token has a character that cannot be sent"),
-        ("hidden-word", None),
+        ("hidden-word", "The API token has no tokenUuid claim that is a UUID."),
     ],
 )
 def test_add_replaces_a_saved_text_that_is_no_token(
-    commands: Commands, value: str, why: str | None
+    commands: Commands, value: str, why: str
 ) -> None:
     old = commands.save_old("operator")
     commands.secrets.append(value)
@@ -309,13 +350,11 @@ def test_add_replaces_a_saved_text_that_is_no_token(
     new = commands.vco.add_token("operator")
     ran = commands.add(new.value, "--replace")
     left = ran.out.splitlines()[1]
-    if why is None:
-        assert (ran.status, left) == (0, old_was_dead(old))
-    else:
-        assert ran.status == 5
-        assert f"may still work: revoke it in the VCO's web interface; {why}" in (
-            left.replace("the command could not: ", "")
-        )
+    assert ran.status == 5
+    assert (
+        "may still work: revoke it in the VCO's web interface; the command could not:"
+        f" {why}"
+    ) in left
     assert commands.live == [old, new]
 
 

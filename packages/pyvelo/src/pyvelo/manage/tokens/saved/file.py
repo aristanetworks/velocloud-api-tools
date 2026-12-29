@@ -78,7 +78,7 @@ class SavedToken(_Entry):
     token: Annotated[SecretStr, PlainSerializer(_token_text)]
     """Its value; shown in the file only."""
     token_id: int
-    """Its own ID in the VCO."""
+    """Its own ID in the VCO, for messages only: it can be out of date."""
     user: str
     """The name of the user it was made for."""
     user_id: int
