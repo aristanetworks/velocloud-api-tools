@@ -4,7 +4,7 @@ from typing import Final
 
 import pytest
 from drift_helpers import adopted, adopted_converge, lines, rolled
-from execute_helpers import converged, run, u1_applied
+from execute_helpers import converged, run, u1_applied, writes
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
@@ -275,3 +275,24 @@ async def test_rolling_back_a_switched_port_made_routed_drops_the_routed_row(
     assert (await rolled(fake, DOCS, state, Named(SPOKE_2, GE2))).ok
     assert named(edge_device_settings(fake, state)["routedInterfaces"], "GE2") == []
     assert await converged(fake, DOCS, state)
+
+
+async def test_a_vlan_write_does_not_list_a_port_made_routed_in_the_vco(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    ui_made_routed(fake, state, "GE2")
+    for vlan_id in (10, 20, 30):
+        row = spoke_2_vlan(fake, state, vlan_id)
+        row["interfaces"] = [port for port in row["interfaces"] if port != "GE2"]
+    before = {i: spoke_2_vlan(fake, state, i)["interfaces"] for i in (10, 20, 30)}
+    assert before == {10: ["GE1"], 20: [], 30: []}
+    folder = copy_hub_and_spokes(tmp_path)
+    edit(folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.9/24")
+    since = len(writes(fake))
+    assert (await run(fake, load(folder), state)).refused is None
+    assert len(writes(fake)) == since + 1
+    assert spoke_2_vlan(fake, state, 10)["cidrIp"] == "10.2.10.9"
+    assert {i: spoke_2_vlan(fake, state, i)["interfaces"] for i in before} == before
+    assert (await rolled(fake, load(folder), state, Named(SPOKE_2, GE2))).ok
+    assert "GE2" in spoke_2_vlan(fake, state, 30)["interfaces"]

@@ -5,11 +5,11 @@ Take-over row: the profile's switched row for the port, `override: true`, with t
     profile's VLANs and sets `disabled: true`. Only take-over rows are stored, and
     the VCO lays each over the profile's row of its name whatever its `override`.
 Effective ports: the edge's switched rows, then the profile's rows it does not
-    take over or join to a LAG; a VLAN row lists the enabled ones that carry its
-    VLAN ID.
+    take over as switched or routed, or join to a LAG; a VLAN row lists the enabled
+    ones that carry its VLAN ID.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from pyvelo.core.json import Json, copy_json, dig, is_dict
@@ -222,22 +222,18 @@ def read_switched_override(
     return override_change(label, row, expected, ()) or mode
 
 
-def _row_names(rows: Iterable[Mapping[str, Json]]) -> frozenset[str]:
-    return frozenset(name for row in rows if isinstance(name := row.get("name"), str))
-
-
 def names_taken_over(data: dict[str, Json]) -> frozenset[str]:
     """The ports that rows of an edge's *data* take over, a LAG's members among them."""
-    return _row_names((*edge_switched_rows(data), *edge_routed_overrides(data)))
+    rows = (*edge_switched_rows(data), *edge_routed_overrides(data))
+    return frozenset(name for row in rows if isinstance(name := row.get("name"), str))
 
 
 def _effective(
     profile_rows: Sequence[Mapping[str, Json]], data: dict[str, Json]
 ) -> list[Mapping[str, Json]]:
-    own = edge_switched_rows(data)
-    taken = _row_names((*own, *lag_member_rows(data)))
+    taken = names_taken_over(data)
     return [
-        *own,
+        *edge_switched_rows(data),
         *(row for row in profile_rows if row.get("name") not in taken),
     ]
 
