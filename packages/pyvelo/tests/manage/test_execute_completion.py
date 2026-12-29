@@ -310,6 +310,26 @@ async def test_a_port_made_routed_carries_the_fill_and_a_missing_key_stays() -> 
     assert "trusted" not in rows[without]
 
 
+async def test_a_filled_lan_port_row_gets_what_its_absent_keys_mean() -> None:
+    fake = complying_stage()
+
+    def add_lan_port(row: Row) -> None:
+        rows = row["data"]["models"]["edge6X0"]["routedInterfaces"]
+        kind = {"name": "WLAN1", "type": "wireless", "wanOverlay": "DISABLED"}
+        added = {**rows[0], **kind}
+        del added["advertise"], added["underlayAccounting"]
+        rows.append(added)
+
+    edit_module(fake, SPOKE.name, add_lan_port)
+    store = Store()
+    await record_all(fake, U1, store)
+    context = await context_for(fake, LEASE_8, store)
+    context.decisions = {SPOKE_SETTINGS: FILLS}
+    write = Write(SPOKE, "deviceSettings", (), "build")
+    row = routed_rows(build_write(write, context.snapshot, context).data)["WLAN1"]
+    assert (row["advertise"], row["underlayAccounting"]) == (False, True)
+
+
 GE1_ROUTED_BLOCKS: Final = ", ".join(
     f"models.routedInterfaces.{block}"
     for block in (

@@ -47,6 +47,10 @@ ROUTED_COMMON: Final[dict[str, Json]] = {
     "evdslModemAttached": False,
     "radiusAuthentication": {"aclCheck": False, "enabled": False, "macBypass": []},
 }
+ABSENT_ROLE_KEYS: Final[dict[str, Json]] = {
+    "advertise": False,
+    "underlayAccounting": True,
+}
 ROUTED_BLOCK_DEFAULTS: Final[dict[str, Json]] = {
     "l2": {"MTU": 1500, "losDetection": False, "probeInterval": "3"},
     "ospf": {"enabled": False, "enableBfd": False, "exclusionRoutes": []},
@@ -339,22 +343,17 @@ def test_an_edge_vlan_row_without_dhcp_gets_none() -> None:
 
 
 @pytest.mark.parametrize(
-    ("overlay", "role_keys"),
-    [
-        ("AUTO_DISCOVERED", {"advertise": False, "underlayAccounting": True}),
-        ("DISABLED", {"advertise": True, "underlayAccounting": False}),
-        ("USER_DEFINED", {"advertise": False, "underlayAccounting": True}),
-    ],
+    "overlay", ["AUTO_DISCOVERED", "DISABLED", "USER_DEFINED", "SOMETHING"]
 )
-def test_a_routed_row_gets_the_common_keys_and_its_role_keys(
-    overlay: str, role_keys: dict[str, Json]
+def test_a_routed_row_gets_what_its_absent_keys_mean_whatever_its_role(
+    overlay: str,
 ) -> None:
     done = completed_settings(edge_settings([], [routed_row("GE3", overlay)]))
     assert edge_rows(done, "routedInterfaces") == [
         {"name": "GE3", "wanOverlay": overlay}
         | ROUTED_BLOCK_DEFAULTS
         | ROUTED_COMMON
-        | role_keys
+        | ABSENT_ROLE_KEYS
     ]
 
 
@@ -438,7 +437,7 @@ def test_a_profiles_model_routed_rows_lack_the_routed_keys() -> None:
         {"name": "GE4", "wanOverlay": "DISABLED"}
         | ROUTED_BLOCK_DEFAULTS
         | ROUTED_COMMON
-        | {"advertise": True, "underlayAccounting": False}
+        | ABSENT_ROLE_KEYS
     )
     assert not [
         p
@@ -501,7 +500,7 @@ def test_the_loader_refuses_a_level_on_a_side_it_does_not_fill(
         ({"routed.l2": {}, "from_profile_row": ["l2"]}, r"names \['l2'\]"),
         ({"routed": {"lacp": {}}}, "LAG-only"),
         ({"routed": {"slaveInterfaces": []}}, "LAG-only"),
-        ({"routed": {"rpf": "SPECIFIC"}}, "routed row tables declare"),
+        ({"routed": {"rpf": "SPECIFIC"}}, "routed row table declares"),
         ({"from_profile_row": "ospf"}, "from_profile_row is not a list of names"),
     ],
 )

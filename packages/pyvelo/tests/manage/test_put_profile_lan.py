@@ -7,7 +7,7 @@ import pytest
 from fill_helpers import row_named, rows_by_name
 from lab_stages import edited, profile_at, readable
 from put_context import desired_at
-from pyvelo.core.json import Json
+from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.interfaces_put import put_models
@@ -27,6 +27,7 @@ from pyvelo.manage.model.profile import (
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire.routed_rows import WanOverlay
+from row_values import with_values
 from wire_approx import differences
 
 POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr")
@@ -226,6 +227,56 @@ def test_an_overlay_set_back_to_auto_detected_restores_the_row() -> None:
     wire = spoke(HUB_STAGE, "ut1-hub")
     back = overlay_written(overlay_written(wire, "user_defined"), "auto_detected")
     assert ports(back, "routedInterfaces") == ports(wire, "routedInterfaces")
+
+
+LAN_DHCP: Final = Routed(
+    mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT
+)
+ROLE_KEYS: Final = (
+    "advertise",
+    "natDirect",
+    "edgeToEdgeEncryption",
+    "underlayAccounting",
+)
+
+
+def role_keys_written_over(lacking: Value, port: str, mode: Routed) -> dict[str, Json]:
+    wire = spoke(HUB_STAGE, "ut1-hub")
+    stored = with_values(
+        ports(wire, "routedInterfaces")[port], {(key,): lacking for key in ROLE_KEYS}
+    )
+
+    def change(modules: Any) -> None:
+        block = modules["deviceSettings"]["data"]["models"]["edge6X0"]
+        rows = block["routedInterfaces"]
+        rows[rows.index(row_named(rows, port))] = stored
+
+    value = with_port(HUB_STAGE, port, mode, "ut1-hub")
+    written = put_models(edited(wire, change), value, desired_at(HUB_STAGE))
+    found = readable(INTERFACES.get(written, desired_at(HUB_STAGE).names))
+    assert found["edge6X0"].interfaces[port] == mode
+    return {
+        key: value
+        for key, value in ports(written, "routedInterfaces")[port].items()
+        if key in ROLE_KEYS
+    }
+
+
+@pytest.mark.parametrize("lacking", [ABSENT, None], ids=["absent", "null"])
+def test_a_port_write_states_the_keys_whose_absence_means_another_value(
+    lacking: Value,
+) -> None:
+    assert role_keys_written_over(lacking, "GE4", LAN_DHCP) == {
+        "advertise": True,
+        "natDirect": False,
+        "edgeToEdgeEncryption": False,
+        "underlayAccounting": False,
+    }
+
+
+def test_a_port_write_adds_only_the_key_whose_absence_has_no_meaning() -> None:
+    static = Routed(mode="routed", role="wan", addressing="static")
+    assert role_keys_written_over(ABSENT, "GE3", static) == {"natDirect": True}
 
 
 def with_edge510_port(

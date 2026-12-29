@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Final, Literal
 
-from pyvelo.core.json import Json, dig, is_dict, is_list
+from pyvelo.core.json import Json, dig, is_dict, is_list, same_json
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import (
@@ -37,12 +37,12 @@ from pyvelo.manage.model.profile import (
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire import TemplateName
 from pyvelo.wire.routed_rows import (
-    IF_PRESENT_BY_ROLE,
     OVERLAYS,
     ROLES,
     WAN_OVERLAYS,
     PortOverlay,
 )
+from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
 SWITCHED: Final = ("lan", "interfaces")
 ROUTED: Final = ("routedInterfaces",)
@@ -133,11 +133,11 @@ def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
         if mode.role == "lan"
         else WAN_SEGMENT_ID
     )
-    only_if_present = IF_PRESENT_BY_ROLE[mode.role]
+    meant = meanings(row, ROUTED_ROW)
     row |= {
         key: value
         for key, value in ROLE_VALUES[mode.role].items()
-        if key in row or key not in only_if_present
+        if key not in meant or not same_json(meant[key], value)
     }
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[mode.role]

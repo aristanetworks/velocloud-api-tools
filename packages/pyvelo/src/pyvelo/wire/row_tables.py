@@ -98,6 +98,7 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("advertise",), absent=False, reads=MODELED),
     Key(("natDirect",), absent=REQUIRED, reads=MODELED),
     Key(("dnsProxy",), absent=False, reads=False),
+    # The VCO UI shows a routed port's absent pingResponse as on, unlike a VLAN's.
     Key(("pingResponse",), absent=True, reads=True),
     Key(("trusted",), absent=False, reads=False),
     Key(
