@@ -53,7 +53,7 @@ from pyvelo.wire.routed_rows import (
     PortOverlay,
     is_lag,
 )
-from pyvelo.wire.row_tables import ROUTED_ROW
+from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
 
 class _Addressing(TypedDict):
@@ -254,7 +254,7 @@ def read_override(
         return Unrepresentable(f"{label}: the profile has no routed row for this port")
     if reason := take_over_refusal(row):
         return Unrepresentable(f"{label}: {reason}")
-    stated = _stated(label, row, segments)
+    stated = _stated(label, meanings(row, ROUTED_ROW), segments)
     if isinstance(stated, Unrepresentable):
         return stated
     port = built(

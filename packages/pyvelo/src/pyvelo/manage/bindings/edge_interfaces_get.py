@@ -11,6 +11,7 @@ from pyvelo.manage.bindings.base import (
 )
 from pyvelo.manage.bindings.helpers import (
     NOT_YET,
+    as_object,
     expect,
     module_data,
     overrides,
@@ -65,11 +66,12 @@ def read_port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInt
     row = typed(label, raw, _EdgeRouted)
     if isinstance(row, Unrepresentable):
         return row
-    addressing = overrides(label, row["override"]) or row["addressing"]
-    if isinstance(addressing, Unrepresentable):
-        return addressing
-    if problem := unread_key(label, meanings(raw, ROUTED_ROW), _ADDRESSING_KEYS):
+    meant = meanings(raw, ROUTED_ROW)
+    if problem := overrides(label, row["override"]) or unread_key(
+        label, meant, _ADDRESSING_KEYS
+    ):
         return problem
+    addressing = as_object(meant["addressing"])
     if isinstance(made, Routed) and made.addressing == "static":
         return read_address(label, addressing)
     return expect(label, addressing, TYPICAL_ADDRESSING) or EdgeInterface()

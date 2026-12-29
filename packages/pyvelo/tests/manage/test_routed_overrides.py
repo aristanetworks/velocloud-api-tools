@@ -321,7 +321,9 @@ def test_a_take_over_the_model_cannot_state_holds_its_port(
 FILLER_ROWS: Final[dict[str, Changes]] = {
     "stated": {("l2", "losDetection"): False, ("l2", "probeInterval"): "3"},
     "idle": {("l2", "speed"): "1G", ("rpf",): "LOOSE", ("ospf", "area"): 7},
+    "timer": {("multicast", "pimHelloTimerSeconds"): 30},
     "absent": {("pingResponse",): ABSENT, ("trusted",): None, ("multicast",): ABSENT},
+    "no gateway": {("addressing", "gateway"): ABSENT},
 }
 
 
@@ -351,6 +353,21 @@ def test_an_override_without_the_unused_keys_its_profile_row_holds_reads() -> No
     after = in_profile(after, "GE3", lambda row: row["l2"].update(filler))
     found = readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)
     assert found["GE3"] == LAN_STATIC
+
+
+def test_an_override_without_the_dhcp_server_its_profile_row_has_off_reads() -> None:
+    wire, edge = hub()
+    server: Row = {"enabled": False, "leaseTimeSeconds": 7200, "numDhcpAddr": 99}
+    wire = in_profile(wire, "GE3", lambda row: row.update(dhcpServer=server))
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
+    del routed(after, "GE3")["dhcpServer"]
+    found = readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)
+    assert found["GE3"] == LAN_STATIC
+
+
+def test_an_addressed_override_without_a_netmask_is_held() -> None:
+    found = ge3_taken_over({("addressing", "netmask"): ABSENT})
+    assert found == Unrepresentable("port GE3: netmask is None, not 255.255.255.0")
 
 
 def test_an_override_with_loss_detection_on_is_held() -> None:

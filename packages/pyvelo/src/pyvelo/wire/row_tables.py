@@ -204,7 +204,9 @@ def _set_absent(row: dict[str, Json], key: Key) -> None:
 
 
 def _is_idle(row: dict[str, Json], idle: Sequence[Idle]) -> bool:
-    return bool(idle) and all(same_json(dig(row, *i.path), i.value) for i in idle)
+    return bool(idle) and all(
+        same_json(dig(row, *condition.path), condition.value) for condition in idle
+    )
 
 
 def _reset_idle(row: dict[str, Json], key: Key, table: Sequence[Key]) -> None:

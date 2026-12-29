@@ -236,11 +236,12 @@ def unread_key(
     label: str, row: Mapping[str, Json], table: Sequence[Key]
 ) -> Unrepresentable | None:
     """Why *row*, a row's `meanings`, is unreadable: its first key of another value."""
+    whole_row = dict(row)
     for key in table:
         if isinstance(key.reads, Modeled | Unchecked):
             continue
         *parents, last = key.path
-        holder = as_object(dig(dict(row), *parents))
+        holder = as_object(dig(whole_row, *parents))
         if problem := expect(" ".join([label, *parents]), holder, {last: key.reads}):
             return problem
     return None

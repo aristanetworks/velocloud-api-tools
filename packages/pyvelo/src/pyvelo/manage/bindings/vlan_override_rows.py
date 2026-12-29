@@ -38,12 +38,14 @@ from pyvelo.manage.model.edge_vlans import (
     default_pool,
 )
 from pyvelo.manage.model.vlan import Dhcp, DhcpServer, Vlan, VlanSettings
-from pyvelo.wire.row_tables import BLOCK_OFF, VLAN_ROW
+from pyvelo.wire.row_tables import BLOCK_OFF, VLAN_ROW, meanings
 
 OWN_KEYS: Final = ("cidrIp", "cidrPrefix", *DhcpPool.WIRE_KEYS)
 _EDGE_KEYS: Final = (*OWN_KEYS, "fixedIp", "interfaces")
 _FLAGGED: Final[Mapping[str, Json]] = {"dhcp": {}, "ospf": BLOCK_OFF}
 """Each block with an override flag of its own, and what a row without it gets."""
+_SAVE_MARKER: Final = "angularUpdate"
+"""The key a VCO UI save sets to true on a row; it has no effect."""
 _LOCAL_V6_PREFIX: Final = ("v6Detail", "addressing", "cidrPrefix")
 _UI_LOCAL_V6_PREFIX: Final = 64
 """The IPv6 prefix length the VCO UI stores on a new edge-only VLAN row."""
@@ -105,7 +107,7 @@ def taken_over_row(
     if "interfaces" in stored:
         row["interfaces"] = copy_json(stored["interfaces"])
     _flagged(row, on=True)
-    row["angularUpdate"] = True
+    row[_SAVE_MARKER] = True
     return row
 
 
@@ -271,10 +273,10 @@ def unchanged(
 
     A row with `override` true and a child flag false is still an override.
     """
-    as_stored = copy_json(dict(raw))
+    as_stored = meanings(raw, VLAN_ROW)
     for key in _FLAGGED:
         if is_dict(inner := as_stored.get(key)) and inner.get("override") is False:
             inner["override"] = True
     if "interfaces" not in raw:
         expected.pop("interfaces", None)
-    return override_change(label, as_stored, expected, VLAN_ROW)
+    return override_change(label, as_stored, expected, VLAN_ROW, ignored={_SAVE_MARKER})
