@@ -22,20 +22,14 @@ from pyvelo.manage.tokens.messages import (
     unwritten,
 )
 from pyvelo.manage.tokens.saved.file import SavedToken
-from pyvelo.manage.tokens.saved.saving import end_old
 from pyvelo.manage.tokens.vco.calls import (
     CertificateCheck,
     Sender,
     seen_through,
     signed_in,
 )
-from pyvelo.manage.tokens.vco.levels import (
-    Level,
-    is_login_of,
-    level_calls,
-    revoked,
-    token_entry,
-)
+from pyvelo.manage.tokens.vco.levels import Level, is_login_of, level_calls, token_entry
+from pyvelo.manage.tokens.vco.revoking import end_old, revoked
 
 _REVOKE_LIMIT: Final = 5.0
 """How long the revoke of a new token is waited for after Ctrl-C."""

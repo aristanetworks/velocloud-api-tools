@@ -14,6 +14,7 @@ from manage_testing import RpcError
 from pydantic import SecretStr
 from pyvelo.manage.tokens.commands import renew
 from pyvelo.manage.tokens.opening import Opening, opened
+from pyvelo.manage.tokens.saved import choice
 from pyvelo.manage.tokens.saved.file import OwnedToken, VcoTokens
 from pyvelo.manage.tokens.vco import calls, making
 from pyvelo.manage.tokens.vco.making import CreationProgress
@@ -603,7 +604,7 @@ def test_two_renewals_at_once_leave_one_live_token_which_is_in_the_file(
         first.append(ran)
 
     commands.at[CREATE] = held
-    monkeypatch.setattr(renew, "tell_waiting", waiting.set)
+    monkeypatch.setattr(choice, "tell_waiting", waiting.set)
     other = threading.Thread(target=run_first)
     other.start()
     try:

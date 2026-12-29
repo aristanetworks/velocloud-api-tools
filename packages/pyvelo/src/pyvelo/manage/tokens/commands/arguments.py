@@ -13,8 +13,8 @@ from pyvelo.manage.tokens.commands.renew import (
     renew_printed,
     renew_token,
 )
-from pyvelo.manage.tokens.commands.revoke import RevokeOrder, revoke_token
-from pyvelo.manage.tokens.saved.choice import LevelWord
+from pyvelo.manage.tokens.commands.revoke import revoke_token
+from pyvelo.manage.tokens.saved.choice import LevelWord, SavedTokenOrder
 from pyvelo.manage.tokens.saved.file import LONGEST_DAYS
 
 if TYPE_CHECKING:
@@ -209,7 +209,7 @@ def run_token_command(args: argparse.Namespace) -> int:
             return _run_renew(args)
         case "revoke":
             return revoke_token(
-                RevokeOrder(
+                SavedTokenOrder(
                     host=args.host,
                     level=args.level,
                     name=args.name,

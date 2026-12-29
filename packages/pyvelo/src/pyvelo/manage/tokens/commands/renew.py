@@ -36,9 +36,8 @@ from pyvelo.manage.tokens.messages import (
 from pyvelo.manage.tokens.opening import opened
 from pyvelo.manage.tokens.saved.choice import (
     ChosenToken,
-    LevelWord,
-    chosen_again,
-    chosen_token,
+    SavedTokenOrder,
+    chosen_place,
     level_word,
     saved_tokens,
     tokens_of_every_host,
@@ -78,15 +77,11 @@ _SOON_DAYS: Final = 7
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class RenewOrder:
+class RenewOrder(SavedTokenOrder):
     """What the command line of `renew` asks for one saved token."""
 
-    host: str
-    level: LevelWord
-    name: str | None
     days: int | None
     """None for as many as the old token was made for."""
-    trust: str | None
 
 
 def renew_token(order: RenewOrder) -> int:
@@ -185,14 +180,8 @@ async def _make(
 
 
 def _choose_and_renew(order: RenewOrder, progress: CreationProgress) -> None:
-    def choice(host: str, kept: VcoTokens) -> ChosenToken:
-        return chosen_token(host, kept, order.level, order.name)
-
-    host, path, certificate, kept = opened(order.host, trust=order.trust, check=choice)
-    first = choice(host, kept)
-    with changing_tokens(path, waiting=tell_waiting) as file:
-        chosen = chosen_again(file.tokens.kept_for(host), first)
-        _renew_saved(Place(file, host, certificate), chosen, order.days, progress)
+    with chosen_place(order) as (place, chosen):
+        _renew_saved(place, chosen, order.days, progress)
 
 
 def _renew_saved(
@@ -220,7 +209,7 @@ def _renew_saved(
         "or save one made in the VCO's web interface with:\n"
         f"{to_copy(f'token add {shlex.quote(host)} --replace')}"
     )
-    named = f"the token for {chosen.who} on {host}"
+    named = chosen.named(host)
     old = _OldToken(
         host=host,
         certificate=place.certificate,
@@ -330,7 +319,7 @@ class _Expiring(NamedTuple):
 
     @property
     def named(self) -> str:
-        return f"the token for {self.chosen.who} on {printable(self.host)}"
+        return self.chosen.named(self.host)
 
 
 def _told_renewal(expiring: _Expiring, all_: Progress) -> int:

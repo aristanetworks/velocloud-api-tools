@@ -1,7 +1,6 @@
 """`token revoke`: end a saved API token in the VCO and take it out of the file."""
 
 import asyncio
-from dataclasses import dataclass
 from typing import Final
 
 from pyvelo.manage.exit_codes import NOT_DONE
@@ -13,54 +12,27 @@ from pyvelo.manage.tokens.endings import (
     telling_when_stopped,
 )
 from pyvelo.manage.tokens.messages import CommandEndedError, refusal
-from pyvelo.manage.tokens.opening import opened
-from pyvelo.manage.tokens.saved.choice import (
-    ChosenToken,
-    LevelWord,
-    chosen_again,
-    chosen_token,
-)
-from pyvelo.manage.tokens.saved.file import TokenFileError, VcoTokens, changing_tokens
-from pyvelo.manage.tokens.saved.saving import Place, save_kept, tell_waiting
+from pyvelo.manage.tokens.saved.choice import ChosenToken, SavedTokenOrder, chosen_place
+from pyvelo.manage.tokens.saved.file import TokenFileError
+from pyvelo.manage.tokens.saved.saving import Place, save_kept
 from pyvelo.manage.tokens.vco.calls import seen_through
-from pyvelo.manage.tokens.vco.levels import (
-    Revocation,
-    Revoking,
-    revoked_by_itself,
-    saved_token,
-    with_token,
-)
+from pyvelo.manage.tokens.vco.levels import saved_token, with_token
+from pyvelo.manage.tokens.vco.revoking import Revocation, Revoking, revoked_by_itself
 
 _NOT_REVOKED: Final = "the token was not revoked"
 _MAY_BE_REVOKED: Final = "the token may be revoked: run the command again"
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RevokeOrder:
-    """What the command line of `revoke` asks for."""
-
-    host: str
-    level: LevelWord
-    name: str | None
-    trust: str | None
-
-
-def revoke_token(order: RevokeOrder) -> int:
+def revoke_token(order: SavedTokenOrder) -> int:
     """Revoke a saved token as *order* asks, and tell how it ended; the exit status."""
     progress = Progress(nothing="nothing was sent")
     return carried_out(lambda: _choose_and_end(order, progress), progress)
 
 
-def _choose_and_end(order: RevokeOrder, progress: Progress) -> None:
-    def choice(host: str, kept: VcoTokens) -> ChosenToken:
-        return chosen_token(host, kept, order.level, order.name)
-
-    host, path, certificate, kept = opened(order.host, trust=order.trust, check=choice)
-    first = choice(host, kept)
-    with changing_tokens(path, waiting=tell_waiting) as file:
-        chosen = chosen_again(file.tokens.kept_for(host), first)
-        # The lock is taken outside: waiting for it inside would hold off Ctrl-C.
-        asyncio.run(_end(Place(file, host, certificate), chosen, progress))
+def _choose_and_end(order: SavedTokenOrder, progress: Progress) -> None:
+    # The lock is taken outside: waiting for it inside would hold off Ctrl-C.
+    with chosen_place(order) as (place, chosen):
+        asyncio.run(_end(place, chosen, progress))
 
 
 async def _end(place: Place, chosen: ChosenToken, progress: Progress) -> None:
@@ -109,7 +81,7 @@ def _remove(
     """Take the *chosen* token, which does not work any more, out of the file."""
     file, host, certificate = place
     level, token = chosen.level, chosen.token
-    named = f"the token for {chosen.who} on {host}"
+    named = chosen.named(host)
     if was_dead:
         removed = f"{named} did not work any more; it is removed"
         ended = "the token does not work any more"

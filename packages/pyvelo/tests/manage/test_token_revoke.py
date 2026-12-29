@@ -6,7 +6,7 @@ from typing import Final
 import pytest
 from manage_testing import RpcError
 from pydantic import SecretStr
-from pyvelo.manage.tokens.commands import revoke
+from pyvelo.manage.tokens.saved import choice
 from pyvelo.manage.tokens.saved.file import VcoTokens
 from pyvelo.manage.tokens.vco import calls
 from tls_support import LIMIT, Certificates, tls_server
@@ -570,7 +570,7 @@ def test_the_entry_is_chosen_again_under_the_lock(
     def replaced() -> None:
         saved.append(commands.save_old("msp"))
 
-    with when_the_lock_is_waited_for(commands, monkeypatch, revoke, replaced):
+    with when_the_lock_is_waited_for(commands, monkeypatch, choice, replaced):
         ran = commands.revoke("msp")
     assert ran == (0, revoked(commands, "msp"), "")
     (new,) = saved
@@ -590,7 +590,7 @@ def test_an_entry_that_is_gone_under_the_lock_is_refused(
         moved = kept.msps[MSP_ID] if by_other else None
         commands.keep(VcoTokens().with_owned("msps", OTHER_ID, moved))
 
-    with when_the_lock_is_waited_for(commands, monkeypatch, revoke, removed):
+    with when_the_lock_is_waited_for(commands, monkeypatch, choice, removed):
         ran = commands.revoke("msp")
     told = "refused: the saved tokens changed meanwhile: run the command again\n"
     assert ran == (3, told, "")
@@ -607,7 +607,7 @@ def test_a_token_that_is_added_meanwhile_changes_no_choice(
     def another() -> None:
         added.append(save_other_msp(commands, "Other"))
 
-    with when_the_lock_is_waited_for(commands, monkeypatch, revoke, another):
+    with when_the_lock_is_waited_for(commands, monkeypatch, choice, another):
         ran = commands.revoke("msp")
     assert ran == (0, revoked(commands, "msp"), "")
     assert commands.live == added
@@ -619,7 +619,7 @@ def test_ctrl_c_before_the_revoke_sends_nothing(
 ) -> None:
     token = commands.save_old("operator")
     before = commands.path.read_bytes()
-    with when_the_lock_is_waited_for(commands, monkeypatch, revoke, interrupt):
+    with when_the_lock_is_waited_for(commands, monkeypatch, choice, interrupt):
         ran = commands.revoke("operator")
     assert ran == (130, "", "stopped: nothing was sent\n")
     assert commands.path.read_bytes() == before

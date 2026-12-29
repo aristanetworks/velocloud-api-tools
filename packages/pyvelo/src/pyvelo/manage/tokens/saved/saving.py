@@ -1,4 +1,4 @@
-"""How the commands that save a token save it, end the old one, and tell how it went."""
+"""How the commands that save a token save it, and tell how that went."""
 
 from collections.abc import Callable
 from typing import Final, NamedTuple
@@ -14,14 +14,7 @@ from pyvelo.manage.tokens.saved.file import (
     TokenFileError,
     VcoTokens,
 )
-from pyvelo.manage.tokens.vco.calls import CertificateCheck
-from pyvelo.manage.tokens.vco.levels import (
-    Level,
-    revoked_by_itself,
-    saved_token,
-    who_has,
-    with_token,
-)
+from pyvelo.manage.tokens.vco.levels import Level, saved_token, token_of, with_token
 
 CHANGED_MEANWHILE: Final = "the saved tokens changed meanwhile: run the command again"
 
@@ -36,7 +29,7 @@ def refuse_second(host: str, level: Level, kept: VcoTokens, *, replace: bool) ->
     saved = saved_token(kept, level)
     if saved is not None and not replace:
         raise refusal(
-            f"a token for {who_has(level, saved.user)} on {host} is saved already; to"
+            f"a {token_of(level, saved.user, host)} is saved already; to"
             " revoke it and save a new one, run the command again with --replace"
         )
 
@@ -45,8 +38,8 @@ def described(
     host: str, level: Level, token: SavedToken, *, by_id: bool = False
 ) -> str:
     """*token* as the line about it names it, up to its last day."""
-    who = who_has(level, token.user, by_id=by_id)
-    return f"token for {who} on {host}, valid until {token.expires.date()}"
+    named = token_of(level, token.user, host, by_id=by_id)
+    return f"{named}, valid until {token.expires.date()}"
 
 
 class Place(NamedTuple):
@@ -133,20 +126,3 @@ def save_kept(
         raise
     if failure is not None:
         raise CommandEndedError(NOT_DONE if in_place else 1, str(failure))
-
-
-async def end_old(
-    host: str,
-    level: Level,
-    old: SavedToken,
-    progress: Progress,
-    *,
-    verify: CertificateCheck,
-) -> None:
-    """Let the token that was replaced revoke itself; *progress* keeps how that went."""
-    revocation = await revoked_by_itself(host, level, old, verify=verify)
-    progress.not_revoked = revocation.failure
-    if revocation.failure is None:
-        progress.replaced = None
-        progress.ended = old
-        progress.ended_before = revocation.was_dead

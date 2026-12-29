@@ -20,7 +20,6 @@ from pyvelo.manage.tokens.saved.file import changing_tokens
 from pyvelo.manage.tokens.saved.saving import (
     Place,
     described,
-    end_old,
     refuse_second,
     save_token,
     tell_waiting,
@@ -33,6 +32,7 @@ from pyvelo.manage.tokens.vco.identity import (
     same_token,
 )
 from pyvelo.manage.tokens.vco.levels import saved_token, token_entry
+from pyvelo.manage.tokens.vco.revoking import end_old
 
 _INCOMPLETE: Final = (
     "this is not a complete API token; copy it again from the VCO's web interface"
