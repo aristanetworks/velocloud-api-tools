@@ -128,7 +128,7 @@ async def test_a_write_the_model_refuses_has_no_plan_time_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     context = await spoke_context()
-    monkeypatch.setattr("pyvelo.manage.execute_write.written", _refused)
+    monkeypatch.setattr("pyvelo.manage.merged_values.written", _refused)
     with pytest.raises(ValidationError):
         _refused(new=False)
     assert put_data(spoke_write(context), context.snapshot, context) is None

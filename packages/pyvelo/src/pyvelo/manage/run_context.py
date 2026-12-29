@@ -16,6 +16,7 @@ from pyvelo.manage.compliance import (
 from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.drift_report import guard_reason
 from pyvelo.manage.execute_context import Context, PendingRename
+from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.identity import followed
 from pyvelo.manage.load import Documents
@@ -84,6 +85,7 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
     steps: Sequence[Step],
     version: Callable[[], str],
     renaming: dict[ResourceKey, PendingRename],
+    released: Mapping[ResourceKey, frozenset[FieldPath]],
     observations: Seen | None = None,
     complete: bool = False,
 ) -> Prepared:
@@ -117,6 +119,7 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
         decisions=decided,
         fill=fill,
         renaming=renaming,
+        released=released,
     )
     return Prepared(
         context, compliance(snapshot.release, decided, lacking, holds, fill=fill)

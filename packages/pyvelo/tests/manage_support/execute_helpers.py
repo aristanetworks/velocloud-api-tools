@@ -92,6 +92,7 @@ async def context_for(fake: FakeVco, docs: Documents, store: Store) -> Context:
         steps=steps,
         version=lambda: "v",
         renaming=renaming,
+        released={},
     ).context
 
 

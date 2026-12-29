@@ -1,6 +1,5 @@
 """A module write built from the fetched reading, and whether it changes the module."""
 
-from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
@@ -23,10 +22,11 @@ from pyvelo.manage.bindings.put_helpers import with_module
 from pyvelo.manage.bindings.unreadable_rules import stored_rules, without_rules
 from pyvelo.manage.compliance import PutModule
 from pyvelo.manage.execute_context import Context, new_resources
-from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
+from pyvelo.manage.flatten import FieldPath, flatten, under
 from pyvelo.manage.identity import wire_of
+from pyvelo.manage.merged_values import merged_value, released_by
 from pyvelo.manage.model import Edge, Profile, ResourceKey
-from pyvelo.manage.overlay import binding_fields, written
+from pyvelo.manage.overlay import binding_fields
 from pyvelo.manage.read import observed_flat, read_edge_view, read_profile
 from pyvelo.manage.snapshot import (
     EdgeWire,
@@ -92,13 +92,6 @@ class _Creation(NamedTuple):
     """The names the creation write resolved, to read the written profile back."""
 
 
-def _released(held: Iterable[FieldPath], step: Write) -> frozenset[FieldPath]:
-    """The held paths *step* writes: only a held unit rolled back is planned so."""
-    return frozenset(
-        h for h in held if any(starts_with(c.path, h) for c in step.changes)
-    )
-
-
 def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
     key, source = step.resource, step.source
     read = _wire(fetched, key)
@@ -113,15 +106,12 @@ def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
     else:
         lan = None
         reading = read_profile(read, ctx.names, filed_as=key.name)
-    released = _released(reading.held, step)
+    released = released_by(step, reading.held)
     if newly := released - context.released.get(key, frozenset()):
         told = "; ".join(reading.held[path] for path in sorted(newly))
         raise PutError(f"{key.label} can no longer be read as planned: {told}")
     ctx = replace(ctx, released=released)
-    new = key in new_resources(context)
-    built = written(
-        reading.value, context.desired[key], step, new=new, held=reading.held
-    )
+    built = merged_value(step, reading, context, new=key in new_resources(context))
     if not isinstance(built, Profile | Edge):
         raise PutError(f"{key.label} has no module writes")
     return _Put(
