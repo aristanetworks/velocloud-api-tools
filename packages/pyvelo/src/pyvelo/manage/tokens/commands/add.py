@@ -18,7 +18,12 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.token_owner import ApiTokenDetails, token_uuid
 from pyvelo.manage.tokens.asked_secrets import API_TOKEN, asked_secret
 from pyvelo.manage.tokens.certificate import checking
-from pyvelo.manage.tokens.endings import Progress, carried_out, telling_when_stopped
+from pyvelo.manage.tokens.endings import (
+    AWAITED_REVOKE,
+    Progress,
+    carried_out,
+    telling_when_stopped,
+)
 from pyvelo.manage.tokens.messages import refusal, told
 from pyvelo.manage.tokens.opening import opened
 from pyvelo.manage.tokens.saved.file import LONGEST_DAYS, changing_tokens
@@ -97,7 +102,7 @@ async def _add(
         if old is not None:
             await telling_when_stopped(
                 seen_through(end_old(host, level, old, progress, verify=verify)),
-                "waiting for the answer to the revoke, which can take 5 seconds",
+                AWAITED_REVOKE,
             )
 
 

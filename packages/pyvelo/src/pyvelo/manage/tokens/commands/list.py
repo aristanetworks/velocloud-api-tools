@@ -14,6 +14,7 @@ from pyvelo.manage.tokens.saved.file import (
     read_tokens,
     tokens_path,
 )
+from pyvelo.manage.tokens.vco.levels import by_name
 
 
 def list_tokens() -> int:
@@ -52,9 +53,7 @@ def _by_level(kept: VcoTokens) -> Iterator[tuple[str, SavedToken]]:
         yield "operator", kept.operator
     for level, tokens in (("MSP", kept.msps), ("enterprise", kept.enterprises)):
         times = Counter(token.name for token in tokens.values())
-        for owner_id, token in sorted(
-            tokens.items(), key=lambda item: (item[1].name.casefold(), item[0])
-        ):
+        for owner_id, token in by_name(tokens):
             by_id = f" (ID {owner_id})" if times[token.name] > 1 else ""
             yield f"{level} {printable(token.name)}{by_id}", token
 

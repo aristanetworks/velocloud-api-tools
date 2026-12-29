@@ -132,19 +132,23 @@ class Commands:
     def create(
         self, *words: str, level: LevelName = "operator", trust: str | None = None
     ) -> Ran:
-        accepted = self.trusted if trust is None else trust
         return self.run(
             *("create", self.host, "--username", LEVELS[level].username),
             *(["--operator"] if level == "operator" else []),
-            *(["--trust-certificate", accepted] if accepted else []),
+            *self._trusting(trust),
             *words,
         )
 
     def add(self, token: str, *words: str, trust: str | None = None) -> Ran:
         self.typed = token
+        return self.run("add", self.host, *self._trusting(trust), *words)
+
+    def revoke(self, level: LevelName, *words: str, trust: str | None = None) -> Ran:
+        return self.run("revoke", self.host, level, *words, *self._trusting(trust))
+
+    def _trusting(self, trust: str | None) -> list[str]:
         accepted = self.trusted if trust is None else trust
-        trusting = ["--trust-certificate", accepted] if accepted else []
-        return self.run("add", self.host, *trusting, *words)
+        return ["--trust-certificate", accepted] if accepted else []
 
     def process(self, redirected: str, *words: str, before: str = "") -> Ran:
         return self.command(
@@ -309,7 +313,7 @@ def cannot_save(_descriptor: int) -> None:
 
 
 def folders_cannot_be_synced(
-    commands: Commands, monkeypatch: pytest.MonkeyPatch
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, at: str = OPERATOR_READ
 ) -> None:
     sync = os.fsync
 
@@ -318,7 +322,7 @@ def folders_cannot_be_synced(
             raise OSError(errno.EIO, "Input/output error")
         sync(descriptor)
 
-    commands.at[OPERATOR_READ] = lambda: monkeypatch.setattr(os, "fsync", folders_fail)
+    commands.at[at] = lambda: monkeypatch.setattr(os, "fsync", folders_fail)
 
 
 CLOSED_OUTPUT: Final = ">&-"

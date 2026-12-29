@@ -29,7 +29,7 @@ def opened(
     *,
     trust: str | None,
     changes: bool = True,
-    check: Callable[[str, VcoTokens], None] | None = None,
+    check: Callable[[str, VcoTokens], object] | None = None,
 ) -> Opening:
     """The opening steps for *host* as typed: the tokens file, then the certificate.
 

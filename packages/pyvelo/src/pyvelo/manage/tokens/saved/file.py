@@ -190,16 +190,17 @@ def read_tokens(path: Path) -> TokenFile:
 class OpenTokenFile:
     """The tokens file while no other command can change it."""
 
+    path: Path
     tokens: TokenFile
 
-    def __init__(self, file: Path, tokens: TokenFile) -> None:
-        """Hold what *file* has now."""
-        self._file = file
+    def __init__(self, path: Path, tokens: TokenFile) -> None:
+        """Hold what *path*, which is no link, has now."""
+        self.path = path
         self.tokens = tokens
 
     def read_again(self) -> None:
-        """Take what the file has now, for when a save was interrupted."""
-        self.tokens = read_tokens(self._file)
+        """Take what the file has now: a save was interrupted, or time has passed."""
+        self.tokens = read_tokens(self.path)
 
     def save(self, tokens: TokenFile) -> None:
         """Replace the file with *tokens*, whole or not at all.
@@ -214,17 +215,17 @@ class OpenTokenFile:
         )
         # A copied entry was never validated, and a file that cannot be read back
         # would lose every token in it.
-        saved = _parsed(content.encode(), self._file)
+        saved = _parsed(content.encode(), self.path)
         try:
-            write_file(self._file, content)
+            write_file(self.path, content)
         except UnsyncedError as error:
             self.tokens = saved
             raise TokenFileError(
-                f"{self._file}: was replaced, but may not survive a power loss:"
+                f"{self.path}: was replaced, but may not survive a power loss:"
                 f" {error.strerror}"
             ) from error
         except OSError as error:
-            raise _failed(self._file, "saved", error) from error
+            raise _failed(self.path, "saved", error) from error
         self.tokens = saved
 
 

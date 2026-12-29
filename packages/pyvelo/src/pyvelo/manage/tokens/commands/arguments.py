@@ -1,11 +1,14 @@
 """The commands `python -m pyvelo.manage token …`, for the user's VCO API tokens."""
 
 import argparse
+from typing import get_args
 
 from pyvelo.manage.command_line import CommandParser, SecretiveParser
 from pyvelo.manage.tokens.commands.add import AddOrder, add_token
 from pyvelo.manage.tokens.commands.create import CreateOrder, create_token
 from pyvelo.manage.tokens.commands.list import list_tokens
+from pyvelo.manage.tokens.commands.revoke import RevokeOrder, revoke_token
+from pyvelo.manage.tokens.saved.choice import LevelWord
 from pyvelo.manage.tokens.saved.file import LONGEST_DAYS
 
 
@@ -46,6 +49,13 @@ def add_token_commands(parser: CommandParser) -> None:
         )
     )
     _ = commands.add_parser("list", help="show which API tokens are saved")
+    _revoke_arguments(
+        commands.add_parser(
+            "revoke",
+            help="end a saved API token in the VCO and take it out of the file",
+            allow_abbrev=False,
+        )
+    )
 
 
 def _create_arguments(create: CommandParser) -> None:
@@ -83,6 +93,20 @@ def _add_arguments(add: CommandParser) -> None:
     )
     _replace_option(add)
     _trust_option(add)
+
+
+def _revoke_arguments(revoke: CommandParser) -> None:
+    _host_argument(revoke)
+    revoke.add_argument(
+        "level", choices=get_args(LevelWord.__value__), help="whose token it is"
+    )
+    revoke.add_argument(
+        "name",
+        metavar="NAME",
+        nargs="?",
+        help="the MSP's or enterprise's name or ID, if more than one has a token",
+    )
+    _trust_option(revoke)
 
 
 def _host_argument(parser: CommandParser) -> None:
@@ -128,6 +152,15 @@ def run_token_command(args: argparse.Namespace) -> int:
                     host=args.host,
                     token_stdin=args.token_stdin,
                     replace=args.replace,
+                    trust=args.trust_certificate,
+                )
+            )
+        case "revoke":
+            return revoke_token(
+                RevokeOrder(
+                    host=args.host,
+                    level=args.level,
+                    name=args.name,
                     trust=args.trust_certificate,
                 )
             )

@@ -4,6 +4,7 @@ import asyncio
 import signal
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from typing import Final
 
 from pyvelo.manage.ending_signals import ending_like_ctrl_c
 from pyvelo.manage.exit_codes import NOT_DONE, STOPPED
@@ -29,6 +30,8 @@ class Progress:
     unsaved: str | None = None
     """What is told beside a failure, as long as nothing was saved."""
     result: str | None = None
+    status: int = 0
+    """The exit status when no error ends the command."""
     replaced: SavedToken | None = None
     """An old token that is out of the file and may still work."""
     ended: SavedToken | None = None
@@ -102,6 +105,7 @@ def _told_end(work: Callable[[], None], progress: Progress, *, only_notes: bool)
     status, lines = 0, list[str]()
     try:
         work()
+        status = progress.status
     except CommandEndedError as ended:
         status, lines = ended.status, [str(ended)]
     except (LoginRefused, TokenFileError) as error:
@@ -118,6 +122,10 @@ def _told_end(work: Callable[[], None], progress: Progress, *, only_notes: bool)
     if lines:
         tell("".join(f"{line}\n" for line in lines))
     return status
+
+
+AWAITED_REVOKE: Final = "waiting for the answer to the revoke, which can take 5 seconds"
+"""What Ctrl-C waits for while a token revokes itself."""
 
 
 async def telling_when_stopped(

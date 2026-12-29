@@ -1,6 +1,6 @@
 """What differs between the tokens of an operator, an MSP and an enterprise."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -166,17 +166,22 @@ def saved_token(kept: VcoTokens, level: Level) -> SavedToken | None:
             return kept.enterprises.get(level.owner_id)
 
 
-def with_token(kept: VcoTokens, level: Level, token: SavedToken) -> VcoTokens:
-    """*kept* with *token* as the one of *level*.
+def by_name(tokens: Mapping[int, OwnedToken]) -> list[tuple[int, OwnedToken]]:
+    """*tokens* with the IDs of their MSPs or enterprises, in the order of the names."""
+    return sorted(tokens.items(), key=lambda item: (item[1].name.casefold(), item[0]))
+
+
+def with_token(kept: VcoTokens, level: Level, token: SavedToken | None) -> VcoTokens:
+    """*kept* with *token* as the one of *level*, or with none.
 
     Raises `TypeError` for the token of an operator at another level, and the reverse.
     """
     match level, token:
-        case MspLevel(), OwnedToken():
+        case MspLevel(), OwnedToken() | None:
             return kept.with_owned("msps", level.owner_id, token)
-        case EnterpriseLevel(), OwnedToken():
+        case EnterpriseLevel(), OwnedToken() | None:
             return kept.with_owned("enterprises", level.owner_id, token)
-        case OperatorLevel(), SavedToken() if not isinstance(token, OwnedToken):
+        case OperatorLevel(), SavedToken() | None if not isinstance(token, OwnedToken):
             return kept.with_operator(token)
         case _:
             raise TypeError(f"{type(level).__name__} has no {type(token).__name__}")
@@ -253,6 +258,8 @@ class Revocation(NamedTuple):
 
     failure: str | None = None
     """Why the token may still work, or None when it does not."""
+    refused: bool = False
+    """Whether that is a refusal, so that nothing changed."""
     was_dead: bool = False
     """Whether it did not work before either."""
 
@@ -265,11 +272,11 @@ async def revoked(sender: Sender, level: Level, token_id: int) -> Revocation:
     try:
         answer = await level_calls(level).revoke(sender, ApiTokenId(id_=token_id))
     except VCO_FAILURES as error:
-        if isinstance(error, VcoOperationError) and (
-            is_dead_token(error) or is_revoke_of_ended_token(error)
-        ):
+        if not isinstance(error, VcoOperationError):
+            return Revocation(told(error))
+        if is_dead_token(error) or is_revoke_of_ended_token(error):
             return Revocation(was_dead=True)
-        return Revocation(told(error))
+        return Revocation(told(error), refused=True)
     if answer.error or answer.rows != 1:
         return Revocation(
             printable(answer.error) if answer.error else "the VCO did not confirm it"
@@ -294,7 +301,7 @@ async def revoked_by_itself(
         ) as sender:
             return await revoked(sender, level, token.token_id)
     except VcoCredentialsError as error:
-        return Revocation(told(error))
+        return Revocation(told(error), refused=True)
 
 
 def token_entry(

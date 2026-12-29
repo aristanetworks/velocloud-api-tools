@@ -1,5 +1,6 @@
 """How the commands that save a token save it, end the old one, and tell how it went."""
 
+from collections.abc import Callable
 from typing import NamedTuple
 
 from pyvelo.manage.exit_codes import NOT_DONE
@@ -65,8 +66,29 @@ def save_token(
     """
     file, host, certificate = place
     kept = with_token(file.tokens.kept_for(host), level, token)
-    kept = kept.model_copy(update={"certificate": certificate})
     result = f"saved {described(host, level, token)}"
+    save_kept(
+        file,
+        host,
+        kept.model_copy(update={"certificate": certificate}),
+        done=lambda: progress.done(result, old),
+        unknown=lambda: progress.may_be_saved(old),
+    )
+
+
+def save_kept(
+    file: OpenTokenFile,
+    host: str,
+    kept: VcoTokens,
+    *,
+    done: Callable[[], None],
+    unknown: Callable[[], None],
+) -> None:
+    """Save *kept* for *host*; calls *done* once the file has it.
+
+    Calls *unknown* when Ctrl-C leaves that open. Raises `CommandEndedError` when the
+    save failed: with `NOT_DONE` if the file has *kept* all the same.
+    """
     before = file.tokens
     failure = None
     try:
@@ -78,16 +100,16 @@ def save_token(
         # tell: the token can have been in the file before.
         in_place = file.tokens is not before
         if in_place:
-            progress.done(result, old)
+            done()
     except KeyboardInterrupt:
         # A second Ctrl-C stops the save anywhere; the first one only asks to stop.
         try:
             file.read_again()
         except (TokenFileError, KeyboardInterrupt):
-            progress.may_be_saved(old)
+            unknown()
         else:
             if file.tokens.kept_for(host) == kept:
-                progress.done(result, old)
+                done()
         raise
     if failure is not None:
         raise CommandEndedError(NOT_DONE if in_place else 1, str(failure))
