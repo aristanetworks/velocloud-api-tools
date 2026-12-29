@@ -5,14 +5,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.manage.problems import DocumentError
-from pyvelo.manage.yaml import dump_yaml, load_yaml
+from pyvelo.manage.yaml import Dumped, dump_yaml, load_yaml
 
 FILE: Final = PurePosixPath("a.yaml")
 TEXTS: Final = st.text() | st.text(alphabet="01eoxE.+-: #'\"\n\r\t\x85\u2028~yn")
 
 
-@given(st.dictionaries(TEXTS | st.integers(), TEXTS, min_size=1))
-def test_what_is_dumped_is_loaded_exactly(document: dict[str | int, str]) -> None:
+@given(st.dictionaries(TEXTS, TEXTS) | st.dictionaries(st.integers(), TEXTS))
+def test_what_is_dumped_is_loaded_exactly(document: Dumped) -> None:
     assert load_yaml(dump_yaml({"a": document}), FILE) == {"a": document}
 
 

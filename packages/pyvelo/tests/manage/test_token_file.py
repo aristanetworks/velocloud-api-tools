@@ -1,5 +1,6 @@
 import errno
 import os
+import pwd
 import stat
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pyvelo.manage.token_file import (
     TokenFileError,
     VcoTokens,
     changing_tokens,
+    prove_changeable,
     read_tokens,
     tokens_path,
 )
@@ -157,6 +159,19 @@ def test_the_file_is_in_the_users_configuration_folder(
     )
 
 
+def test_a_user_without_a_home_folder_is_told_what_to_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unknown(_user: int) -> None:
+        raise KeyError
+
+    monkeypatch.delenv("HOME")
+    monkeypatch.setattr(pwd, "getpwuid", unknown)
+    with pytest.raises(TokenFileError, match="XDG_CONFIG_HOME"):
+        _ = tokens_path({})
+    assert tokens_path({"XDG_CONFIG_HOME": "/etc/pat"}).is_absolute()
+
+
 def test_a_missing_file_is_an_empty_one(path: Path) -> None:
     assert read_tokens(path) == TokenFile()
     assert not path.parent.exists()
@@ -166,6 +181,7 @@ def test_a_missing_file_is_an_empty_one(path: Path) -> None:
 def test_a_new_file_and_folder_are_private(path: Path, mask: int) -> None:
     with umask(mask):
         save(path)
+    assert mode(path.parent.parent) == 0o700
     assert mode(path.parent) == 0o700
     assert mode(path) == 0o600
     assert mode(path.with_name("tokens.lock")) == 0o600
@@ -312,6 +328,27 @@ def test_an_entry_the_file_could_not_give_back_is_not_saved(path: Path) -> None:
             "vcos, entry 1, operator: ",
             id="an empty value",
         ),
+        *(
+            pytest.param(
+                f"vcos:\n  a:\n    operator:\n      token: !!{tag} {SECRET}\n",
+                "line 4: ",
+                id=f"a token tagged {tag}",
+            )
+            for tag in ("int", "float", "timestamp", "binary", "set", "other")
+        ),
+        pytest.param(f"vcos: {{}}\na: {'1' * 5000}\n", "line 2: ", id="5000 digits"),
+        pytest.param(f"vcos:\n  {'[' * 3000}", "line 2: ", id="3000 brackets"),
+        pytest.param(
+            f'vcos: {{}}\n{SECRET}: "\\UFFFFFFFF"\n', "line 2: ", id="no character"
+        ),
+        *(
+            pytest.param(
+                SAVED_TEXT.replace("2027-01-28T12:30:15+00:00", moment, 1),
+                "vcos, entry 1, operator, expires: ",
+                id=f"expires {moment}",
+            )
+            for moment in ("9999-12-31T23:59:59-05:00", "0001-01-01T00:00:00+05:00")
+        ),
         pytest.param(SECRET, "", id="the token alone"),
         pytest.param("", "empty", id="an empty file"),
     ],
@@ -356,6 +393,37 @@ def test_a_full_disk_leaves_the_old_file_whole(
     assert {p.name for p in path.parent.iterdir()} == {"tokens.yaml", "tokens.lock"}
 
 
+def test_a_replaced_file_that_may_not_last_is_reported_and_kept(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save(path, TokenFile())
+    sync = os.fsync
+
+    def folders_fail(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EIO, "Input/output error")
+        sync(descriptor)
+
+    with changing_tokens(path) as opened:
+        monkeypatch.setattr(os, "fsync", folders_fail)
+        with pytest.raises(TokenFileError, match=r"replaced.*power loss"):
+            opened.save(SAVED)
+        assert opened.tokens == SAVED
+    assert path.read_text(encoding="utf-8") == SAVED_TEXT
+
+
+def test_a_file_is_proved_changeable_while_another_command_holds_it(
+    path: Path,
+) -> None:
+    prove_changeable(path)
+    assert (mode(path.parent), [*path.parent.iterdir()]) == (0o700, [])
+    with changing_tokens(path):
+        prove_changeable(path)
+    path.parent.chmod(0o720)
+    with pytest.raises(TokenFileError, match="chmod go-w"):
+        prove_changeable(path)
+
+
 @needs_permissions
 @pytest.mark.parametrize("there", [True, False], ids=["with a file", "new"])
 def test_a_folder_that_cannot_be_written_is_found_before_anything_else(
@@ -374,6 +442,8 @@ def test_a_folder_that_cannot_be_written_is_found_before_anything_else(
             changing_tokens(path),
         ):
             pytest.fail("the file was opened")
+        with pytest.raises(TokenFileError, match="Permission denied"):
+            prove_changeable(path)
         assert (read_tokens(path) == SAVED) is there
     finally:
         folder.chmod(0o700)

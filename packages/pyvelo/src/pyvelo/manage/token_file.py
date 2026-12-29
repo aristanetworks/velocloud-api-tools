@@ -21,9 +21,10 @@ from pydantic import (
     SerializationInfo,
     ValidationError,
 )
+from pydantic_core import PydanticCustomError
 
 from pyvelo.core.json import Json, is_dict
-from pyvelo.manage.durable_folders import make_folder, sync_folder, write_file
+from pyvelo.manage.durable_folders import UnsyncedError, make_folder, write_file
 from pyvelo.manage.file_lock import LocksUnsupportedError, locked
 from pyvelo.manage.load import empty_values
 from pyvelo.manage.problems import DocumentError
@@ -41,7 +42,12 @@ def _token_text(token: SecretStr, info: SerializationInfo) -> str:
 
 
 def _utc_second(moment: datetime) -> datetime:
-    return moment.astimezone(UTC).replace(microsecond=0)
+    try:
+        return moment.astimezone(UTC).replace(microsecond=0)
+    except OverflowError as error:
+        raise PydanticCustomError(
+            "time_out_of_range", "The time in UTC is before year 1 or after year 9999"
+        ) from error
 
 
 type _Moment = Annotated[
@@ -139,9 +145,16 @@ class TokenFileError(Exception):
 
 def tokens_path(environ: Mapping[str, str]) -> Path:
     """Where the user's tokens file is, whether or not it exists."""
-    configured = Path(environ.get("XDG_CONFIG_HOME", ""))
+    folder = Path(environ.get("XDG_CONFIG_HOME", ""))
     # The XDG specification has a relative path ignored.
-    folder = configured if configured.is_absolute() else Path.home() / ".config"
+    if not folder.is_absolute():
+        try:
+            folder = Path.home() / ".config"
+        except RuntimeError as error:
+            raise TokenFileError(
+                "no home folder is known for the tokens file; set XDG_CONFIG_HOME"
+                " to the absolute path of a folder"
+            ) from error
     return folder / "pyvelo/tokens.yaml"
 
 
@@ -152,8 +165,7 @@ def read_tokens(path: Path) -> TokenFile:
     """
     file = path.resolve()
     try:
-        for folder in (path.parent, file.parent):
-            _refuse_shared_folder(folder)
+        _refuse_shared_folders(path)
         with file.open("rb") as stream:
             if os.fstat(stream.fileno()).st_mode & _OTHERS_ANY:
                 raise TokenFileError(
@@ -164,7 +176,7 @@ def read_tokens(path: Path) -> TokenFile:
     except FileNotFoundError:
         return TokenFile()
     except OSError as error:
-        raise TokenFileError(f"{file}: cannot be read: {error.strerror}") from error
+        raise _failed(file, "read", error) from error
     return _parsed(content, file)
 
 
@@ -180,7 +192,11 @@ class OpenTokenFile:
         self.tokens = tokens
 
     def save(self, tokens: TokenFile) -> None:
-        """Replace the file with *tokens*, whole or not at all."""
+        """Replace the file with *tokens*, whole or not at all.
+
+        Raises `TokenFileError`; `tokens` then tells which of the two the file has.
+        It can be the new one, when only a power loss could still undo it.
+        """
         content = dump_yaml(
             tokens.model_dump(
                 exclude_defaults=True, context=_FOR_THE_FILE, warnings=False
@@ -191,11 +207,30 @@ class OpenTokenFile:
         saved = _parsed(content.encode(), self._file)
         try:
             write_file(self._file, content)
-        except OSError as error:
+        except UnsyncedError as error:
+            self.tokens = saved
             raise TokenFileError(
-                f"{self._file}: cannot be saved: {error.strerror}"
+                f"{self._file}: was replaced, but may not survive a power loss:"
+                f" {error.strerror}"
             ) from error
+        except OSError as error:
+            raise _failed(self._file, "saved", error) from error
         self.tokens = saved
+
+
+def prove_changeable(path: Path) -> None:
+    """Make the folder of *path* if it is missing, and a file in it that goes at once.
+
+    Needs no lock. Raises `TokenFileError` when *path* could not be changed.
+    """
+    file = path.resolve()
+    try:
+        make_folder(file.parent, mode=0o700)
+        _refuse_shared_folders(path)
+        with tempfile.TemporaryFile(dir=file.parent):
+            pass
+    except OSError as error:
+        raise _failed(file, "changed", error) from error
 
 
 @contextmanager
@@ -207,7 +242,7 @@ def changing_tokens(path: Path) -> Generator[OpenTokenFile]:
     file = path.resolve()
 
     def opened() -> int:
-        _prove_writable(file.parent)
+        prove_changeable(path)
         # Never deleted: a command could lock the deleted file while another locks a
         # new one.
         return os.open(file.with_name(_LOCK), os.O_RDONLY | os.O_CREAT, 0o600)
@@ -219,29 +254,22 @@ def changing_tokens(path: Path) -> Generator[OpenTokenFile]:
         except LocksUnsupportedError as error:
             raise TokenFileError("saving tokens needs Linux or macOS") from error
         except OSError as error:
-            raise TokenFileError(
-                f"{file}: cannot be changed: {error.strerror}"
-            ) from error
+            raise _failed(file, "changed", error) from error
         yield OpenTokenFile(file, read_tokens(path))
 
 
-def _refuse_shared_folder(folder: Path) -> None:
-    if folder.stat().st_mode & _OTHERS_WRITE:
-        raise TokenFileError(
-            f"{folder}: others can write in the folder of the API tokens;"
-            f" run: chmod go-w {shlex.quote(str(folder))}"
-        )
+def _failed(file: Path, what: str, error: OSError) -> TokenFileError:
+    return TokenFileError(f"{file}: cannot be {what}: {error.strerror}")
 
 
-def _prove_writable(folder: Path) -> None:
-    """Make *folder*, private, if it is missing, and a file in it that goes at once."""
-    if not folder.exists():
-        make_folder(folder.parent)
-        folder.mkdir(mode=0o700, exist_ok=True)
-        sync_folder(folder.parent)
-    _refuse_shared_folder(folder)
-    with tempfile.TemporaryFile(dir=folder):
-        pass
+def _refuse_shared_folders(path: Path) -> None:
+    """Refuse *path* when others can write where it is, or where it links to."""
+    for folder in (path.parent, path.resolve().parent):
+        if folder.stat().st_mode & _OTHERS_WRITE:
+            raise TokenFileError(
+                f"{folder}: others can write in the folder of the API tokens;"
+                f" run: chmod go-w {shlex.quote(str(folder))}"
+            )
 
 
 def _parsed(content: bytes, file: Path) -> TokenFile:

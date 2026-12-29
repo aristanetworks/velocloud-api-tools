@@ -46,17 +46,29 @@ def _bool(_: yaml.SafeLoader, node: yaml.ScalarNode) -> bool:
 
 def _int(_: yaml.SafeLoader, node: yaml.ScalarNode) -> int:
     text = str(node.value)
-    if text.startswith(("0o", "0x")):
-        return int(text[2:], 8 if text[1] == "o" else 16)
-    return int(text)
+    try:
+        if text.startswith(("0o", "0x")):
+            return int(text[2:], 8 if text[1] == "o" else 16)
+        return int(text)
+    except ValueError as error:
+        raise _unreadable("an integer", node) from error
 
 
 def _float(_: yaml.SafeLoader, node: yaml.ScalarNode) -> float:
     text = str(node.value)
-    return float(
-        text.replace(".", "", 1)
-        if text.lstrip("+-").startswith(".") and text[-1] in "fFnN"
-        else text
+    try:
+        return float(
+            text.replace(".", "", 1)
+            if text.lstrip("+-").startswith(".") and text[-1] in "fFnN"
+            else text
+        )
+    except ValueError as error:
+        raise _unreadable("a number", node) from error
+
+
+def _unreadable(what: str, node: yaml.Node) -> yaml.constructor.ConstructorError:
+    return yaml.constructor.ConstructorError(
+        None, None, f"cannot be read as {what}", node.start_mark
     )
 
 
@@ -72,6 +84,11 @@ for _tag, _pattern, _first in (
 ):
     _Loader.add_implicit_resolver(f"tag:yaml.org,2002:{_tag}", _pattern, list(_first))
 _Loader.add_implicit_resolver("tag:yaml.org,2002:null", _NULL, ["~", "n", "N", ""])
+# The tags of YAML 1.1 alone, such as timestamp and set, are unknown ones here.
+_Loader.yaml_constructors = {
+    tag: yaml.SafeLoader.yaml_constructors[tag]
+    for tag in (*(f"tag:yaml.org,2002:{name}" for name in ("str", "seq", "map")), None)
+}
 _Loader.add_constructor("tag:yaml.org,2002:bool", _bool)
 _Loader.add_constructor("tag:yaml.org,2002:int", _int)
 _Loader.add_constructor("tag:yaml.org,2002:float", _float)
@@ -93,6 +110,12 @@ def load_yaml(text: str, file: PurePosixPath) -> Json:
         mark = cast("Any", getattr(error, "problem_mark", None))
         where = f"line {mark.line + 1}" if mark is not None else ""
         message = str(getattr(error, "problem", None) or error)
+        raise DocumentError((Problem(file, where, message),)) from error
+    except (RecursionError, ValueError, OverflowError) as error:
+        # PyYAML lets these out: deep nesting, or an escape that names no character.
+        deep = isinstance(error, RecursionError)
+        message = "nested too deeply" if deep else str(error)
+        where = f"line {loader.line + 1}"
         raise DocumentError((Problem(file, where, message),)) from error
     finally:
         loader.dispose()  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
@@ -125,7 +148,11 @@ _Dumper.yaml_implicit_resolvers = _Loader.yaml_implicit_resolvers
 _Dumper.add_representer(str, _text)
 
 
-def dump_yaml(document: object) -> str:
+type Dumped = Json | list[Dumped] | dict[str, Dumped] | dict[int, Dumped]
+"""What can be dumped: JSON values, and mappings with integer keys."""
+
+
+def dump_yaml(document: dict[str, Dumped]) -> str:
     """*document* as text that `load_yaml` reads back as the same values."""
     return yaml.dump(
         document, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=sys.maxsize
