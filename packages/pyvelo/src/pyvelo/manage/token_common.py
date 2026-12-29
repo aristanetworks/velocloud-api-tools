@@ -1,0 +1,226 @@
+"""What the token commands share: their arguments, the certificate and their ends."""
+
+import argparse
+import asyncio
+import getpass
+import re
+import ssl
+import sys
+import warnings
+from collections.abc import Sequence
+from typing import Final, Literal, NoReturn, final, override
+
+import httpx2
+from pydantic import SecretStr, ValidationError
+
+from pyvelo.client.certificates import (
+    ShownCertificate,
+    only_certificate,
+    refusal_of_accepted,
+    same_fingerprint,
+    untrusted_certificate,
+)
+from pyvelo.client.exceptions import VcoHttpError
+from pyvelo.core.errors import VcoError
+from pyvelo.manage.exit_codes import REFUSED
+from pyvelo.manage.token_login import UnreadableAnswerError
+
+_LONGEST_SECRET: Final = 4096
+_HOST: Final = re.compile(r"([a-z0-9._-]+|\[[0-9a-f:.]+\])(:[0-9]+)?")
+_DEFAULT_PORT: Final = 443
+_LAST_PORT: Final = 65535
+
+
+class CommandEndedError(Exception):
+    """Ends a token command with an exit status; the message is for the user."""
+
+    def __init__(self, status: int, message: str) -> None:
+        """The end with *status*, told as *message*, which holds no secret."""
+        self.status: int = status
+        super().__init__(message)
+
+
+def refusal(message: str) -> CommandEndedError:
+    """The end of a command that is refused before anything changed."""
+    return CommandEndedError(REFUSED, f"refused: {message}")
+
+
+VCO_FAILURES: Final = (
+    OSError,
+    VcoError,
+    UnreadableAnswerError,
+    httpx2.RequestError,
+    ValidationError,
+)
+"""What a login or a client can raise when a call fails."""
+
+
+def told(error: Exception) -> str:
+    """One of `VCO_FAILURES` as text that quotes no request and no answer."""
+    match error:
+        case VcoHttpError():
+            return f"the VCO answered with HTTP {error.status_code}"
+        case httpx2.RequestError():
+            return f"no answer from the VCO: {type(error).__name__}"
+        case ValidationError():
+            return "an answer of the VCO cannot be read"
+        case _:
+            return str(error)
+
+
+@final
+class SecretiveParser(argparse.ArgumentParser):
+    """A parser whose errors never repeat what was typed: it can be a password."""
+
+    @override
+    def parse_known_args(  # pyright: ignore[reportIncompatibleMethodOverride]  # typeshed overloads it by the type of the namespace
+        self,
+        args: Sequence[str] | None = None,
+        namespace: argparse.Namespace | None = None,
+    ) -> tuple[argparse.Namespace, list[str]]:
+        """The arguments; one this command does not know is an error."""
+        into = argparse.Namespace() if namespace is None else namespace
+        known, unknown = super().parse_known_args(args, into)
+        if unknown:
+            self.error("there is an argument that this command does not know")
+        return known, unknown
+
+    @override
+    def error(self, message: str) -> NoReturn:
+        """End with status 2 and *message*, without what it quotes."""
+        super().error(re.sub(r"'.*'", "…", message, flags=re.DOTALL))
+
+
+def vco_host(text: str) -> str:
+    """*text* as the tokens file names a VCO: in lowercase, with a port if it has one.
+
+    Raises `CommandEndedError` when it is more than a name, or malformed.
+    """
+    try:
+        url = httpx2.URL(text if "://" in text else f"https://{text}")
+    except httpx2.InvalidURL:
+        url = httpx2.URL()
+    name = url.netloc.decode("ascii")
+    port = _DEFAULT_PORT if url.port is None else url.port
+    if not _HOST.fullmatch(name) or not 1 <= port <= _LAST_PORT:
+        raise refusal(
+            "HOST is not the name of a VCO; write it like vco.example.net, or"
+            " vco.example.net:8443 when it has a port"
+        )
+    if text.lower() not in (name, f"{name}:{_DEFAULT_PORT}"):
+        raise refusal(
+            f"HOST is the name of the VCO and nothing else; write it as {name}"
+        )
+    return name
+
+
+def typed_password() -> SecretStr:
+    """The password, asked for at the terminal without showing it."""
+    try:
+        with warnings.catch_warnings():
+            # The warning comes before anything is typed.
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            password = getpass.getpass()
+    except getpass.GetPassWarning as error:
+        raise refusal(
+            "this terminal would show the password while it is typed; use another one,"
+            " or --password-stdin"
+        ) from error
+    except EOFError:
+        password = ""
+    except UnicodeDecodeError:
+        raise refusal("the password is not text this terminal can send") from None
+    return _not_empty(password, "password")
+
+
+def piped_secret(what: str) -> SecretStr:
+    """The one line on standard input, without its line end; *what* names it."""
+    piped = sys.stdin.buffer.read(_LONGEST_SECRET + len("\r\n") + 1)
+    line, ended, more = piped.partition(b"\n")
+    if ended:
+        line = line.removesuffix(b"\r")
+    if len(line) > _LONGEST_SECRET:
+        raise refusal(f"the {what} is longer than {_LONGEST_SECRET} bytes")
+    if more:
+        raise refusal(f"standard input holds more than the one line of the {what}")
+    try:
+        text = line.decode()
+    except UnicodeDecodeError:
+        raise refusal(f"the {what} is not UTF-8 text") from None
+    return _not_empty(text, what)
+
+
+def _not_empty(secret: str, what: str) -> SecretStr:
+    if not secret:
+        raise refusal(f"the {what} is empty")
+    return SecretStr(secret)
+
+
+def accepted_certificate(
+    host: str, *, saved: str | None, given: str | None
+) -> str | None:
+    """The one certificate to accept from *host*, as PEM; None for normal checking.
+
+    *saved* is the one in the tokens file, *given* a fingerprint. Contacts *host*, and
+    raises `CommandEndedError` when a person must decide or *host* cannot be reached.
+    """
+    try:
+        return asyncio.run(_accepted(host, saved=saved, given=given))
+    except OSError as error:
+        raise CommandEndedError(1, told(error)) from error
+    except ImportError as error:
+        raise CommandEndedError(1, f"the proxy cannot be used: {error}") from error
+    except (ValueError, httpx2.InvalidURL) as error:
+        # Its text can quote the password of the proxy.
+        raise CommandEndedError(
+            1, "the proxy cannot be used: HTTPS_PROXY or ALL_PROXY is not its address"
+        ) from error
+
+
+async def _accepted(host: str, *, saved: str | None, given: str | None) -> str | None:
+    shown = await untrusted_certificate(host)
+    if shown is None:
+        if given is not None:
+            sys.stderr.write(
+                "--trust-certificate was not needed: normal checking accepts the"
+                f" certificate of {host}\n"
+            )
+        return None
+    if given is not None:
+        if not same_fingerprint(given, shown.fingerprint):
+            raise _undecided(
+                shown,
+                f"the certificate of {host} does not have the fingerprint that"
+                " --trust-certificate gives",
+            )
+    elif saved is None:
+        raise _undecided(
+            shown,
+            f"the certificate of {host} is not one that normal checking accepts",
+        )
+    elif saved.split() != shown.pem.split():
+        raise _undecided(
+            shown, f"the certificate of {host} has changed since it was accepted"
+        )
+    reason = await refusal_of_accepted(host, shown.pem)
+    if reason is not None:
+        raise refusal(
+            f"the certificate of {host} is the accepted one, but it cannot be used:"
+            f" {reason}"
+        )
+    return shown.pem
+
+
+def _undecided(shown: ShownCertificate, why: str) -> CommandEndedError:
+    return refusal(
+        f"{why}\n"
+        f"its SHA-256 fingerprint is {shown.fingerprint}\n"
+        "compare it with the one the VCO's administrator gives you, then run the"
+        " command again with\n"
+        f"  --trust-certificate {shown.fingerprint}"
+    )
+
+
+def checking(certificate: str | None) -> Literal[True] | ssl.SSLContext:
+    """How a login or a client checks a VCO whose accepted *certificate* this is."""
+    return True if certificate is None else only_certificate(certificate)

@@ -137,14 +137,14 @@ async def logged_in(
             event_hooks={"request": [guard_tls_handshake]},
         ) as client:
             try:
-                await _seen_through(
+                await seen_through(
                     _log_in(client, username, password, operator=operator)
                 )
                 yield LoginSession(client)
             finally:
                 if _has_session(client):
                     with CancelScope(shield=True):
-                        await _seen_through(_log_out(client))
+                        await seen_through(_log_out(client))
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,10 +289,11 @@ def _connection_error(host: str, error: httpx2.RequestError) -> OSError:
     return OSError(f"{host}: {told or type(error).__name__}")
 
 
-async def _seen_through(work: Coroutine[object, object, None]) -> None:
-    """Run *work*; if cancelled, first give it `_PATIENCE` seconds to end.
+async def seen_through[T](work: Coroutine[object, object, T]) -> T:
+    """The result of *work*; if cancelled, first give it `_PATIENCE` seconds to end.
 
-    A login cut off halfway would leave a session that nobody can close.
+    A login cut off halfway would leave a session that nobody can close, and the
+    creation of a token would leave a token whose ID nobody knows.
     """
     task = asyncio.create_task(work)
     try:
@@ -303,4 +304,4 @@ async def _seen_through(work: Coroutine[object, object, None]) -> None:
             _ = task.cancel()
             _ = await asyncio.gather(task, return_exceptions=True)
         raise
-    task.result()
+    return task.result()

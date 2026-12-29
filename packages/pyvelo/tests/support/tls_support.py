@@ -3,7 +3,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -52,11 +52,15 @@ def openssl(*words: str | Path) -> str:
 
 
 def made_certificate(
-    tmp_path: Path, *, days: int, issuer: CertificateFiles | None = None
+    tmp_path: Path,
+    *,
+    days: int,
+    issuer: CertificateFiles | None = None,
+    extensions: Sequence[str] = (),
 ) -> CertificateFiles:
     folder = Path(tempfile.mkdtemp(dir=tmp_path))
     made = CertificateFiles(folder / "certificate.pem", folder / "key.pem")
-    request, extensions = folder / "request.pem", folder / "extensions"
+    request, listed = folder / "request.pem", folder / "extensions"
     curve = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1")
     named = ("-subj", f"/CN={folder.name}", "-out", request)
     openssl("req", "-new", *curve, "-nodes", "-keyout", made.key, *named)
@@ -64,6 +68,7 @@ def made_certificate(
         "subjectAltName=IP:127.0.0.1",
         "subjectKeyIdentifier=hash",
         "authorityKeyIdentifier=keyid",
+        *extensions,
     ]
     if issuer is None:
         lines += [
@@ -74,8 +79,8 @@ def made_certificate(
     else:
         lines.append("basicConstraints=critical,CA:FALSE")
         signer = ("-CA", issuer.certificate, "-CAkey", issuer.key, "-CAcreateserial")
-    extensions.write_text("\n".join(lines))
-    signed = ("-req", "-in", request, "-days", str(days), "-extfile", extensions)
+    listed.write_text("\n".join(lines))
+    signed = ("-req", "-in", request, "-days", str(days), "-extfile", listed)
     openssl("x509", *signed, *signer, "-out", made.certificate)
     return made
 

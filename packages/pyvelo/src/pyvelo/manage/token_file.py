@@ -126,6 +126,10 @@ class TokenFile(_Entry):
     vcos: dict[str, VcoTokens] = {}
     """What is kept for each VCO, by its host name."""
 
+    def kept_for(self, host: str) -> VcoTokens:
+        """What is kept for *host*, which can be nothing."""
+        return self.vcos.get(host, VcoTokens())
+
     def with_vco(self, host: str, vco: VcoTokens) -> "TokenFile":
         """This file with *vco* kept for *host*, or without *host* if it is empty."""
         vcos = {**self.vcos, host: vco}

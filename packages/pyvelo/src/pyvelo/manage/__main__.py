@@ -1,4 +1,4 @@
-"""Command line: `plan`, `observe`, `apply`, `drift`, `rollback`, `adopt`; `schema`."""
+"""Command line for configuration files (`plan`, `apply`, …), `schema` and `token`."""
 
 import argparse
 import asyncio
@@ -6,7 +6,7 @@ import json
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import NamedTuple
 
 from pyvelo.client import VcoClient
 from pyvelo.client.credentials import get_vco_credentials
@@ -15,6 +15,7 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.adopt import adopt
 from pyvelo.manage.compliance import observed_compliance, render_compliance
 from pyvelo.manage.drift_report import drift_lines, role_lines, unread_lines
+from pyvelo.manage.exit_codes import HELD, NOT_DONE, REFUSED
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.high_availability_report import (
     changed_high_availability,
@@ -38,12 +39,9 @@ from pyvelo.manage.selection import (
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import StateError, StateSaveError
 from pyvelo.manage.state_files import opened_store, read_state
+from pyvelo.manage.token_commands import add_token_commands, run_token_command
 from pyvelo.manage.validate import check
 from pyvelo.manage.yaml_write import WriteRefused
-
-_REFUSED: Final = 3
-_HELD: Final = 4
-_NOT_DONE: Final = 5
 
 
 def _selecting(verb: argparse.ArgumentParser) -> None:
@@ -106,6 +104,7 @@ def _parser() -> argparse.ArgumentParser:
     _selecting(adopted)
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")
     schema.add_argument("kind", choices=sorted(json_schemas()))
+    add_token_commands(commands.add_parser("token", help="make VCO API tokens"))
     return parser
 
 
@@ -158,7 +157,7 @@ def _print_observed(
     sys.stdout.write(render_observations(observations))
     compliance = observed_compliance(snapshot, documents)
     sys.stdout.write(render_compliance(compliance, show_defaults=show_defaults))
-    return _HELD if any(o.held for o in observations.values()) else 0
+    return HELD if any(o.held for o in observations.values()) else 0
 
 
 def _reported(report: RunReport | None, *, show_defaults: bool = False) -> int:
@@ -167,7 +166,7 @@ def _reported(report: RunReport | None, *, show_defaults: bool = False) -> int:
     sys.stdout.write(render_report(report, show_defaults=show_defaults))
     if report.ok:
         return 0
-    return _REFUSED if report.refused is not None else _NOT_DONE
+    return REFUSED if report.refused is not None else NOT_DONE
 
 
 def _apply(
@@ -203,10 +202,10 @@ def _settled[T](
         result = _reached(client, lambda vco: act(vco, selection), read_only=read_only)
     except SelectionRefused as refused:
         sys.stdout.write(f"{refused}\n")
-        return _REFUSED
+        return REFUSED
     except WriteRefused as refused:
         sys.stdout.write(f"refused: {refused}\n")
-        return _REFUSED
+        return REFUSED
     return 1 if result is None else result
 
 
@@ -278,7 +277,7 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
         # A run refused before its renames were applied has the objects' old names.
         files = {r.old: files[r.new] for r in documents.renames()} | dict(files)
     unread = [*unread_lines(seen, files)]
-    status = _NOT_DONE if lines else _HELD if unread else 0
+    status = NOT_DONE if lines else HELD if unread else 0
     lines += unread
     if isinstance(planned, Planned):
         lines += (
@@ -288,7 +287,7 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
         )
     elif planned.refused is not None:
         lines.insert(0, planned.refused)
-        status = _REFUSED
+        status = REFUSED
     if isinstance(planned, Planned):
         pairs = changed_high_availability(
             planned.plan, planned.scheduled, planned.snapshot
@@ -308,10 +307,10 @@ def _explained(command: Callable[[], int]) -> int:
             "what was sent before that is in the VCO; run the command again to"
             " continue\n"
         )
-        return _NOT_DONE
+        return NOT_DONE
     except StateError as error:
         sys.stdout.write(f"refused: {error}\n")
-        return _REFUSED
+        return REFUSED
 
 
 def main(
@@ -323,6 +322,8 @@ def main(
         schema = json_schemas()[args.kind]
         sys.stdout.write(json.dumps(schema, indent=2, sort_keys=True) + "\n")
         return 0
+    if args.command == "token":
+        return run_token_command(args)
     try:
         documents = check(load_documents(args.directory))
     except DocumentError as error:
@@ -354,7 +355,7 @@ def main(
 def _print_plan(documents: Documents) -> int:
     result = plan_offline(documents)
     sys.stdout.write(render_plan(result))
-    return _REFUSED if holds_refusals(result) else 0
+    return REFUSED if holds_refusals(result) else 0
 
 
 if __name__ == "__main__":

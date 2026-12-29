@@ -3,7 +3,8 @@
 import asyncio
 import hashlib
 import ssl
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
+from contextlib import asynccontextmanager
 from typing import Final, NamedTuple, Protocol, final, runtime_checkable
 
 import httpx2
@@ -28,20 +29,28 @@ async def untrusted_certificate(host: str) -> ShownCertificate | None:
     `OSError` when it cannot be reached, does not answer in time or is behind a proxy
     whose own certificate is refused.
     """
-    try:
-        async with asyncio.timeout(_TIME_LIMIT):
-            if await _presented(host, checked=True) is not None:
-                return None
-            # Unchecked, to read the refused certificate; nothing is sent to the host.
-            certificate = await _presented(host, checked=False)
-    except TimeoutError as error:
-        raise TimeoutError(f"{host} did not answer in time") from error
-    if certificate is None:
-        raise ssl.SSLError(f"{host} presented no certificate")
+    async with _in_time(host):
+        if isinstance(await _presented(host, verify=True), bytes):
+            return None
+        # Unchecked, to read the refused certificate; nothing is sent to the host.
+        certificate = await _presented(host, verify=False)
+    if not isinstance(certificate, bytes):
+        raise certificate
     return ShownCertificate(
         ssl.DER_cert_to_PEM_cert(certificate),
         hashlib.sha256(certificate).digest().hex(":").upper(),
     )
+
+
+async def refusal_of_accepted(host: str, pem: str) -> str | None:
+    """Why the client refuses *host* even with `only_certificate` of *pem*, or None.
+
+    The certificate can have expired, or not be meant for a server. No request is sent.
+    Raises `OSError` as `untrusted_certificate` does.
+    """
+    async with _in_time(host):
+        presented = await _presented(host, verify=only_certificate(pem))
+    return None if isinstance(presented, bytes) else presented.verify_message
 
 
 def only_certificate(pem: str) -> ssl.SSLContext:
@@ -65,15 +74,28 @@ def _digits(fingerprint: str) -> str:
     return fingerprint.replace(":", "").upper()
 
 
-async def _presented(host: str, *, checked: bool) -> bytes | None:
-    """The certificate *host* presents, as DER; None if it is *checked* and refused."""
+@asynccontextmanager
+async def _in_time(host: str) -> AsyncGenerator[None]:
+    try:
+        async with asyncio.timeout(_TIME_LIMIT):
+            yield
+    except TimeoutError as error:
+        raise TimeoutError(f"{host} did not answer in time") from error
+
+
+async def _presented(
+    host: str, *, verify: bool | ssl.SSLContext
+) -> bytes | ssl.SSLCertVerificationError:
+    """The certificate *host* presents, as DER, or why *verify* refuses it."""
     url = httpx2.URL(f"https://{host}")
     handshake = _Handshake(url)
     try:
-        async with httpx2.AsyncClient(verify=checked, timeout=None) as client:
+        async with httpx2.AsyncClient(verify=verify, timeout=None) as client:
             _ = await client.get(url, extensions={"trace": handshake.trace})
     except _HandshakeEndedError as ended:
-        return ended.certificate
+        if ended.outcome is None:
+            raise ssl.SSLError(f"{host} presented no certificate") from None
+        return ended.outcome
     except httpx2.TransportError as error:
         raise OSError(f"{host}: {str(error) or type(error).__name__}") from error
     finally:
@@ -84,9 +106,9 @@ async def _presented(host: str, *, checked: bool) -> bytes | None:
 class _HandshakeEndedError(Exception):
     """Stops a request before it is sent: the handshake with its host has ended."""
 
-    def __init__(self, certificate: bytes | None) -> None:
+    def __init__(self, outcome: bytes | ssl.SSLCertVerificationError | None) -> None:
         super().__init__()
-        self.certificate: bytes | None = certificate
+        self.outcome: bytes | ssl.SSLCertVerificationError | None = outcome
 
 
 @runtime_checkable
@@ -125,7 +147,7 @@ class _Handshake:
             case "start_tls.failed":
                 refusal = _refusal(info["exception"])
                 if refusal is not None and of_host:
-                    raise _HandshakeEndedError(None) from refusal
+                    raise _HandshakeEndedError(refusal) from refusal
                 if refusal is not None:
                     raise OSError(
                         f"the certificate of the proxy is refused: {refusal}"

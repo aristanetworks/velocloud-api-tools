@@ -1,0 +1,1024 @@
+import asyncio
+import errno
+import getpass
+import io
+import json
+import logging
+import os
+import re
+import signal
+import ssl
+import stat
+import threading
+import warnings
+from collections.abc import Callable, Generator
+from contextlib import ExitStack
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from typing import Final, NamedTuple, final
+
+import httpx2
+import pytest
+from pydantic import SecretStr
+from pyvelo.core.json import Json, dig
+from pyvelo.manage.__main__ import main
+from pyvelo.manage.token_file import (
+    OwnedToken,
+    SavedToken,
+    TokenFile,
+    VcoTokens,
+    changing_tokens,
+    read_tokens,
+    tokens_path,
+)
+from tls_support import (
+    LIMIT,
+    CertificateFiles,
+    Certificates,
+    connect_proxy,
+    made_certificate,
+    tls_server,
+)
+from token_vco import (
+    COOKIE_START,
+    LEVELS,
+    NAME_TAKEN,
+    OWNER_NAMES,
+    PASSWORD,
+    PASSWORD_HASH,
+    REFUSED_ON_PURPOSE,
+    SALT,
+    WRONG_LOGIN,
+    Failure,
+    LevelName,
+    Token,
+    TokenVco,
+)
+
+ALL_LEVELS: Final = tuple(LEVELS)
+USER: Final = LEVELS["operator"].username
+DAY_MS: Final = 24 * 60 * 60 * 1000
+OPERATOR_READ: Final = LEVELS["operator"].read_user
+WHO: Final = {
+    "operator": f"the operator {USER}",
+    "msp": f"the MSP {OWNER_NAMES['msp']} ({LEVELS['msp'].username})",
+    "enterprise": (
+        f"the enterprise {OWNER_NAMES['enterprise']} ({LEVELS['enterprise'].username})"
+    ),
+}
+
+
+class Ran(NamedTuple):
+    status: int
+    out: str
+    err: str
+
+
+def fingerprint(files: CertificateFiles) -> str:
+    der = ssl.PEM_cert_to_DER_cert(files.pem)
+    return sha256(der).digest().hex(":").upper()
+
+
+@final
+class Commands:
+    def __init__(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.vco = TokenVco()
+        self.host = ""
+        self.trusted = ""
+        self.path = tokens_path(os.environ)
+        self.at: dict[str, Callable[[], None]] = {}
+        self.rewritten: dict[str, tuple[bytes, bytes]] = {}
+        self.prompts = 0
+        self.at_prompt: Callable[[], None] = lambda: None
+        self.typed = PASSWORD
+        self.secrets = [PASSWORD, COOKIE_START, PASSWORD_HASH, SALT]
+        self.shown: list[str] = []
+        self.printed: str | None = None
+        self._capsys = capsys
+        self._monkeypatch = monkeypatch
+        monkeypatch.setattr(getpass, "getpass", self._typed)
+
+    def _typed(self) -> str:
+        self.prompts += 1
+        self.at_prompt()
+        return self.typed
+
+    def answer(self, request: httpx2.Request) -> httpx2.Response:
+        method = request.url.path.removeprefix("/portal/rest/")
+        if method == "/portal/":
+            body: Json = json.loads(request.content)
+            method = str(dig(body, "method"))
+        if method in self.at:
+            self.at.pop(method)()
+        response = self.vco(request)
+        if method in self.rewritten:
+            old, new = self.rewritten[method]
+            assert old in response.content
+            return httpx2.Response(200, content=response.content.replace(old, new))
+        return response
+
+    def pipe(self, content: bytes) -> None:
+        self._monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(content)))
+
+    def run(self, *words: str) -> Ran:
+        try:
+            status = main(["token", *words])
+        except SystemExit as ended:
+            status = ended.code if isinstance(ended.code, int) else -1
+        out, err = self._capsys.readouterr()
+        self.shown += [out, err]
+        return Ran(status, out, err)
+
+    def create(
+        self, *words: str, level: LevelName = "operator", trust: str | None = None
+    ) -> Ran:
+        accepted = self.trusted if trust is None else trust
+        return self.run(
+            *("create", self.host, "--username", LEVELS[level].username),
+            *(["--operator"] if level == "operator" else []),
+            *(["--trust-certificate", accepted] if accepted else []),
+            *words,
+        )
+
+    @property
+    def saved(self) -> TokenFile:
+        return read_tokens(self.path)
+
+    @property
+    def tokens(self) -> VcoTokens:
+        return self.saved.vcos[self.host]
+
+    def entry(self, level: LevelName) -> SavedToken | None:
+        kept = self.tokens
+        entries: dict[LevelName, SavedToken | None] = {
+            "operator": kept.operator,
+            "msp": kept.msps.get(LEVELS["msp"].owner_id),
+            "enterprise": kept.enterprises.get(LEVELS["enterprise"].owner_id),
+        }
+        return entries[level]
+
+    def save_old(self, level: LevelName, *, certificate: str | None = None) -> Token:
+        old = self.vco.add_token(level)
+        fields = {
+            "token": SecretStr(old.value),
+            "token_id": old.id_,
+            "user": LEVELS[level].username,
+            "user_id": LEVELS[level].user_id,
+            "expires": old.expires,
+            "lifetime_days": 30,
+        }
+        there = self.saved.vcos.get(self.host, VcoTokens())
+        kept = there.model_copy(update={"certificate": certificate})
+        owner_id = LEVELS[level].owner_id
+        if level == "operator":
+            kept = kept.with_operator(SavedToken.model_validate(fields))
+        else:
+            owned = OwnedToken.model_validate({**fields, "name": OWNER_NAMES[level]})
+            scope = "msps" if level == "msp" else "enterprises"
+            kept = kept.with_owned(scope, owner_id, owned)
+        self.keep(kept)
+        return old
+
+    def keep(self, kept: VcoTokens) -> None:
+        with changing_tokens(self.path) as file:
+            file.save(file.tokens.with_vco(self.host, kept))
+
+    @property
+    def new(self) -> Token:
+        return [*self.vco.tokens.values()][-1]
+
+    @property
+    def live(self) -> list[Token]:
+        return [token for token in self.vco.tokens.values() if token.dead is None]
+
+
+@pytest.fixture
+def commands(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    certificates: Certificates,
+) -> Generator[Commands]:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    made = Commands(capsys, monkeypatch)
+    with tls_server(certificates.self_signed, made.answer) as host:
+        made.host = host
+        made.trusted = fingerprint(certificates.self_signed)
+        yield made
+
+
+@pytest.fixture(autouse=True)
+def secrets_stay_hidden(
+    commands: Commands, caplog: pytest.LogCaptureFixture
+) -> Generator[None]:
+    caplog.set_level(logging.DEBUG)
+    yield
+    formatter = logging.Formatter()
+    logged = [formatter.format(record) for record in caplog.get_records("call")]
+    text = "\n".join([*commands.shown, *logged])
+    if commands.printed is not None:
+        assert text.count(commands.printed) == 1
+        text = text.replace(commands.printed, "")
+    values = [value for one in commands.vco.tokens.values() for value in one.values]
+    assert not [secret for secret in (*commands.secrets, *values) if secret in text]
+
+
+@pytest.fixture
+def interrupts() -> Generator[None]:
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+def interrupt() -> None:
+    os.kill(os.getpid(), signal.SIGINT)
+
+
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_create_saves_a_checked_token(commands: Commands, level: LevelName) -> None:
+    ran = commands.create(level=level)
+    assert ran == (
+        0,
+        f"saved a token for {WHO[level]} on {commands.host}, valid until 2027-01-28\n",
+        "",
+    )
+    entry = commands.entry(level)
+    assert entry is not None
+    assert entry.token.get_secret_value() == commands.new.value
+    assert entry.model_dump(exclude={"token", "name"}) == {
+        "token_id": commands.new.id_,
+        "user": LEVELS[level].username,
+        "user_id": LEVELS[level].user_id,
+        "expires": commands.new.expires.isoformat(),
+        "lifetime_days": 30,
+    }
+    if isinstance(entry, OwnedToken):
+        assert entry.name == OWNER_NAMES[level]
+    (create,) = [one for one in commands.vco.arrived if "createApi" in one.method]
+    assert create.params["lifetimeMs"] == 30 * DAY_MS
+    by_new = [r for r in commands.vco.arrived if r.credential == commands.new.value]
+    assert LEVELS[level].read_user in [request.method for request in by_new]
+    assert commands.vco.methods[-1] == "logout"
+    assert commands.vco.sessions == {}
+    assert stat.S_IMODE(commands.path.stat().st_mode) == 0o600
+
+
+def test_the_days_asked_for_are_sent_and_kept(commands: Commands) -> None:
+    ran = commands.create("--days", "365")
+    assert ran.out.endswith("valid until 2027-12-29\n")
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.lifetime_days == 365
+
+
+@pytest.mark.parametrize(
+    ("words", "told"),
+    [
+        (["--days", "0"], "--days: takes a whole number from 1 to 365"),
+        (["--days", "366"], "--days: takes a whole number from 1 to 365"),
+        (["--days", "ten"], "--days: takes a whole number from 1 to 365"),
+        (["--name", " "], "--name: must not be empty"),
+        (["--replace", "--print"], "not allowed with argument"),
+    ],
+)
+def test_a_wrong_option_is_an_argument_error(
+    commands: Commands, words: list[str], told: str
+) -> None:
+    ran = commands.create(*words)
+    assert ran.status == 2
+    assert told in ran.err
+    assert commands.prompts == 0
+
+
+def test_create_asks_without_showing_the_password(commands: Commands) -> None:
+    assert commands.create().status == 0
+    assert commands.prompts == 1
+    typed: list[str] = []
+
+    def cannot_hide() -> None:
+        warnings.warn("cannot hide it", getpass.GetPassWarning, stacklevel=2)
+        typed.append("in the open")
+
+    commands.vco.arrived.clear()
+    commands.at_prompt = cannot_hide
+    ran = commands.create("--replace")
+    assert ran.status == 3
+    assert ran.out == (
+        "refused: this terminal would show the password while it is typed; use another"
+        " one, or --password-stdin\n"
+    )
+    assert typed == []
+    assert commands.vco.arrived == []
+
+
+@pytest.mark.parametrize("ending", ["", "\n", "\r\n"])
+@pytest.mark.parametrize(
+    "typed", ["  spaces at both ends  ", "pässwörd", "with\rreturn"]
+)
+def test_a_piped_password_is_sent_as_it_is(
+    commands: Commands, typed: str, ending: str
+) -> None:
+    commands.secrets.append(typed)
+    commands.pipe(f"{typed}{ending}".encode())
+    ran = commands.create("--password-stdin")
+    assert ran.status == 3
+    assert WRONG_LOGIN in ran.out
+    (login,) = commands.vco.arrived
+    assert login.params == {"username": USER, "password": typed}
+    assert commands.prompts == 0
+
+
+@pytest.mark.parametrize(
+    ("piped", "told"),
+    [
+        (b"", "the password is empty"),
+        (b"\r\n", "the password is empty"),
+        (b"one-line\nmore", "standard input holds more than the one line"),
+        (b"one-line\n\n", "standard input holds more than the one line"),
+        (b"x" * 4097, "the password is longer than 4096 bytes"),
+        (b"\xff\xfe-one", "the password is not UTF-8 text"),
+    ],
+)
+def test_a_piped_password_that_is_not_one_line_is_refused(
+    commands: Commands, piped: bytes, told: str
+) -> None:
+    commands.secrets += ["one-line", "xxx", "-one"]
+    commands.pipe(piped)
+    ran = commands.create("--password-stdin")
+    assert ran.status == 3
+    assert ran.out.startswith(f"refused: {told}")
+    assert commands.vco.arrived == []
+
+
+@pytest.mark.parametrize("end", [lambda: "", None], ids=["nothing", "end of input"])
+def test_an_empty_password_at_the_prompt_is_refused(
+    commands: Commands, end: Callable[[], str] | None
+) -> None:
+    def ended() -> None:
+        raise EOFError
+
+    commands.typed = ""
+    if end is None:
+        commands.at_prompt = ended
+    assert commands.create()[:2] == (3, "refused: the password is empty\n")
+    assert commands.vco.arrived == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["--password", PASSWORD],
+        [f"--password={PASSWORD}"],
+        [f"--password-stdin={PASSWORD}"],
+        ["--days", PASSWORD],
+        [PASSWORD],
+    ],
+)
+def test_there_is_no_option_or_variable_for_the_password(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, words: list[str]
+) -> None:
+    ran = commands.create(*words)
+    assert ran.status == 2
+    assert commands.prompts == 0
+    monkeypatch.setenv("VCO_PASSWORD", PASSWORD)
+    monkeypatch.setenv("PASSWORD", PASSWORD)
+    commands.typed = "another password"
+    assert commands.create().status == 3
+
+
+def stopped_at_certificate(first: str, shown: CertificateFiles) -> str:
+    digits = fingerprint(shown)
+    return (
+        f"refused: {first}\n"
+        f"its SHA-256 fingerprint is {digits}\n"
+        "compare it with the one the VCO's administrator gives you, then run the"
+        " command again with\n"
+        f"  --trust-certificate {digits}\n"
+    )
+
+
+def test_an_unknown_certificate_stops_before_the_password(
+    commands: Commands, certificates: Certificates
+) -> None:
+    first = (
+        f"the certificate of {commands.host} is not one that normal checking accepts"
+    )
+    expected = stopped_at_certificate(first, certificates.self_signed)
+    assert commands.create(trust="") == (3, expected, "")
+    assert commands.prompts == 0
+    assert commands.vco.arrived == []
+    assert not commands.path.exists()
+
+
+@pytest.mark.parametrize(
+    "spelled", [str.upper, str.lower, lambda f: f.replace(":", "")]
+)
+def test_the_fingerprint_given_accepts_and_saves_that_certificate(
+    commands: Commands, certificates: Certificates, spelled: Callable[[str], str]
+) -> None:
+    first = (
+        f"the certificate of {commands.host} does not have the fingerprint that"
+        " --trust-certificate gives"
+    )
+    wrong = commands.create(trust=fingerprint(certificates.another))
+    assert wrong == (3, stopped_at_certificate(first, certificates.self_signed), "")
+    assert commands.prompts == 0
+    assert commands.create(trust=spelled(commands.trusted)).status == 0
+    kept = commands.tokens.certificate
+    assert kept is not None
+    assert kept.split() == certificates.self_signed.pem.split()
+    assert commands.create("--replace", trust="").status == 0
+
+
+def test_a_certificate_that_changed_stops_until_it_is_accepted(
+    commands: Commands, certificates: Certificates
+) -> None:
+    commands.keep(VcoTokens(certificate=certificates.another.pem))
+    first = f"the certificate of {commands.host} has changed since it was accepted"
+    expected = stopped_at_certificate(first, certificates.self_signed)
+    assert commands.create(trust="") == (3, expected, "")
+    assert commands.prompts == 0
+    assert commands.create().status == 0
+    assert commands.tokens.certificate != certificates.another.pem
+
+
+def test_a_trusted_certificate_needs_no_option_and_is_not_saved(
+    commands: Commands, certificates: Certificates, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificates.authority.certificate))
+    with tls_server(certificates.from_authority, commands.answer) as host:
+        commands.host = host
+        ran = commands.create()
+        assert ran.status == 0
+        assert ran.err == (
+            f"--trust-certificate was not needed: normal checking accepts the"
+            f" certificate of {host}\n"
+        )
+        assert commands.tokens.certificate is None
+        assert commands.create("--replace", trust="")[::2] == (0, "")
+
+
+@pytest.mark.parametrize("why", ["expired", "purpose"])
+def test_an_accepted_certificate_that_cannot_be_used_stops_before_the_password(
+    commands: Commands, certificates: Certificates, tmp_path: Path, why: str
+) -> None:
+    if why == "expired":
+        files, reason = certificates.expired, "certificate has expired"
+    else:
+        only_clients = ("extendedKeyUsage=clientAuth",)
+        files = made_certificate(tmp_path, days=2, extensions=only_clients)
+        reason = "unsuitable certificate purpose"
+    with tls_server(files, commands.answer) as host:
+        commands.host = host
+        ran = commands.create(trust=fingerprint(files))
+    assert ran[::2] == (3, "")
+    assert ran.out == (
+        f"refused: the certificate of {host} is the accepted one, but it cannot be"
+        f" used: {reason}\n"
+    )
+    assert commands.prompts == 0
+    assert commands.vco.arrived == []
+    assert not commands.path.exists()
+
+
+def test_a_host_that_cannot_be_reached_ends_with_1(
+    commands: Commands, certificates: Certificates
+) -> None:
+    with tls_server(certificates.self_signed, commands.answer) as gone:
+        pass
+    commands.host = gone
+    ran = commands.create()
+    assert ran[:2] == (1, "")
+    assert ran.err.startswith(f"{gone}: ")
+    assert commands.prompts == 0
+
+
+@pytest.mark.parametrize(
+    ("proxy", "told"),
+    [
+        ("socks5://127.0.0.1:1", "socksio"),
+        ("ftp://pat:hidden-word@127.0.0.1", "HTTPS_PROXY"),
+        ("http://pat:hidden-word#x@127.0.0.1", "HTTPS_PROXY"),
+    ],
+)
+def test_a_wrong_proxy_setting_is_one_line(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, proxy: str, told: str
+) -> None:
+    commands.secrets.append("hidden-word")
+    for name in ("https_proxy", "no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", proxy)
+    ran = commands.create()
+    assert ran[:2] == (1, "")
+    assert told in ran.err
+    assert ran.err.count("\n") == 1
+    assert commands.prompts == 0
+
+
+def test_every_step_goes_through_the_proxy(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("https_proxy", "no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    asked: list[str] = []
+
+    async def proxied() -> Ran:
+        async with connect_proxy(commands.host, asked=asked) as proxy:
+            monkeypatch.setenv("HTTPS_PROXY", proxy)
+            commands.host = "vco.invalid"
+            return await asyncio.to_thread(commands.create)
+
+    assert asyncio.run(proxied()).status == 0
+    assert {*asked} == {"vco.invalid:443"}
+
+
+def test_two_tokens_made_on_one_day_have_different_names(commands: Commands) -> None:
+    assert commands.create().status == 0
+    assert commands.create("--replace").status == 0
+    names = {token.name for token in commands.vco.tokens.values()}
+    assert len(names) == 2
+    today = datetime.now(UTC).date()
+    days = f"({today - timedelta(days=1)}|{today})"
+    assert all(re.fullmatch(f"pyvelo {days} [0-9a-f]{{6}}", name) for name in names)
+
+
+def test_a_name_that_is_taken_is_refused_with_the_vcos_message(
+    commands: Commands,
+) -> None:
+    _ = commands.vco.add_token("operator", name="mine")
+    ran = commands.create("--name", "mine")
+    assert ran.status == 3
+    assert ran.out.startswith(
+        f"refused: network/createApiToken failed: {NAME_TAKEN.message}"
+    )
+    assert "duplicate token name" in ran.out
+    assert ran.err == ""
+    assert not commands.path.exists()
+    assert commands.vco.methods[-1] == "logout"
+    assert commands.create("--name", "other").status == 0
+    assert commands.new.name == "other"
+
+
+def test_a_refused_login_changes_nothing(commands: Commands) -> None:
+    commands.typed = "another-password"
+    commands.secrets.append("another-password")
+    ran = commands.create()
+    assert ran.status == 3
+    assert ran.out == (
+        f"refused: {WRONG_LOGIN}. The user of an MSP or enterprise logs in without"
+        " --operator.\n"
+    )
+    assert commands.vco.methods == ["login/operatorLogin"]
+
+
+def test_a_login_of_no_level_is_refused(commands: Commands) -> None:
+    commands.vco.failing("enterpriseUser/getEnterpriseUser", "refused")
+    ran = commands.create(level="enterprise")
+    assert ran.status == 3
+    assert REFUSED_ON_PURPOSE in ran.out
+    assert commands.vco.tokens == {}
+
+
+@pytest.mark.parametrize(
+    ("method", "level"),
+    [("login/operatorLogin", "operator"), ("enterprise/getEnterprise", "enterprise")],
+)
+def test_a_vco_that_does_not_answer_the_login_ends_with_1(
+    commands: Commands, method: str, level: LevelName
+) -> None:
+    commands.vco.failing(method, "lost")
+    ran = commands.create(level=level)
+    assert ran == (1, "", f"{commands.host}: RemoteProtocolError\n")
+    assert commands.vco.tokens == {}
+
+
+def test_an_http_error_ends_with_1(commands: Commands) -> None:
+    commands.vco.failing("login/operatorLogin", "refused")
+    assert commands.create() == (1, "", "the VCO answered with HTTP 500\n")
+
+
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_a_second_token_needs_replace(commands: Commands, level: LevelName) -> None:
+    old = commands.save_old(level)
+    ran = commands.create(level=level)
+    assert ran.status == 3
+    who = WHO[level]
+    assert ran.out == (
+        f"refused: a token for {who} on {commands.host} is saved already; to"
+        " revoke it and save a new one, run the command again with --replace\n"
+    )
+    assert [*commands.vco.tokens.values()] == [old]
+    # Only an operator's own level is known before the login.
+    assert commands.prompts == (0 if level == "operator" else 1)
+
+
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_replace_revokes_the_old_one_after_the_new_one_is_saved(
+    commands: Commands, level: LevelName
+) -> None:
+    old = commands.save_old(level)
+    others = [commands.save_old(other) for other in ALL_LEVELS if other != level]
+    at_revoke: list[str] = []
+    scope = LEVELS[level].scope
+
+    def look() -> None:
+        entry = commands.entry(level)
+        assert entry is not None
+        at_revoke.append(entry.token.get_secret_value())
+
+    commands.at[f"{scope}/revokeApiToken"] = look
+    ran = commands.create("--replace", level=level)
+    assert ran.status == 0
+    assert ran.out.startswith(f"saved a token for {WHO[level]}")
+    assert ran.out.count("\n") == 1
+    assert at_revoke == [commands.new.value]
+    assert commands.live == [*others, commands.new]
+    assert old.dead is not None
+    for other in ALL_LEVELS:
+        assert commands.entry(other) is not None
+
+
+def test_replace_keeps_an_msp_of_another_id(commands: Commands) -> None:
+    _ = commands.save_old("msp")
+    kept = commands.tokens
+    other = kept.msps[LEVELS["msp"].owner_id]
+    commands.keep(VcoTokens().with_owned("msps", 99, other))
+    assert commands.create(level="msp").status == 0
+    assert commands.tokens.msps.keys() == {99, LEVELS["msp"].owner_id}
+
+
+def test_replace_with_nothing_to_replace_is_fine(commands: Commands) -> None:
+    assert commands.create("--replace").status == 0
+    assert not [one for one in commands.vco.methods if "revoke" in one]
+
+
+REVOKE: Final = "network/revokeApiToken"
+NOT_REVOKED: Final = [
+    pytest.param(b'"rows":1', b'"rows":0', id="no rows"),
+    pytest.param(b'"rows":1', b'"rows":1,"error":"kept"', id="an error"),
+    pytest.param(b'"rows":1', b'"rows":"?"', id="unreadable"),
+]
+
+
+@pytest.mark.parametrize(("answer", "instead"), NOT_REVOKED)
+def test_replace_that_cannot_revoke_names_the_old_token(
+    commands: Commands, answer: bytes, instead: bytes
+) -> None:
+    old = commands.save_old("operator")
+    commands.rewritten[REVOKE] = (answer, instead)
+    ran = commands.create("--replace")
+    assert ran.status == 5
+    saved, left = ran.out.splitlines()
+    assert saved.startswith("saved a token for the operator")
+    assert left == (
+        f"the old token (ID {old.id_}, made for {USER}) may still work: revoke it in"
+        " the VCO's web interface"
+    )
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == commands.new.value
+
+
+def cannot_save(_descriptor: int) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@pytest.mark.parametrize("revoked", [True, False])
+def test_a_token_that_cannot_be_saved_is_revoked(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, revoked: bool
+) -> None:
+    old = commands.save_old("operator")
+    commands.at[OPERATOR_READ] = lambda: monkeypatch.setattr(os, "fsync", cannot_save)
+    if not revoked:
+        commands.vco.failing(REVOKE, "lost")
+    ran = commands.create("--replace", "--name", "mine")
+    told = f"{commands.path}: cannot be saved: No space left on device\n"
+    if revoked:
+        assert ran == (1, "", f'{told}the new token "mine" was revoked\n')
+        assert commands.live == [old]
+    else:
+        left = (
+            'the new token "mine" may be in the VCO, and is not saved: revoke it in the'
+            " VCO's web interface\n"
+        )
+        assert ran == (5, told + left, "")
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == old.value
+
+
+def test_a_saved_token_that_may_not_last_is_kept_with_the_old_one(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = commands.save_old("operator")
+    sync = os.fsync
+
+    def folders_fail(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EIO, "Input/output error")
+        sync(descriptor)
+
+    commands.at[OPERATOR_READ] = lambda: monkeypatch.setattr(os, "fsync", folders_fail)
+    ran = commands.create("--replace")
+    assert ran.status == 5
+    assert "may not survive a power loss" in ran.out
+    assert f"the old token (ID {old.id_}, made for {USER}) may still work" in ran.out
+    assert commands.live == [old, commands.new]
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == commands.new.value
+
+
+CREATE: Final = "network/createApiToken"
+
+
+@pytest.mark.parametrize(
+    "instead", [None, b'"ids":', b'"id":"?","x":'], ids=["lost", "no ID", "unreadable"]
+)
+def test_a_lost_answer_to_create_names_the_token_to_look_for(
+    commands: Commands, instead: bytes | None
+) -> None:
+    if instead is None:
+        commands.vco.failing(CREATE, "lost")
+    else:
+        commands.rewritten[CREATE] = (b'"id":', instead)
+    ran = commands.create("--name", "mine")
+    assert ran.status == 5
+    assert ran.out.splitlines()[-1] == (
+        'the new token "mine" may be in the VCO, and is not saved: revoke it in the'
+        " VCO's web interface"
+    )
+    assert not commands.path.exists()
+    assert commands.vco.methods[-1] == "logout"
+
+
+@pytest.mark.parametrize("how", ["refused", "lost"])
+@pytest.mark.parametrize("method", ["network/downloadApiToken", OPERATOR_READ])
+def test_a_new_token_that_cannot_be_fetched_or_checked_is_revoked(
+    commands: Commands, method: str, how: Failure
+) -> None:
+    commands.vco.failing(method, how)
+    ran = commands.create("--name", "mine")
+    assert ran[:2] == (1, "")
+    assert ran.err.endswith('\nthe new token "mine" was revoked\n')
+    assert ran.err.count("\n") == 2
+    assert commands.live == []
+    assert not commands.path.exists()
+
+
+@pytest.mark.parametrize(
+    ("level", "method", "answer", "instead"),
+    [
+        ("operator", OPERATOR_READ, b"olga@", b"otto@"),
+        (
+            "msp",
+            "enterpriseProxy/getApiTokens",
+            b'"enterpriseProxyId":7',
+            b'"enterpriseProxyId":9',
+        ),
+        (
+            "msp",
+            "enterpriseProxy/getApiTokens",
+            b'"enterpriseProxyId":7',
+            b'"enterpriseId":7',
+        ),
+        (
+            "enterprise",
+            "enterprise/getApiTokens",
+            b'"enterpriseId":8',
+            b'"enterpriseId":9',
+        ),
+        ("operator", OPERATOR_READ, b'"id":31', b'"id":"?"'),
+    ],
+    ids=["user", "MSP", "level", "enterprise", "unreadable"],
+)
+def test_a_new_token_of_another_owner_is_revoked(
+    commands: Commands, level: LevelName, method: str, answer: bytes, instead: bytes
+) -> None:
+    commands.rewritten[method] = (answer, instead)
+    ran = commands.create(level=level)
+    assert ran[:2] == (1, "")
+    assert ran.err.startswith("the new token cannot be used: ")
+    assert commands.live == []
+    assert not commands.path.exists()
+
+
+@pytest.mark.usefixtures("interrupts")
+@pytest.mark.parametrize(
+    ("at", "told"),
+    [
+        ("login/operatorLogin", "stopped: no token was made\n"),
+        (CREATE, 'stopped: the new token "mine" was revoked\n'),
+        ("network/downloadApiToken", 'stopped: the new token "mine" was revoked\n'),
+    ],
+)
+def test_ctrl_c_logs_out_and_leaves_no_token(
+    commands: Commands, at: str, told: str
+) -> None:
+    commands.at[at] = interrupt
+    ran = commands.create("--name", "mine")
+    closing = "stopping: the session is being closed, which can take ten seconds\n"
+    assert ran == (130, "", closing + told)
+    assert commands.live == []
+    assert commands.vco.methods[-1] == "logout"
+    assert commands.vco.sessions == {}
+    assert not commands.path.exists()
+
+
+@pytest.mark.usefixtures("interrupts")
+def test_ctrl_c_while_the_creation_is_lost_names_the_token(commands: Commands) -> None:
+    commands.at[CREATE] = interrupt
+    commands.vco.failing(CREATE, "lost")
+    ran = commands.create("--name", "mine")
+    assert ran.status == 130
+    assert 'stopped: the new token "mine" may be in the VCO' in ran.err
+
+
+@pytest.mark.usefixtures("interrupts")
+def test_a_second_ctrl_c_during_the_clean_up_names_the_token(
+    commands: Commands,
+) -> None:
+    commands.at["network/downloadApiToken"] = interrupt
+    commands.at[REVOKE] = interrupt
+    commands.vco.failing(REVOKE, "lost")
+    ran = commands.create("--name", "mine")
+    assert ran.status == 130
+    assert 'stopped: the new token "mine" may be in the VCO' in ran.err
+    assert commands.vco.sessions == {}
+
+
+@pytest.mark.usefixtures("interrupts")
+@pytest.mark.parametrize("revoked", [True, False])
+def test_ctrl_c_while_the_old_token_is_revoked_tells_what_was_saved(
+    commands: Commands, *, revoked: bool
+) -> None:
+    old = commands.save_old("operator")
+    commands.at[REVOKE] = interrupt
+    if not revoked:
+        commands.vco.failing(REVOKE, "refused")
+    ran = commands.create("--replace")
+    assert ran.status == 130
+    assert "stopped: saved a token for the operator" in ran.err
+    assert (f"the old token (ID {old.id_}" in ran.err) is not revoked
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == commands.new.value
+
+
+def test_ctrl_c_at_the_prompt_sends_nothing(commands: Commands) -> None:
+    def stopped() -> None:
+        raise KeyboardInterrupt
+
+    commands.at_prompt = stopped
+    assert commands.create() == (130, "", "stopped: nothing was sent\n")
+    assert commands.vco.arrived == []
+
+
+@pytest.mark.usefixtures("interrupts")
+def test_ctrl_c_ends_the_wait_for_another_command(commands: Commands) -> None:
+    main_thread = threading.main_thread().ident
+    assert main_thread is not None
+    timer = threading.Timer(0.2, signal.pthread_kill, args=(main_thread, signal.SIGINT))
+    with ExitStack() as other:
+
+        def held() -> None:
+            other.enter_context(changing_tokens(commands.path))
+            timer.start()
+
+        commands.at_prompt = held
+        assert commands.create() == (130, "", "stopped: nothing was sent\n")
+    timer.join(LIMIT)
+    assert commands.vco.arrived == []
+
+
+def test_the_file_is_free_at_the_prompt_and_read_again_after_it(
+    commands: Commands,
+) -> None:
+    def saved_meanwhile() -> None:
+        _ = commands.save_old("operator")
+
+    commands.at_prompt = saved_meanwhile
+    ran = commands.create()
+    assert ran.status == 3
+    assert "is saved already" in ran.out
+    assert commands.vco.arrived == []
+
+
+def test_print_writes_the_token_alone_and_saves_nothing(commands: Commands) -> None:
+    ran = commands.create("--print")
+    commands.printed = commands.new.value
+    assert ran.status == 0
+    assert ran.out == f"{commands.new.value}\n"
+    assert ran.err == (
+        f"made a token for the operator {USER} on {commands.host}, valid until"
+        " 2027-01-28; it is not saved\n"
+    )
+    assert not commands.path.parent.exists()
+
+
+def test_print_uses_the_saved_certificate_and_keeps_the_saved_token(
+    commands: Commands, certificates: Certificates
+) -> None:
+    old = commands.save_old("operator", certificate=certificates.self_signed.pem)
+    before = commands.path.read_bytes()
+    commands.path.parent.chmod(0o500)
+    try:
+        ran = commands.create("--print", trust="")
+    finally:
+        commands.path.parent.chmod(0o700)
+    commands.printed = commands.new.value
+    assert ran.status == 0
+    assert commands.path.read_bytes() == before
+    assert commands.live == [old, commands.new]
+
+
+@pytest.mark.parametrize("failure", ["refused", "lost"])
+def test_print_keeps_standard_output_empty_when_it_fails(
+    commands: Commands, failure: Failure
+) -> None:
+    commands.vco.failing(CREATE, failure)
+    ran = commands.create("--print")
+    assert ran.status == (3 if failure == "refused" else 5)
+    assert ran.out == ""
+    assert ran.err
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_print_that_cannot_write_revokes_the_token(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Closing the stream fails if the token is still in its buffer.
+    with (
+        Path("/dev/full").open("w", encoding="utf-8") as full,
+        monkeypatch.context() as m,
+    ):
+        m.setattr("sys.stdout", full)
+        ran = commands.create("--print", "--name", "mine")
+    assert ran.status == 1
+    assert ran.err == (
+        "the token cannot be written to standard output: No space left on device\n"
+        'the new token "mine" was revoked\n'
+    )
+    assert commands.live == []
+
+
+@pytest.mark.parametrize("words", [[], ["--print"]])
+def test_a_tokens_file_with_a_mistake_is_refused_first(
+    commands: Commands, words: list[str]
+) -> None:
+    _ = commands.save_old("operator")
+    commands.path.write_text("vcos: [hidden-word]\n", encoding="utf-8")
+    commands.secrets.append("hidden-word")
+    ran = commands.create(*words)
+    assert ran.status == 3
+    assert (ran.err if words else ran.out).startswith(f"refused: {commands.path}: ")
+    assert commands.prompts == 0
+
+
+@pytest.mark.parametrize(
+    ("host", "name"),
+    [
+        ("https://vco.example.net/", "vco.example.net"),
+        ("user@vco.example.net", "vco.example.net"),
+        (f"https://user:{PASSWORD}@VCO.example.net:8443/x", "vco.example.net:8443"),
+        ("vco.example.net/x", "vco.example.net"),
+        ("vco.example.net?x", "vco.example.net"),
+    ],
+)
+def test_a_url_is_refused_with_the_name_to_use(
+    commands: Commands, host: str, name: str
+) -> None:
+    commands.host = host
+    ran = commands.create()
+    assert ran == (
+        3,
+        f"refused: HOST is the name of the VCO and nothing else; write it as {name}\n",
+        "",
+    )
+    assert commands.prompts == 0
+
+
+@pytest.mark.parametrize(
+    "host", ["", "vco example", f"vco:{PASSWORD}", "vco:0", "vco:99999", "a%20b", "/x"]
+)
+def test_a_malformed_host_is_refused(commands: Commands, host: str) -> None:
+    commands.host = host
+    ran = commands.create()
+    assert ran == (
+        3,
+        (
+            "refused: HOST is not the name of a VCO; write it like vco.example.net, or"
+            " vco.example.net:8443 when it has a port\n"
+        ),
+        "",
+    )
+
+
+def test_the_host_is_stored_in_lowercase(commands: Commands) -> None:
+    _, _, port = commands.host.partition(":")
+    commands.host = f"LocalHost:{port}"
+    assert commands.create().status == 0
+    assert [*commands.saved.vcos] == [f"localhost:{port}"]
