@@ -5,7 +5,7 @@ from typing import Final, Literal, TypeAliasType, get_args
 from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.manage import overlay
 from pyvelo.manage.compare import FieldOutcome, compare_field, compare_resource
-from pyvelo.manage.flatten import FieldPath, Flat, flatten, starts_with, under
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, flatten, starts_with, under
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
@@ -372,7 +372,7 @@ def outcome(maps: list[dict[FieldPath, Json]], path: FieldPath) -> FieldOutcome:
     return compare_field(*values)
 
 
-def expected_record(row: Row, i: Inputs) -> Mapping[FieldPath, Json]:
+def expected_record(row: Row, i: Inputs) -> Leaves:
     p, d, o = maps = [at_rules(f) for f in i.compared()]
     match row.record:
         case "none":

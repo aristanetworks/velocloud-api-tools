@@ -5,7 +5,9 @@ from typing import Final, NamedTuple
 from execute_helpers import (
     configuration_named,
     device_settings_row,
+    make_segments_unreadable,
     make_vlan_unreadable,
+    run,
     shorten_guest_lease,
     u1_applied,
 )
@@ -128,3 +130,14 @@ async def test_the_view_says_which_edges_move(tmp_path: Path) -> None:
     move_spoke_1(files)
     after = (await read(fake, load(files), root)).after
     assert [after.moves(edge.name) for edge in (SPOKE_1, SPOKE_2)] == [True, False]
+
+
+async def test_an_edge_whose_move_the_run_holds_does_not_move(tmp_path: Path) -> None:
+    fake, root = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    assert (await run(fake, load(files), root)).ok
+    make_segments_unreadable(fake, SPOKE_1.name)
+    move_spoke_1(files)
+    after = (await read(fake, load(files), root)).after
+    assert not after.moves(SPOKE_1.name)

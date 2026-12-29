@@ -4,7 +4,7 @@ step = one scheduled call or module write; verified = re-read and found as
 written; stop = where and why a run ended before its last step.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -13,7 +13,6 @@ from pydantic import ValidationError
 
 from pyvelo.client.exceptions import ConfigConflictError, VcoOperationError
 from pyvelo.core.errors import VcoError
-from pyvelo.core.json import Json
 from pyvelo.manage import operations as ops
 from pyvelo.manage.bindings.calls import send, write_module
 from pyvelo.manage.bindings.calls.ids import OperationError, enterprise_of, unchanged
@@ -34,7 +33,7 @@ from pyvelo.manage.execute_record import (
 )
 from pyvelo.manage.execute_skip import module_label, needs_reading, skipped_told
 from pyvelo.manage.execute_write import ModuleWrite, build_write, removal_kept
-from pyvelo.manage.flatten import FieldPath, Flat, flatten, under
+from pyvelo.manage.flatten import Flat, Leaves, flatten, under
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import is_hub_role
@@ -154,7 +153,7 @@ class _Run:
         self,
         step: Call,
         ctx: Desired,
-        leaves: Mapping[FieldPath, Json],
+        leaves: Leaves,
         also: Sequence[GroupUpdate],
     ) -> int | None:
         op, key, context = step.operation, step.resource, self.context

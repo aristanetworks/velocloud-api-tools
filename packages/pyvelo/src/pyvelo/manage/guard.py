@@ -8,9 +8,8 @@ confirmed = an in-flight write whose fields read as it intended.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from pyvelo.core.json import Json
 from pyvelo.manage.compare import same_at
-from pyvelo.manage.flatten import FieldPath, Flat, starts_with, within
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, starts_with, within
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import keys_of_sites, references, via_name
 from pyvelo.manage.model import ResourceKey
@@ -29,17 +28,13 @@ class Guarded:
     """The name the VCO now gives the object, when it was renamed outside the run."""
 
 
-def _intended(
-    path: FieldPath, observed: Mapping[FieldPath, Json], sending: Sending | None
-) -> bool:
+def _intended(path: FieldPath, observed: Leaves, sending: Sending | None) -> bool:
     if sending is None or not within(path, sending.fields):
         return False
     return same_at(path, observed, sending.leaves)
 
 
-def _changed(
-    building: Building, observed: Mapping[FieldPath, Json]
-) -> tuple[FieldPath, ...]:
+def _changed(building: Building, observed: Leaves) -> tuple[FieldPath, ...]:
     reading = building.reading
     return tuple(
         sorted(

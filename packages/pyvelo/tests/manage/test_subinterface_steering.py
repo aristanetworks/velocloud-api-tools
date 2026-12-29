@@ -9,6 +9,7 @@ from execute_helpers import (
     device_settings_row,
     edge_named,
     make_cloud_security_unreadable,
+    make_segments_unreadable,
     provision_spoke,
     run,
     u1_applied,
@@ -18,8 +19,9 @@ from fake_vco import FakeVco, held
 from fake_vco_seed import Row
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
 from pyvelo.manage.draft import edit as draft_edit
+from pyvelo.manage.run_report import render_report
 from schedule_edits import SPOKE_FILE, add_spoke_b, move_spoke_1
-from schedule_helpers import copy_hub_and_spokes, edit, load
+from schedule_helpers import SPOKE_1, copy_hub_and_spokes, edit, load
 
 PROFILE: Final = "ut1-spoke"
 ROUTES: Final = "          routes: {edges: auto, nsds: auto}\n"
@@ -549,6 +551,24 @@ async def test_an_edge_moves_with_its_own_subinterface_where_the_port_is_routed(
     report = await run(fake, load(files), state)
     assert report.ok, report.refused
     assert edge_port(fake)["subinterfaces"] == [OWN]
+
+
+async def test_a_held_move_is_not_refused_for_the_edges_own_subinterface(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    edit(files, SPOKE_B_FILE, GE3, ACCESS)
+    assert (await run(fake, load(files), state)).ok
+    edge_port(fake)["subinterfaces"] = [OWN]
+    make_segments_unreadable(fake, SPOKE_1.name)
+    move_spoke_1(files)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert report.refused is None
+    assert "? Edge ut1-spoke-1 profile" in render_report(report)
+    assert writes(fake, since) == []
 
 
 @pytest.mark.parametrize("disabled", ["before", "as it moves"])

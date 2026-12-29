@@ -12,6 +12,7 @@ from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.flatten import (
     FieldPath,
+    Leaves,
     flatten,
     is_model,
     item_type,
@@ -50,9 +51,7 @@ def _locations(resource: Resource, source: Source) -> tuple[Location, ...]:
     return tuple(fields)
 
 
-def field_value(
-    model: type[BaseModel], field: str, leaves: Mapping[FieldPath, Json]
-) -> object:
+def field_value(model: type[BaseModel], field: str, leaves: Leaves) -> object:
     """*model*'s field *field* rebuilt from its *leaves*, the inverse of flatten."""
     info = model.model_fields[field]
     _, shape = shape_of(info.annotation, info.metadata)
@@ -70,7 +69,7 @@ def field_value(
     return field_adapter(model, field).validate_python(built)
 
 
-def resource_of(kind: Kind, leaves: Mapping[FieldPath, Json]) -> Resource:
+def resource_of(kind: Kind, leaves: Leaves) -> Resource:
     """The resource of *kind* rebuilt from its *leaves*, the inverse of flatten."""
     model = RESOURCES[kind]
     return model.model_validate(_model(model, (), leaves))
@@ -153,9 +152,7 @@ def _renames_kept(value: object, stated: object) -> object:
     return {key: _renamed(item, stated.get(key)) for key, item in value.items()}
 
 
-def _rebuilt(
-    model: type[BaseModel], at: Location, leaves: Mapping[FieldPath, Json]
-) -> object:
+def _rebuilt(model: type[BaseModel], at: Location, leaves: Leaves) -> object:
     depth = len(at.path) - 1
     own = {p[depth:]: v for p, v in under(leaves, (at.path,)).items()}
     return field_value(_owner(model, at), at.name, own)
@@ -184,9 +181,7 @@ def _optional(annotation: object) -> bool:
     return type(None) in get_args(annotation)
 
 
-def _model(
-    model: type[BaseModel], path: FieldPath, leaves: Mapping[FieldPath, Json]
-) -> dict[str, Json]:
+def _model(model: type[BaseModel], path: FieldPath, leaves: Leaves) -> dict[str, Json]:
     if leaves.get(path) == {}:
         return {}
     found: dict[str, Json] = {}
@@ -202,7 +197,7 @@ def _built(
     annotation: object,
     metadata: tuple[object, ...],
     path: FieldPath,
-    leaves: Mapping[FieldPath, Json],
+    leaves: Leaves,
 ) -> Value:
     if not leaves:
         return ABSENT

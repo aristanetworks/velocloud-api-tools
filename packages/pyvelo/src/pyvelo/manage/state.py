@@ -16,9 +16,9 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Final, NamedTuple, final
 
-from pyvelo.core.json import Absent, Json, same_json
+from pyvelo.core.json import Absent, same_json
 from pyvelo.manage.compare import FieldChange
-from pyvelo.manage.flatten import FieldPath, Flat, within
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, within
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.ownership import Kind
 from pyvelo.wire.fills import FilledModule
@@ -43,14 +43,14 @@ class Sending:
     """The fields a step writes and the leaves it intends there."""
 
     fields: frozenset[FieldPath]
-    leaves: Mapping[FieldPath, Json]
+    leaves: Leaves
 
 
 @dataclass(frozen=True)
 class Building:
     """The reading of a resource, and the step in flight on it."""
 
-    reading: Mapping[FieldPath, Json]
+    reading: Leaves
     sending: Sending | None = None
 
 
@@ -182,7 +182,7 @@ def _same_entries[K, V](
     )
 
 
-def _same_leaves(a: Mapping[FieldPath, Json], b: Mapping[FieldPath, Json]) -> bool:
+def _same_leaves(a: Leaves, b: Leaves) -> bool:
     return a is b or _same_entries(a, b, same_json)
 
 
@@ -237,9 +237,7 @@ def state_after(
     return Flat(leaves, frozenset())
 
 
-def taken_at(
-    flat: Flat, source: Mapping[FieldPath, Json], paths: Collection[FieldPath]
-) -> Flat:
+def taken_at(flat: Flat, source: Leaves, paths: Collection[FieldPath]) -> Flat:
     """*flat* with each of *paths* as *source* holds it; a path *source* lacks drops."""
     leaves = {p: v for p, v in flat.leaves.items() if p not in paths}
     leaves |= {p: source[p] for p in paths if p in source}

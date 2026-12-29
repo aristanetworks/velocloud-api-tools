@@ -1,13 +1,12 @@
 """Refusing a profile port's overlay change that would strand an edge's WAN link.
 
 reached edge = an edge of the port's device family on the profile after the run: on
-    it in the VCO and neither moved off nor deleted by the run, or moved onto it by
-    its file.
+    it in the VCO and neither moved off nor deleted by the run, or moved onto it or
+    created on it by the run.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cached_property
 from itertools import groupby
 from typing import Final, Literal, NamedTuple
 
@@ -27,17 +26,18 @@ from pyvelo.manage.bindings.wan_links_get import (
     link_ports,
     wan_link_rows,
 )
+from pyvelo.manage.checks.after_run import AfterRun, ports_overridden
 from pyvelo.manage.checks.edge_reader import EdgeReader
-from pyvelo.manage.compare import Action, FieldOutcome, ResourceComparison
+from pyvelo.manage.checks.proposed_run import ProposedRun
+from pyvelo.manage.compare import Action, ResourceComparison
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import Family
 from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.profile import Routed
-from pyvelo.manage.model.wan_link import linked_ports
 from pyvelo.manage.observe import ObserveError, checked_read
-from pyvelo.manage.plan import Plan, removed_edges
+from pyvelo.manage.plan import removed_edges
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 from pyvelo.wire.families import family_of
@@ -85,35 +85,58 @@ class _Change(NamedTuple):
     overlay: WanOverlay
 
 
+class _Written(NamedTuple):
+    """What the run leaves on a managed edge; empty for any other edge."""
+
+    overridden: frozenset[str] = frozenset()
+    """The ports that the edge overrides after the run."""
+    given_back: frozenset[str] = frozenset()
+    """The ports whose override the run removes."""
+    links: frozenset[str] | None = None
+    """The ports of its user-defined links; None when the run leaves them as stored."""
+
+
+def _written(after: AfterRun, name: str) -> _Written:
+    key = ResourceKey("Edge", name)
+    leaves = after.settings(key).leaves
+    overridden = ports_overridden(leaves)
+    links: set[str] = set()
+    for path in leaves:
+        match path:
+            case ("wan_links", _, "interfaces", port):
+                links.add(port)
+            case _:
+                pass
+    return _Written(
+        overridden,
+        after.changed_port_overrides(key) - overridden,
+        frozenset(links) if after.writes(key, ("wan_links",)) else None,
+    )
+
+
 @dataclass(frozen=True)
 class _Reached:
-    """A reached edge: what the edge list shows of it, and its file when managed."""
+    """A reached edge: what the edge list shows of it, and what the run writes to it."""
 
     name: str
     family: Family
     state: EdgeState | None
     recent_ports: frozenset[str] | None
     """The ports of the edge's recent links; None when the edge list gave none."""
-    file: Edge | None
     record: Mapping[str, Json] | None
     """The record to read the edge's configuration by; None when it is not made."""
-
-    @cached_property
-    def stated(self) -> frozenset[str] | None:
-        """User-defined links after the run, or None to keep the VCO links."""
-        links = self.file.wan_links if self.file is not None else None
-        return linked_ports(links) if links is not None else None
+    written: _Written
 
     def needs_config(self, change: _Change) -> bool:
-        """Whether the edge list and desired file leave this change undecided."""
+        """Whether the edge list and the run's changes leave this change undecided."""
         if self.family != change.family or self.state is EdgeState.NEVER_ACTIVATED:
             return False
-        if self.file is not None and change.port in self.file.port_overrides:
+        if change.port in self.written.overridden:
             return False
         if (
             change.overlay == "user_defined"
-            and self.stated is not None
-            and change.port in self.stated
+            and self.written.links is not None
+            and change.port in self.written.links
         ):
             return False
         return (
@@ -124,13 +147,16 @@ class _Reached:
 
 
 def _overlay_changes(
-    comparison: ResourceComparison, documents: Documents, snapshot: Snapshot
+    comparison: ResourceComparison,
+    documents: Documents,
+    snapshot: Snapshot,
+    after: AfterRun,
 ) -> Iterator[_Change]:
     name = comparison.key.name
     profile, wire = documents.profiles.get(name), snapshot.profiles.get(name)
     if profile is None or wire is None or comparison.action is not Action.UPDATE:
         return
-    for change in comparison.changes:
+    for change in after.changes(comparison.key):
         match change.path:
             case ("models", family, "interfaces", port):
                 pass
@@ -140,8 +166,7 @@ def _overlay_changes(
         mode = settings.interfaces.get(port) if settings is not None else None
         old = change.observed
         if (
-            change.outcome is FieldOutcome.APPLY
-            and isinstance(mode, Routed)
+            isinstance(mode, Routed)
             and mode.role == "wan"
             and is_dict(old)
             and old.get("role") == "wan"
@@ -157,12 +182,14 @@ def _overlay_changes(
             )
 
 
-def _changes(plan: Plan, documents: Documents, snapshot: Snapshot) -> list[_Change]:
+def _changes(run: ProposedRun) -> list[_Change]:
     return [
         change
-        for comparison in plan.resources
+        for comparison in run.plan.resources
         if comparison.key.kind == "Profile"
-        for change in _overlay_changes(comparison, documents, snapshot)
+        for change in _overlay_changes(
+            comparison, run.documents, run.snapshot, run.after
+        )
     ]
 
 
@@ -173,7 +200,9 @@ def _profile_id(row: GetEnterpriseEdgeListItem) -> int | None:
     return found if isinstance(found, int) else None
 
 
-def _reached(row: GetEnterpriseEdgeListItem, name: str, file: Edge | None) -> _Reached:
+def _reached(
+    row: GetEnterpriseEdgeListItem, name: str, file: Edge | None, after: AfterRun
+) -> _Reached:
     edge_id, model = row.id_, row.model_number
     if not isinstance(edge_id, int) or not isinstance(model, str):
         raise ObserveError(
@@ -190,8 +219,8 @@ def _reached(row: GetEnterpriseEdgeListItem, name: str, file: Edge | None) -> _R
         )
         if isinstance(links, list)
         else None,
-        file=file,
         record={"id": edge_id, "name": name, "modelNumber": model},
+        written=_Written() if file is None else _written(after, name),
     )
 
 
@@ -204,6 +233,7 @@ class _Reads:
     enterprise_id: int
     removed: frozenset[str]
     """The edges the run deletes."""
+    after: AfterRun
     edges: EdgeReader
 
     async def listed(self, what: str, where: Filter) -> list[GetEnterpriseEdgeListItem]:
@@ -238,15 +268,16 @@ class _Reads:
             on = _profile_id(row)
             if (
                 (on is None or on == change.profile_id)
-                and (file is None or file.profile == profile)
+                and (name is None or not self.after.moves(name))
                 and name not in self.removed
             ):
-                reached.append(_reached(row, name or str(row.name), file))
+                reached.append(_reached(row, name or str(row.name), file, self.after))
         on_profile = {edge.name for edge in reached}
         moving_on = {
             name: file
             for name, file in documents.edges.items()
             if file.profile == profile
+            and (self.after.moves(name) or name not in self.snapshot.edges)
             and name not in on_profile
             and file.model in families
         }
@@ -269,21 +300,25 @@ class _Reads:
             else []
         )
         found = {
-            name: _reached(row, name, files[name])
+            name: _reached(row, name, files[name], self.after)
             for row in rows
             if isinstance(row.id_, int) and (name := by_id.get(row.id_)) is not None
         }
         return [
-            found.get(name) or _unlisted(name, file, made.get(name))
+            found.get(name) or _unlisted(name, file, made.get(name), self.after)
             for name, file in files.items()
         ]
 
 
-def _unlisted(name: str, file: Edge, wire: EdgeWire | None) -> _Reached:
+def _unlisted(
+    name: str, file: Edge, wire: EdgeWire | None, after: AfterRun
+) -> _Reached:
     """An edge moving on that the edge list does not show; never activated if unmade."""
     if wire is None:
-        return _Reached(name, file.model, EdgeState.NEVER_ACTIVATED, None, file, None)
-    return _Reached(name, file.model, None, None, file, wire.record)
+        return _Reached(
+            name, file.model, EdgeState.NEVER_ACTIVATED, None, None, _Written()
+        )
+    return _Reached(name, file.model, None, None, wire.record, _written(after, name))
 
 
 class _Evidence(NamedTuple):
@@ -299,14 +334,10 @@ def _evidence(edge: _Reached, wire: EdgeWire | None) -> _Evidence:
     overrides = override_ports(wire) if wire is not None else {}
     if isinstance(overrides, Unrepresentable):
         overrides = {}
-    # Unmanaged and unreadable overrides survive the run.
-    exempt = frozenset(
-        port
-        for port, mode in overrides.items()
-        if edge.file is None or isinstance(mode, Unrepresentable)
-    )
     return _Evidence(
-        exempt, link_ports(rows, "USER_DEFINED"), link_ports(rows, "AUTO_DISCOVERED")
+        frozenset(overrides.keys() - edge.written.given_back),
+        link_ports(rows, "USER_DEFINED"),
+        link_ports(rows, "AUTO_DISCOVERED"),
     )
 
 
@@ -318,7 +349,7 @@ def _risk(edge: _Reached, change: _Change, evidence: _Evidence) -> _Risk | None:
     port = change.port
     if port in evidence.exempt:
         return None
-    kept = evidence.user if edge.stated is None else edge.stated
+    kept = evidence.user if edge.written.links is None else edge.written.links
     if change.overlay == "user_defined" and port in kept:
         return None
     if edge.state in _CONNECTED and edge.recent_ports is not None:
@@ -354,25 +385,27 @@ def _problem(documents: Documents, change: _Change, reasons: Sequence[str]) -> P
     )
 
 
-async def stranding_problems(
-    client: VcoClientProtocol,
-    documents: Documents,
-    snapshot: Snapshot,
-    plan: Plan,
-    edges: EdgeReader,
-) -> list[Problem]:
+async def stranding_problems(run: ProposedRun) -> list[Problem]:
     """Each profile port overlay change that would strand a reached edge's WAN link.
 
-    Reads nothing unless the plan changes a profile port's overlay; then the
+    Reads nothing unless the run changes a profile port's overlay; then the
     profile's edges with their recent links, and the configuration of each edge
     they do not clear.
     """
-    changes = _changes(plan, documents, snapshot)
+    changes = _changes(run)
     if not changes:
         return []
+    documents, snapshot = run.documents, run.snapshot
     if snapshot.enterprise_id is None:
         raise ObserveError("cannot read the profile's edges: no enterprise was read")
-    reads = _Reads(client, snapshot, snapshot.enterprise_id, removed_edges(plan), edges)
+    reads = _Reads(
+        run.client,
+        snapshot,
+        snapshot.enterprise_id,
+        removed_edges(run.plan),
+        run.after,
+        run.edges,
+    )
     problems: list[Problem] = []
     for _, grouped in groupby(changes, key=lambda change: change.profile):
         its = list(grouped)

@@ -11,7 +11,14 @@ from dataclasses import replace
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings.base import Source, is_module
 from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.manage.flatten import FieldPath, entry_of, flatten, starts_with, under
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Leaves,
+    entry_of,
+    flatten,
+    starts_with,
+    under,
+)
 from pyvelo.manage.markers import KeysOfSite, keys_of_sites, map_keys, via_name
 from pyvelo.manage.model import Resource, ResourceKey, Wanted
 from pyvelo.manage.read import Observation, Seen, held_in, observed_flat
@@ -165,7 +172,7 @@ def _with_write(
     steps: ResourceSteps,
     key: ResourceKey,
     source: Module,
-    resent: Mapping[FieldPath, Json],
+    resent: Leaves,
 ) -> ResourceSteps:
     built = next(
         (w for w in _writes(steps, build_only=True) if w.source == source), None

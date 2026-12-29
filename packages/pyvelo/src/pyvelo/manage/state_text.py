@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 from typing import Final, NamedTuple, final
 
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.manage.flatten import FieldPath, parse_path, render_path
+from pyvelo.manage.flatten import FieldPath, Leaves, parse_path, render_path
 from pyvelo.manage.model import ResourceKey, kind_named
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.problems import DocumentError
@@ -68,11 +68,11 @@ def _dump(entries: Mapping[str, Json]) -> str:
     )
 
 
-def _leaves(leaves: Mapping[FieldPath, Json]) -> dict[str, Json]:
+def _leaves(leaves: Leaves) -> dict[str, Json]:
     return {render_path(path): value for path, value in leaves.items()}
 
 
-def leaves_text(leaves: Mapping[FieldPath, Json]) -> str:
+def leaves_text(leaves: Leaves) -> str:
     """*leaves* as a state file's text."""
     return _dump(_leaves(leaves))
 

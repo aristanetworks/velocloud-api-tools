@@ -14,7 +14,7 @@ from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.plan_run import Planned, plan_unwritten
 from pyvelo.manage.snapshot import vco_id, vco_name
 from schedule_documents import DOCS
-from schedule_edits import SPOKE_FILE, make_ge3_access
+from schedule_edits import SPOKE_EDGE_FILES, SPOKE_FILE, make_ge3_access
 from schedule_helpers import HUB, SPOKE, copy_hub_and_spokes, edit, load
 from state_helpers import stored
 
@@ -43,6 +43,25 @@ async def test_a_plan_that_two_checks_need_an_edge_for_reads_it_once(
     _ = await planned(fake, files, state)
     assert stack_reads(fake, edge) == 1
     assert edge_lists_with_configuration(fake) == 1
+
+
+async def test_an_edge_that_the_wan_link_and_port_checks_need_is_read_once(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    edge = provision_spoke(fake, UNMANAGED)
+    fake.store.edges[edge].update(
+        edgeState="OFFLINE", activationState="ACTIVATED", recentLinks=[]
+    )
+    files = copy_hub_and_spokes(tmp_path)
+    overlay = "GE4: {mode: routed, role: wan, addressing: dhcp"
+    edit(files, SPOKE_FILE, f"{overlay}}}", f"{overlay}, overlay: user_defined}}")
+    for spoke in SPOKE_EDGE_FILES:
+        with (files / spoke).open("a") as file:
+            _ = file.write("wan_links:\n  isp: {mode: public, interfaces: [GE4]}\n")
+    make_ge3_access(files)
+    _ = await planned(fake, files, state)
+    assert stack_reads(fake, edge) == 1
 
 
 async def test_a_plan_without_a_change_that_needs_edges_reads_no_unmanaged_edge(

@@ -10,8 +10,8 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
-from pyvelo.core.json import ABSENT, Json, Value, same_json
-from pyvelo.manage.flatten import FieldPath, Flat, starts_with
+from pyvelo.core.json import ABSENT, Value, same_json
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, starts_with
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
@@ -145,9 +145,7 @@ def compare_field(previous: Value, desired: Value, observed: Value) -> FieldOutc
     return FieldOutcome.CONFLICT
 
 
-def same_at(
-    path: FieldPath, one: Mapping[FieldPath, Json], other: Mapping[FieldPath, Json]
-) -> bool:
+def same_at(path: FieldPath, one: Leaves, other: Leaves) -> bool:
     """Whether *one* and *other* hold the same value at *path*, or neither has one."""
     return same_value(one.get(path, ABSENT), other.get(path, ABSENT))
 

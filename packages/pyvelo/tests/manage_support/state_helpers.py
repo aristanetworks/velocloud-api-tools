@@ -11,8 +11,7 @@ from typing import Final
 
 import pytest
 from lab_vco import LOGICAL_ID
-from pyvelo.core.json import Json
-from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.flatten import Flat, Leaves
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import Building, Completion, ModuleKey, Sending, State
 from pyvelo.manage.state_files import opened_store, read_state
@@ -34,7 +33,7 @@ ON: Final = Completion("7.0.1.2", date(2026, 12, 16), None)
 STEP: Final = Building({("a",): 1}, Sending(frozenset({("a",)}), {("a",): 2}))
 
 
-def flat(leaves: Mapping[FieldPath, Json]) -> Flat:
+def flat(leaves: Leaves) -> Flat:
     return Flat(leaves, frozenset())
 
 

@@ -34,9 +34,7 @@ CHECKS: Final[tuple[Check, ...]] = (
         lambda run: profile_vlan_problems(run.documents, run.snapshot, run.after)
     ),
     reads_nothing(kept_vlan_problems),
-    lambda run: stranding_problems(
-        run.client, run.documents, run.snapshot, run.plan, run.edges
-    ),
+    stranding_problems,
     lambda run: edge_subinterface_problems(
         run.documents, run.snapshot, run.plan, run.after, run.edges
     ),

@@ -109,15 +109,8 @@ def override_subinterface_problems(
         edge = snapshot.edges.get(key.name) if key.kind == "Edge" else None
         if edge is None:
             continue
-        ports: set[str] = set()
-        for change in after.changes(key):
-            match change.path:
-                case ("overrides", "interfaces", port, *_):
-                    ports.add(port)
-                case _:
-                    pass
         own_by_port = _own_subinterfaces(edge, on_overridden_ports=True)
-        for port in sorted(ports):
+        for port in sorted(after.changed_port_overrides(key)):
             if own := own_by_port.get(port):
                 yield Problem(
                     documents.files.get(key),

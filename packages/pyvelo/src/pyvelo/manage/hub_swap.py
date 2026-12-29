@@ -3,14 +3,14 @@
 The first lists the old and new hubs; the second, after the rules, removes the old.
 """
 
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
 from pyvelo.core.json import ABSENT, Json, is_dict
 from pyvelo.manage.changes import names_in
 from pyvelo.manage.compare import FieldChange
-from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import HubSwap, Write
 
@@ -35,7 +35,7 @@ def _uses(flat: Flat) -> Iterator[_Use]:
         yield from (_Use(segment, path[:4], hub) for hub in names_in(hubs))
 
 
-def _listed(leaves: Mapping[FieldPath, Json], segment: str, name: str) -> list[str]:
+def _listed(leaves: Leaves, segment: str, name: str) -> list[str]:
     return names_in(leaves.get(("segments", segment, "vpn", name)))
 
 
