@@ -83,7 +83,7 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("name",), absent=REQUIRED, reads=MODELED),
     Key(("disabled",), absent=REQUIRED, reads=MODELED),
     Key(("override",), absent=False, reads=MODELED),
-    Key(("description",), absent="", reads=UNCHECKED),
+    Key(("description",), absent="", reads=MODELED),
     Key(("wanOverlay",), absent=REQUIRED, reads=MODELED),
     Key(("segmentId",), absent=REQUIRED, reads=MODELED),
     Key(("addressing", "type"), absent=REQUIRED, reads=MODELED),
@@ -97,14 +97,20 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("addressing", "password"), absent=None, reads=UNCHECKED),
     Key(("advertise",), absent=False, reads=MODELED),
     Key(("natDirect",), absent=REQUIRED, reads=MODELED),
-    Key(("dnsProxy",), absent=False, reads=False),
+    Key(("dnsProxy",), absent=False, reads=MODELED),
     # The VCO UI shows a routed port's absent pingResponse as on, unlike a VLAN's.
-    Key(("pingResponse",), absent=True, reads=True),
-    Key(("trusted",), absent=False, reads=False),
+    Key(("pingResponse",), absent=True, reads=MODELED),
+    # The VCO checks an untrusted port as SPECIFIC too, so trust alone changes nothing.
+    Key(
+        ("trusted",),
+        absent=False,
+        reads=MODELED,
+        idle=(Idle(("rpf",), value="SPECIFIC"),),
+    ),
     Key(
         ("rpf",),
         absent="SPECIFIC",
-        reads="SPECIFIC",
+        reads=MODELED,
         idle=(Idle(("trusted",), value=False),),
     ),
     Key(("underlayAccounting",), absent=True, reads=MODELED),
@@ -121,7 +127,7 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("l2", "speed"), absent=REQUIRED, reads=UNCHECKED, idle=_AUTONEGOTIATED),
     Key(("l2", "duplex"), absent=REQUIRED, reads=UNCHECKED, idle=_AUTONEGOTIATED),
     Key(("l2", "MTU"), absent=REQUIRED, reads=1500),
-    Key(("l2", "lldp"), absent=BLOCK_OFF, reads=BLOCK_OFF),
+    Key(("l2", "lldp"), absent=BLOCK_OFF, reads=MODELED),
     Key(("l2", "losDetection"), absent=False, reads=UNCHECKED),
     Key(
         ("l2", "probeInterval"),
@@ -188,17 +194,24 @@ VLAN_ROW: Final[tuple[Key, ...]] = (
 """A VLAN row's keys. `angularUpdate` is listed, but never tells two rows apart."""
 
 
-def _set_absent(row: dict[str, Json], key: Key) -> None:
-    """Give *key* its absent value in *row*; without one, remove the key."""
-    *parents, last = key.path
+def made_at(row: dict[str, Json], path: Sequence[str]) -> dict[str, Json] | None:
+    """The object at *path* in *row*, each absent or null one added; None for others."""
     holder = row
-    for part in parents:
+    for part in path:
         if holder.get(part) is None:
             holder[part] = {}
         inner = holder[part]
         if not is_dict(inner):
-            return
+            return None
         holder = inner
+    return holder
+
+
+def _set_absent(row: dict[str, Json], key: Key) -> None:
+    """Give *key* its absent value in *row*; without one, remove the key."""
+    *parents, last = key.path
+    if (holder := made_at(row, parents)) is None:
+        return
     if isinstance(key.absent, Required):
         holder.pop(last, None)
     else:

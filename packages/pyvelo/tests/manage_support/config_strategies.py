@@ -1,4 +1,5 @@
 import functools
+import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -40,6 +41,7 @@ from pyvelo.manage.model.profile import (
     ModelSettings,
     PolicyAction,
     PolicyMatch,
+    ReversePathForwarding,
     Routed,
     Segment,
     Trunk,
@@ -66,7 +68,7 @@ from pyvelo.wire.dhcp_options import (
     dhcp_catalog,
 )
 from pyvelo.wire.families import SUPPORTED_FAMILIES
-from pyvelo.wire.routed_rows import WanOverlay
+from pyvelo.wire.routed_rows import PortRole, WanOverlay
 
 VLAN_NAMES = ("a.b", "x y", "Voice & Data: [1]")
 RULE_NAMES = ("r1", "r.2", " #r 3 ", "r/4 (é): '&'")
@@ -142,8 +144,27 @@ IP_VERSIONS: Final = st.sampled_from(("both", "ipv4"))
 VLAN_IDS: Final = st.integers(1, 4094)
 LEASE_SECONDS: Final = st.sampled_from(LEASES)
 PROFILE_NAMES: Final = st.sampled_from(("p1", "p.2"))
+NO_SEGMENT: Final = st.none()
 PORT_ADDRESSING: Final = st.sampled_from(("dhcp", "static"))
 OVERLAYS: Final[tuple[WanOverlay, ...]] = get_args(WanOverlay.__value__)
+_PORT_FLAGS: Final = (
+    "advertise",
+    "nat_direct",
+    "edge_to_edge_encryption",
+    "underlay_accounting",
+    "ping_response",
+    "dns_proxy",
+    "lldp",
+)
+# One draw per port, so that a profile of many ports stays within Hypothesis's limits.
+PORT_SETTINGS: Final[st.SearchStrategy[dict[str, Any]]] = st.sampled_from(
+    [
+        dict(zip(_PORT_FLAGS, flags, strict=True)) | {"rpf": rpf, "description": text}
+        for text in ("", "to the core")
+        for rpf in get_args(ReversePathForwarding.__value__)
+        for flags in itertools.product((False, True), repeat=len(_PORT_FLAGS))
+    ]
+)
 DISABLED_PORT: Final = st.just(Disabled(mode="disabled"))
 FILTER_RULES: Final = st.lists(
     st.builds(
@@ -512,6 +533,24 @@ def vlans(
     return found
 
 
+@st.composite
+def _routed(
+    draw: st.DrawFn,
+    role: PortRole,
+    *,
+    segments: st.SearchStrategy[str | None] = NO_SEGMENT,
+    overlays: tuple[WanOverlay, ...] = ("auto_detected",),
+) -> Routed:
+    return Routed(
+        mode="routed",
+        role=role,
+        addressing=draw(PORT_ADDRESSING),
+        segment=draw(segments),
+        overlay=draw(st.sampled_from(overlays)),
+        **draw(PORT_SETTINGS),
+    )
+
+
 @functools.cache
 def _port_settings(
     options: tuple[str, ...],
@@ -522,25 +561,9 @@ def _port_settings(
 ) -> st.SearchStrategy[Any]:
     choices: list[st.SearchStrategy[Any]] = [DISABLED_PORT]
     if "ROUTED" in options and kind in {None, "routed_lan"}:
-        choices.append(
-            st.builds(
-                Routed,
-                mode=st.just("routed"),
-                role=st.just("lan"),
-                addressing=PORT_ADDRESSING,
-                segment=_one_of(segments),
-            )
-        )
+        choices.append(_routed("lan", segments=_one_of(segments)))
     if "ROUTED" in options and kind in {None, "routed_wan"}:
-        choices.append(
-            st.builds(
-                Routed,
-                mode=st.just("routed"),
-                role=st.just("wan"),
-                addressing=PORT_ADDRESSING,
-                overlay=st.sampled_from(overlays),
-            )
-        )
+        choices.append(_routed("wan", overlays=overlays))
     if "SWITCHED" in options and vlans and kind in {None, "switched"}:
         choices.append(
             st.builds(Access, mode=st.just("access"), vlan=st.sampled_from(vlans))
@@ -677,6 +700,7 @@ def routed_override(draw: st.DrawFn, segments: Sequence[str]) -> RoutedOverride:
         segment=draw(st.sampled_from(segments)) if role == "lan" else None,
         address=own.address,
         gateway=own.gateway,
+        **draw(PORT_SETTINGS),
     )
 
 

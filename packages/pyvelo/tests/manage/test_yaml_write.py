@@ -50,11 +50,13 @@ vlans:
   corp:
     vlan_id: 10  # the corp id
     segment: Global Segment
+    advertise: true
     addressing: {mode: per_edge}
   # guests
   guest:
     vlan_id: 20
     segment: Global Segment
+    advertise: true
     addressing: {mode: per_edge}
 # after vlans
 """
@@ -117,11 +119,12 @@ def test_a_new_entry_goes_last_before_the_comments_that_follow_the_map() -> None
         "vlan_id": 30,
         "segment": "Global Segment",
         "addressing": {"mode": "per_edge"},
+        "advertise": True,
     }
     text = _edited({("vlans", "voice"): new})
     assert text.endswith(
         "  voice:\n    vlan_id: 30\n    segment: Global Segment\n"
-        "    addressing: {mode: per_edge}\n# after vlans\n"
+        "    addressing: {mode: per_edge}\n    advertise: true\n# after vlans\n"
     )
 
 

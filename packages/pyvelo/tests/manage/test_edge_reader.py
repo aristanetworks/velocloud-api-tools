@@ -54,7 +54,7 @@ async def test_an_edge_that_the_wan_link_and_port_checks_need_is_read_once(
         edgeState="OFFLINE", activationState="ACTIVATED", recentLinks=[]
     )
     files = copy_hub_and_spokes(tmp_path)
-    overlay = "GE4: {mode: routed, role: wan, addressing: dhcp"
+    overlay = "GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false"
     edit(files, SPOKE_FILE, f"{overlay}}}", f"{overlay}, overlay: user_defined}}")
     for spoke in SPOKE_EDGE_FILES:
         with (files / spoke).open("a") as file:

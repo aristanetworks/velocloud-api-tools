@@ -102,7 +102,11 @@ def test_held_paths_leave_the_flat_leaves() -> None:
     profile = Profile(
         kind="Profile",
         name="ut1-hub",
-        vlans={"corp": Vlan(vlan_id=10, addressing=PerEdge(mode="per_edge"))},
+        vlans={
+            "corp": Vlan(
+                vlan_id=10, addressing=PerEdge(mode="per_edge"), advertise=True
+            )
+        },
     )
     flat = observed_flat(Observation(profile, {("vlans",): "x"}))
     assert flat.leaves == {
@@ -132,6 +136,7 @@ def test_render_observations() -> None:
                 addressing=Shared(
                     mode="shared", address=IPv4Interface("172.16.30.1/24")
                 ),
+                advertise=True,
             )
         },
     )
@@ -329,7 +334,7 @@ def test_read_resource_reads_one_object_as_the_snapshot_read_does() -> None:
     assert read_resource(found, ResourceKey("Edge", "nowhere"), names) is None
 
 
-CORP: Final = Vlan(vlan_id=10, addressing=PerEdge(mode="per_edge"))
+CORP: Final = Vlan(vlan_id=10, addressing=PerEdge(mode="per_edge"), advertise=True)
 RELAY: Final = Unrepresentable("vlan 'voice': relay mode")
 
 

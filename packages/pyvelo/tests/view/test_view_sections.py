@@ -111,15 +111,34 @@ async def test_the_interfaces_join_the_profiles_port_and_the_edges_values() -> N
     lines = body(await asked(lab(), "interfaces"))
     assert "  GE1: access, vlan corp [profile]" in lines
     assert "  GE2: trunk, vlans corp guest voice [profile]" in lines
-    assert "  GE3: routed, role wan, addressing dhcp [profile]" in lines
+    assert (
+        "  GE3: routed, role wan, addressing dhcp, advertise false [profile]" in lines
+    )
     assert sum(line.startswith("  ") for line in lines) == 10
+
+
+@pytest.mark.parametrize("subject", ["edge", "profile"])
+async def test_the_ports_name_each_roles_usual_settings(subject: str) -> None:
+    view = await opened(lab())
+    answer = (
+        await view.edge("ut1-spoke-2", "interfaces")
+        if subject == "edge"
+        else await view.profile("ut1-spoke", "interfaces")
+    )
+    assert (
+        "left out where usual: overlay auto_detected, ping_response true,"
+        " dns_proxy false, lldp false, rpf specific;"
+        " on a lan port, nat_direct false,"
+        " edge_to_edge_encryption false, underlay_accounting false; on a wan port,"
+        " nat_direct true, edge_to_edge_encryption true, underlay_accounting true"
+    ) in body(answer)
 
 
 async def test_the_vlans_join_the_profiles_vlan_and_the_edges_address() -> None:
     lines = body(await asked(lab(), "vlans"))
     assert (
-        "  corp: vlan_id 10, addressing per_edge [profile]; address 10.2.10.1/24 [edge]"
-        in lines
+        "  corp: advertise true, vlan_id 10, addressing per_edge [profile];"
+        " address 10.2.10.1/24 [edge]" in lines
     )
     [voice] = [line for line in lines if line.startswith("  voice: ")]
     assert "addressing address 172.16.30.1/24" in voice
@@ -155,13 +174,16 @@ async def test_an_edge_with_its_own_firewall_still_shows_its_vlans_and_ports() -
 async def test_a_port_that_cannot_be_read_is_unseen_and_the_others_print() -> None:
     def odd(modules: Any) -> None:
         rows = settings(modules)["models"]["edge6X0"]["routedInterfaces"]
-        next(r for r in rows if r["name"] == "GE3")["natDirect"] = False
+        next(r for r in rows if r["name"] == "GE3")["natDirect"] = "no"
 
     vco = lab(profile=odd)
     answer = await asked(vco, "interfaces")
     [held] = [one for one in answer.unseen if one.kind == "held" and "GE3" in one.where]
     assert "natDirect" in held.reason
-    assert "  GE4: routed, role wan, addressing dhcp [profile]" in answer.text
+    assert (
+        "  GE4: routed, role wan, addressing dhcp, advertise false [profile]"
+        in answer.text
+    )
     assert "cannot be shown" in (await asked(vco)).text.splitlines()[1]
 
 
@@ -378,6 +400,7 @@ def with_a_port_taken_over() -> LabVco:
             "mode": "routed",
             "role": "wan",
             "addressing": "static",
+            "advertise": False,
             "address": "192.0.2.2/30",
         }
     )

@@ -36,6 +36,7 @@ from pyvelo.manage.model import KIND_WORDS, RESOURCES, Resource, ResourceKey, ki
 from pyvelo.manage.model_path import PathRefused, known_steps, model_steps, retagged
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import Plan
+from pyvelo.manage.recorded_ports import early_problems
 from pyvelo.manage.rule_comments import drops_comments, only_adds_message
 from pyvelo.manage.units import Unit, moved_units, unit_of
 
@@ -364,9 +365,18 @@ def _unsettled(
     *,
     stated: bool,
 ) -> str | None:
-    """Why *verb* cannot settle *paths*: a retired file, or comments to drop."""
+    """Why *verb* cannot settle *paths*.
+
+    A port recorded before all its settings were stops only a resource still in files.
+    """
     if verb == "adopt":
         return None if stated else f"{comparison.key.label}: {_RETIRED}"
+    for port, problem in (early_problems(comparison) if stated else {}).items():
+        unit = unit_of(comparison.key.kind, port)
+        if any(
+            starts_with(p, port) or (unit is not None and unit.covers(p)) for p in paths
+        ):
+            return problem
     dropping = (
         c.path
         for c in comparison.changes

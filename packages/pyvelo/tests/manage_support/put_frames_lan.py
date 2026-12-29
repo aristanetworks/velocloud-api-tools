@@ -43,6 +43,12 @@ PORT_KEYS: Final = frozenset(
         "edgeToEdgeEncryption",
         "advertise",
         "underlayAccounting",
+        "pingResponse",
+        "dnsProxy",
+        "trusted",
+        "rpf",
+        "l2.lldp",
+        "description",
     }
 )
 EDGE_VLAN_KEYS: Final = frozenset(

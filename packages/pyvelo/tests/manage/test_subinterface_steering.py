@@ -29,7 +29,9 @@ STEERED: Final = (
     "          routes: {internet: direct, edges: auto, nsds: auto}\n"
     "          steering: {mode: mandatory, port: GE3, subinterface: 100}\n"
 )
-GE3: Final = "      GE3: {mode: routed, role: wan, addressing: dhcp}\n"
+GE3: Final = (
+    "      GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
+)
 
 
 def subinterface(number: int, **changed: object) -> Row:

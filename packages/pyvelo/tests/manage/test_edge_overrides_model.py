@@ -16,11 +16,13 @@ LAN_STATIC: Final[dict[str, Json]] = {
     "mode": "routed",
     "role": "lan",
     "addressing": "static",
+    "advertise": True,
 }
 WAN_DHCP: Final[dict[str, Json]] = {
     "mode": "routed",
     "role": "wan",
     "addressing": "dhcp",
+    "advertise": False,
 }
 ADDRESS: Final[dict[str, Json]] = {"address": "192.0.2.9/29"}
 
@@ -58,7 +60,7 @@ def test_a_static_lan_override_takes_the_global_segment_by_default() -> None:
 
 def test_a_dhcp_wan_override_of_a_profile_static_port_is_valid() -> None:
     assert hub_edge({"GE4": WAN_DHCP}).port_overrides["GE4"] == RoutedOverride(
-        mode="routed", role="wan", addressing="dhcp"
+        mode="routed", role="wan", addressing="dhcp", advertise=False
     )
 
 
@@ -143,7 +145,11 @@ def spoke_refusals(extra: Mapping[str, Json]) -> list[str]:
     return [str(p) for p in validation_problems(caught.value, None)]
 
 
-CAMS: Final[dict[str, Json]] = {"vlan_id": 40, "address": "10.2.40.1/26"}
+CAMS: Final[dict[str, Json]] = {
+    "vlan_id": 40,
+    "address": "10.2.40.1/26",
+    "advertise": True,
+}
 
 
 TWO_HOURS: Final[dict[str, Json]] = {"mode": "server", "lease": "2h"}
@@ -155,7 +161,11 @@ FIXED_9: Final[list[Json]] = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9
     ("extra", "refused"),
     [
         (
-            {"overrides": {"vlans": {"corp": {"address": "10.2.10.1/24"}}}},
+            {
+                "overrides": {
+                    "vlans": {"corp": {"address": "10.2.10.1/24", "advertise": True}}
+                }
+            },
             "overrides.vlans.corp: corp is also in vlans; state it once",
         ),
         (
@@ -181,7 +191,13 @@ FIXED_9: Final[list[Json]] = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9
         (
             {
                 "overrides": {
-                    "vlans": {"guest": {"address": "10.2.20.1/24", "dhcp": TWO_HOURS}}
+                    "vlans": {
+                        "guest": {
+                            "address": "10.2.20.1/24",
+                            "advertise": True,
+                            "dhcp": TWO_HOURS,
+                        }
+                    }
                 }
             },
             f"overrides.vlans.guest.dhcp.server.lease: {LEASE_REFUSED}",
@@ -204,7 +220,9 @@ def test_an_edge_states_its_vlans_whole_with_any_prefix_and_pool() -> None:
     edge = spoke_edge(
         {
             "vlans": {"corp": {"address": "10.2.10.1/25", "pool": pool}},
-            "overrides": {"vlans": {"guest": {"address": "10.2.20.1/25"}}},
+            "overrides": {
+                "vlans": {"guest": {"address": "10.2.20.1/25", "advertise": True}}
+            },
             "local_vlans": {"cams": CAMS},
         }
     )

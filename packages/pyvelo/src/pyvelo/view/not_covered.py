@@ -60,9 +60,9 @@ NOT_COVERED: Final[tuple[Gap, ...]] = (
     ),
     Gap("OSPF on ports", "interfaces"),
     Gap(
-        "RPF on untrusted ports",
+        "trust and RPF with no effect",
         "interfaces",
-        keys=("routedInterfaces[].rpf",),
+        keys=("routedInterfaces[].trusted", "routedInterfaces[].rpf"),
     ),
     Gap("loopbacks", "interfaces", keys=("loopbackInterfaces",)),
     Gap("LLDP and ARP timers", "interfaces", keys=("lldp", "l2Settings")),

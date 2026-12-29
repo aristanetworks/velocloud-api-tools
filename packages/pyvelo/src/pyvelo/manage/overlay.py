@@ -1,10 +1,11 @@
 """The user value a module write sends, rebuilt per binding field from leaves."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
-from typing import Final, TypeAliasType, get_args
+from typing import Final, TypeAliasType, get_args, override
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
 from pyvelo.manage.bindings import BY_KIND
@@ -22,9 +23,11 @@ from pyvelo.manage.flatten import (
     tagged_member,
     under,
 )
+from pyvelo.manage.load import field_problems
 from pyvelo.manage.location import Location
 from pyvelo.manage.model import RESOURCES, Resource, segments_of
-from pyvelo.manage.model.common import RENAMED_FROM
+from pyvelo.manage.model.common import RENAMED_FROM, FieldProblem
+from pyvelo.manage.model_path import without_tags
 from pyvelo.manage.owned import kept
 from pyvelo.manage.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagged
 from pyvelo.manage.read import field_adapter
@@ -32,6 +35,44 @@ from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import Write, is_held_key
 
 _RENAMED: Final = RENAMED_FROM[0]
+_PARTLY_LEFT: Final = "part of it would stay without the rest: it would have {}"
+
+
+class UnfitValue(PutError):  # noqa: N818 (a refusal, not a failure)
+    """A value to write that the user model refuses, with each field it is about."""
+
+    problems: tuple[FieldProblem, ...]
+
+    def __init__(self, problems: tuple[FieldProblem, ...]) -> None:
+        """Keep *problems*, also as the only argument, so the error pickles."""
+        super().__init__(problems)
+        self.problems = problems
+
+    @override
+    def __str__(self) -> str:
+        """The problems in one line, each at its field."""
+        return "; ".join(f"{render_path(p)}: {why}" for p, why in self.problems)
+
+
+@contextmanager
+def _checking(model: type[BaseModel], at: FieldPath) -> Generator[None]:
+    """Raise what is refused of the value at *at* in *model*, by its path there.
+
+    A value rebuilt from leaves is refused by its path in the model that holds it.
+    """
+    try:
+        yield
+    except UnfitValue as error:
+        raise UnfitValue(
+            tuple(((*at[:-1], *path), why) for path, why in error.problems)
+        ) from error
+    except ValidationError as error:
+        raise UnfitValue(
+            tuple(
+                (without_tags(model, (*at, *path)), why)
+                for path, why in field_problems(error)
+            )
+        ) from error
 
 
 def binding_fields(resource: Resource, source: Source) -> tuple[FieldPath, ...]:
@@ -87,7 +128,8 @@ def written(
 
     Under each key *held* names, which the reading lacks, the files' value stands
     in; the put leaves a held key as the VCO has it. A field held whole stays out, so
-    only the fields read are checked, not what they name in it.
+    only the fields read are checked, not what they name in it. Raises `UnfitValue`
+    when the VCO's values and the write's do not fit together.
     """
     unread = [
         p
@@ -107,7 +149,8 @@ def written(
     parts: dict[str, object] = dict(observed)
     segments = {s: dict(v) for s, v in segments_of(observed).items()}
     for at in sorted(fields, key=lambda f: f.path):
-        value = _desired(desired, at) if new else _rebuilt(model, at, leaves)
+        with _checking(model, at.path):
+            value = _desired(desired, at) if new else _rebuilt(model, at, leaves)
         if not new and at.segment is None:
             value = _renames_kept(value, _desired(desired, at))
         if new and kept(_owner(model, at), at.name, value):
@@ -118,15 +161,15 @@ def written(
             segments.setdefault(at.segment, {})[at.name] = value
     if "segments" in parts:
         segment_model = _segment_model(model)
-        parts["segments"] = {
-            s: _checked(
-                segment_model,
-                own,
-                whole=not any(starts_with(p, ("segments", s)) for p in unread),
-            )
-            for s, own in segments.items()
-        }
-    return _checked(model, parts, whole=not unread)
+        checked: dict[str, BaseModel] = {}
+        for s, own in segments.items():
+            path = ("segments", s)
+            whole = not any(starts_with(p, path) for p in unread)
+            with _checking(model, path):
+                checked[s] = _checked(segment_model, own, whole=whole)
+        parts["segments"] = checked
+    with _checking(model, ()):
+        return _checked(model, parts, whole=not unread)
 
 
 def _checked[M: BaseModel](
@@ -209,7 +252,7 @@ def _built(
         case Tagged(key=key):
             member = tagged_member(core, key, leaves.get((*path, key)))
             if member is None:
-                raise PutError(f"{render_path(path)} holds no {key} to tell its kind")
+                raise UnfitValue(((path, _PARTLY_LEFT.format(f"no {key}")),))
             built = _model(member, path, leaves)
         case KeyedMap():
             keys = dict.fromkeys(p[depth] for p in leaves if len(p) > depth)
@@ -229,9 +272,9 @@ def _built(
         case Set():
             built = [p[depth] for p in leaves if len(p) == depth + 1]
         case Ordered():
-            order = leaves[path]
+            order = leaves.get(path)
             if not is_list(order):
-                raise PutError(f"{render_path(path)} holds no order")
+                raise UnfitValue(((path, _PARTLY_LEFT.format("no order")),))
             built = [leaves[(*path, str(key))] for key in order]
         case _:
             built = leaves[path]

@@ -91,6 +91,15 @@ def known_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
     return tuple(steps)
 
 
+def without_tags(model: type[BaseModel], path: FieldPath) -> FieldPath:
+    """*path* less the tag Pydantic adds after each union value it validates."""
+    for end, step in enumerate(known_steps(model, path), 1):
+        tagged = isinstance(step.shape, Tagged) and end < len(path)
+        if tagged and tagged_field(step.core, path[end]) is None:
+            return without_tags(model, (*path[:end], *path[end + 1 :]))
+    return path
+
+
 def item_model(steps: Sequence[PathStep]) -> type[BaseModel] | None:
     """The model of the list item *steps* lead to, if they lead to one."""
     if not steps or steps[-1].role != "item":

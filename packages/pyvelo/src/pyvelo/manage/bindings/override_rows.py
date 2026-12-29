@@ -16,6 +16,7 @@ from typing import NamedTuple, TypedDict
 
 from pyvelo.core.json import ABSENT, Json, copy_json, dig, is_dict, same_json
 from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
     NOT_YET,
     as_object,
@@ -29,11 +30,14 @@ from pyvelo.manage.bindings.helpers import (
     typed,
 )
 from pyvelo.manage.bindings.interface_rows import (
-    ROLE_VALUES,
     TYPICAL_ADDRESSING,
     WAN_SEGMENT_ID,
     WIRE_ADDRESSING,
+    PortSettings,
+    read_settings,
     role_and_addressing,
+    set_setting,
+    wire_settings,
 )
 from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
@@ -169,11 +173,17 @@ def override_row(
     if not own_dhcp and port.address is not None:
         fill_absent(row, stamped("edge_routed_first_address"))
     row |= {
-        **ROLE_VALUES[port.role],
         "override": True,
         "segmentId": segment_id if port.role == "lan" else WAN_SEGMENT_ID,
         "wanOverlay": WAN_OVERLAYS[PortOverlay(port.role, port.overlay)],
     }
+    for keys in wire_settings(port):
+        for path, value in keys.items():
+            set_setting(row, path, value)
+    # The VCO shows an override without the key as having no description.
+    row.pop("description", None)
+    if port.description:
+        row["description"] = port.description
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[port.role]
     addressing = row["addressing"]
@@ -217,6 +227,7 @@ class _Stated(NamedTuple):
     segment_id: int
     segment: str | None
     own: EdgeInterface
+    settings: PortSettings
 
 
 def _stated(
@@ -238,7 +249,10 @@ def _stated(
     own = read_address(label, addressing) if kind == "static" else EdgeInterface()
     if isinstance(own, Unrepresentable):
         return own
-    return _Stated(overlay, kind, segment_id, segment, own)
+    settings = read_settings(label, row)
+    if isinstance(settings, Unrepresentable):
+        return settings
+    return _Stated(overlay, kind, segment_id, segment, own, settings)
 
 
 def read_override(
@@ -267,11 +281,15 @@ def read_override(
             segment=stated.segment,
             address=stated.own.address,
             gateway=stated.own.gateway,
+            **stated.settings,
         ),
     )
     if isinstance(port, Unrepresentable):
         return port
-    expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
+    try:
+        expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
+    except PutError as error:
+        return Unrepresentable(str(error))
     as_stored = copy_json(dict(row))
     _options_listed(as_stored)
     return (

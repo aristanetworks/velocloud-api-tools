@@ -124,8 +124,8 @@ class VlanSettings(UserModel):
     """Whether the Edge answers pings on its VLAN address."""
     dns_proxy: bool = True
     """Whether the Edge acts as DNS proxy for the VLAN's clients."""
-    advertise: bool = True
-    """Whether the Edge advertises the VLAN's network to the overlay."""
+    advertise: bool
+    """Whether the Edge advertises the VLAN's network to the overlay; always stated."""
 
 
 class Vlan(VlanSettings):

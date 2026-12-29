@@ -33,7 +33,6 @@ class HeldValue(NamedTuple):
     path: Path
     value: Json
     reads: Json
-    under: Mapping[Path, Value] = {}
 
 
 HUB: Final = profile_at("03-hub-ge4-routed", "ut1-hub")[0]
@@ -118,6 +117,8 @@ def test_a_key_with_no_absent_meaning_stays_absent(key: str) -> None:
 IDLE_PORT_VALUES: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
     "rpf": ({("trusted",): False}, ("rpf",), "LOOSE"),
     "rpf, trusted absent": ({("trusted",): ABSENT}, ("rpf",), "LOOSE"),
+    "trusted": ({("rpf",): "SPECIFIC"}, ("trusted",), True),
+    "trusted, rpf absent": ({("rpf",): ABSENT}, ("trusted",), True),
     "speed": ({AUTO: True}, SPEED, "1G"),
     "duplex": ({AUTO: True}, DUPLEX, "HALF"),
     "probe interval": ({LOSS: False}, PROBE, "5"),
@@ -128,6 +129,7 @@ IDLE_PORT_VALUES: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
 }
 VALUES_IN_EFFECT: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
     "rpf": ({("trusted",): True}, ("rpf",), "LOOSE"),
+    "trusted": ({("rpf",): "LOOSE"}, ("trusted",), True),
     "speed": ({AUTO: False}, SPEED, "1G"),
     "duplex": ({AUTO: False}, DUPLEX, "HALF"),
     "probe interval": ({LOSS: True}, PROBE, "5"),
@@ -200,10 +202,6 @@ def test_ospf_that_is_off_keeps_only_its_switch_and_override() -> None:
 HELD_PORT_VALUES: Final[Sequence[HeldValue]] = (
     HeldValue(("addressing", "interfaceAddress"), value="192.0.2.1", reads=None),
     HeldValue(("addressing", "tagLogicalId"), value="tag", reads=None),
-    HeldValue(("dnsProxy",), value=True, reads=False),
-    HeldValue(("pingResponse",), value=False, reads=True),
-    HeldValue(("trusted",), value=True, reads=False),
-    HeldValue(("rpf",), value="LOOSE", reads="SPECIFIC", under={("trusted",): True}),
     HeldValue(("evdslModemAttached",), value=True, reads=False),
     HeldValue(("encryptOverlay",), value=False, reads=True),
     HeldValue(("overlayPreference",), value="IPv6", reads="IPv4"),
@@ -212,7 +210,6 @@ HELD_PORT_VALUES: Final[Sequence[HeldValue]] = (
     HeldValue(("vlanId",), value=10, reads=None),
     HeldValue(AUTO, value=False, reads=True),
     HeldValue(("l2", "MTU"), value=1400, reads=1500),
-    HeldValue(("l2", "lldp"), value={"enabled": True}, reads={"enabled": False}),
     HeldValue(OSPF_ON, value=True, reads=False),
     HeldValue(("radiusAuthentication",), value={"enabled": True}, reads=RADIUS_OFF),
     HeldValue(("slave",), value=True, reads=False),
@@ -253,7 +250,7 @@ def test_a_value_pyvelo_does_not_read_holds_the_row(
     row: dict[str, Json], table: Sequence[Key], case: HeldValue
 ) -> None:
     assert not isinstance(read_row(row, table), Unrepresentable)
-    stored = with_values(row, {**case.under, case.path: case.value})
+    stored = with_values(row, {case.path: case.value})
     key = next(key for key in table if key.path == case.path)
     assert unread_key("row", meanings(stored, table), [key]) == Unrepresentable(
         f"{' '.join(['row', *case.path[:-1]])}: {case.path[-1]} is"

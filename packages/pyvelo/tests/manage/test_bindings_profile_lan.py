@@ -5,6 +5,7 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edited, profile_at
+from port_settings import SETTING_CASES, SETTING_IDS, SettingCase, stating, with_case
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings import interface_rows, vlan_dhcp_get
 from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
@@ -19,16 +20,17 @@ from pyvelo.wire.families import FAMILIES
 from pyvelo.wire.row_tables import ROUTED_ROW, VLAN_ROW, meanings
 from row_values import Changes, with_values
 
-WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp")
+WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp", advertise=False)
 DAY: Final = DhcpServer(mode="server", lease=timedelta(hours=24))
 PER_EDGE: Final = PerEdge(mode="per_edge", prefix_length=24)
 STAGE_10_VLANS: Final = {
-    "Corporate": Vlan(vlan_id=1, addressing=PER_EDGE, dhcp=DAY),
-    "corp": Vlan(vlan_id=10, addressing=PER_EDGE, dhcp=DAY),
+    "Corporate": Vlan(vlan_id=1, addressing=PER_EDGE, dhcp=DAY, advertise=True),
+    "corp": Vlan(vlan_id=10, addressing=PER_EDGE, dhcp=DAY, advertise=True),
     "guest": Vlan(
         vlan_id=20,
         addressing=PER_EDGE,
         dhcp=DhcpServer(mode="server", lease=timedelta(hours=4)),
+        advertise=True,
     ),
     "voice": Vlan(
         vlan_id=30,
@@ -251,7 +253,11 @@ def test_a_trunk_untagged_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> N
 def test_stage_03_hub_ge4_is_a_routed_lan_port() -> None:
     assert read_models("03-hub-ge4-routed", "ut1-hub") == edge6x0(
         GE4=Routed(
-            mode="routed", role="lan", addressing="static", segment="Global Segment"
+            mode="routed",
+            role="lan",
+            addressing="static",
+            advertise=True,
+            segment="Global Segment",
         )
     )
 
@@ -344,9 +350,13 @@ def test_routed_port_with_a_static_wan_reads_static() -> None:
 
     wire, names = changed("03-hub-ge4-routed", "ut1-hub", static)
     assert INTERFACES.get(wire, names) == edge6x0(
-        GE1=Routed(mode="routed", role="wan", addressing="static"),
+        GE1=Routed(mode="routed", role="wan", addressing="static", advertise=False),
         GE4=Routed(
-            mode="routed", role="lan", addressing="static", segment="Global Segment"
+            mode="routed",
+            role="lan",
+            addressing="static",
+            advertise=True,
+            segment="Global Segment",
         ),
     )
 
@@ -360,7 +370,11 @@ def test_routed_port_with_a_user_defined_overlay_reads_it() -> None:
     found = INTERFACES.get(wire, names)
     assert isinstance(found, dict)
     assert found["edge6X0"].interfaces["GE1"] == Routed(
-        mode="routed", role="wan", addressing="dhcp", overlay="user_defined"
+        mode="routed",
+        role="wan",
+        addressing="dhcp",
+        advertise=False,
+        overlay="user_defined",
     )
 
 
@@ -397,7 +411,11 @@ def port_read(port: str, changes: Changes) -> Interface | str:
 
 
 LAN: Final = Routed(
-    mode="routed", role="lan", addressing="static", segment="Global Segment"
+    mode="routed",
+    role="lan",
+    addressing="static",
+    advertise=True,
+    segment="Global Segment",
 )
 PORT_READS: Final[Mapping[str, tuple[str, Changes, Interface]]] = {
     "keys absent with their usual meaning": (
@@ -412,28 +430,80 @@ PORT_READS: Final[Mapping[str, tuple[str, Changes, Interface]]] = {
         },
         WAN,
     ),
-    "VNF insertion": ("GE4", {("vnfInsertion",): True}, LAN),
-}
-PORT_HOLDS: Final[Mapping[str, tuple[str, Changes, str]]] = {
     "LAN without advertise": (
         "GE4",
         {("advertise",): ABSENT},
-        ": advertise is false, not true",
-    ),
-    "LAN without accounting": (
-        "GE4",
-        {("underlayAccounting",): ABSENT},
-        ": underlayAccounting is true, not false",
+        LAN.model_copy(update={"advertise": False}),
     ),
     "WAN that advertises": (
         "GE3",
         {("advertise",): True},
-        ": advertise is true, not false",
+        WAN.model_copy(update={"advertise": True}),
+    ),
+    "LAN whose absent encryption and accounting mean on": (
+        "GE4",
+        {("edgeToEdgeEncryption",): ABSENT, ("underlayAccounting",): ABSENT},
+        stating(LAN, edge_to_edge_encryption=True, underlay_accounting=True),
+    ),
+    "reverse path forwarding of an untrusted port": ("GE3", {("rpf",): "LOOSE"}, WAN),
+    "unknown reverse path forwarding of an untrusted port": (
+        "GE3",
+        {("rpf",): "STRICT"},
+        WAN,
+    ),
+    "trusted port that checks as specific": (
+        "GE4",
+        {("trusted",): True, ("rpf",): "SPECIFIC"},
+        LAN,
+    ),
+    "trusted port without a reverse path forwarding": (
+        "GE3",
+        {("trusted",): True, ("rpf",): ABSENT},
+        WAN,
+    ),
+    "null description": ("GE3", {("description",): None}, WAN),
+    "VNF insertion": ("GE4", {("vnfInsertion",): True}, LAN),
+}
+PORT_HOLDS: Final[Mapping[str, tuple[str, Changes, str]]] = {
+    "advertise that is no boolean": (
+        "GE3",
+        {("advertise",): "no"},
+        ': advertise is "no", not true or false',
     ),
     "no NAT Direct": (
         "GE3",
         {("natDirect",): ABSENT},
-        ": natDirect is absent, not true",
+        ": natDirect is absent, not true or false",
+    ),
+    "null NAT Direct": (
+        "GE3",
+        {("natDirect",): None},
+        ": natDirect is null, not true or false",
+    ),
+    "a number for a flag": (
+        "GE3",
+        {("dnsProxy",): 1},
+        ": dnsProxy is 1, not true or false",
+    ),
+    "LLDP that is no boolean": (
+        "GE3",
+        {("l2", "lldp"): {"enabled": "yes"}},
+        ' l2 lldp: enabled is "yes", not true or false',
+    ),
+    "unknown reverse path forwarding": (
+        "GE3",
+        {("trusted",): True, ("rpf",): "STRICT"},
+        ': rpf is "STRICT", not "SPECIFIC", "LOOSE" or "DISABLED"',
+    ),
+    "trusted that is no boolean": (
+        "GE3",
+        {("trusted",): "yes", ("rpf",): "LOOSE"},
+        ': trusted is "yes", not false or true',
+    ),
+    "description that is no text": (
+        "GE3",
+        {("description",): 5},
+        ": description: Input should be a valid string",
     ),
     "no overlay preference": (
         "GE3",
@@ -480,6 +550,14 @@ def test_a_routed_port_the_model_cannot_state_is_held(
     port: str, changes: Changes, reason: str
 ) -> None:
     assert port_read(port, changes) == f"models.edge6X0 port {port}{reason}"
+
+
+@pytest.mark.parametrize(("port", "usual"), [("GE3", WAN), ("GE4", LAN)])
+@pytest.mark.parametrize("case", SETTING_CASES, ids=SETTING_IDS)
+def test_a_port_setting_reads_as_stored(
+    port: str, usual: Routed, case: SettingCase
+) -> None:
+    assert port_read(port, case.wire) == with_case(usual, case)
 
 
 def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:

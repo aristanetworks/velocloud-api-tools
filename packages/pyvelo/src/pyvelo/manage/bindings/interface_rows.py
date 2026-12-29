@@ -1,11 +1,12 @@
 """Reads of one profile port row, switched or routed, and the tables they check."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, TypedDict
+from typing import Final, NamedTuple, TypedDict
 
-from pyvelo.core.json import ABSENT, Json, is_list, whole
+from pyvelo.core.json import ABSENT, Json, dig, is_list, same_json, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
     NOT_YET,
     as_object,
@@ -15,14 +16,20 @@ from pyvelo.manage.bindings.helpers import (
     unread_key,
 )
 from pyvelo.manage.flatten import render_value
-from pyvelo.manage.model.profile import Access, Interface, Routed, Trunk
+from pyvelo.manage.model.profile import (
+    Access,
+    Interface,
+    ReversePathForwarding,
+    Routed,
+    Trunk,
+)
+from pyvelo.wire.fills import WirePath
 from pyvelo.wire.routed_rows import (
     PORT_OVERLAYS,
     PortAddressing,
     PortOverlay,
-    PortRole,
 )
-from pyvelo.wire.row_tables import ROUTED_ROW, meanings
+from pyvelo.wire.row_tables import ROUTED_ROW, made_at, meanings
 
 UNMODELLED_TYPES: Final = frozenset({"wireless", "usb"})
 TYPICAL_L2: Final[dict[str, Json]] = {
@@ -37,21 +44,6 @@ TYPICAL_ADDRESSING: Final[dict[str, Json]] = {
     "gateway": None,
     "netmask": None,
 }
-ROLE_VALUES: Final[Mapping[PortRole, Mapping[str, Json]]] = {
-    "wan": {
-        "advertise": False,
-        "natDirect": True,
-        "edgeToEdgeEncryption": True,
-        "underlayAccounting": True,
-    },
-    "lan": {
-        "advertise": True,
-        "natDirect": False,
-        "edgeToEdgeEncryption": False,
-        "underlayAccounting": False,
-    },
-}
-"""What pyvelo writes on a routed port of each role for the settings no field states."""
 WAN_SEGMENT_ID: Final = -1
 """The `segmentId` of every WAN port, which is in no segment."""
 ADDRESSING: Final[dict[Json, PortAddressing]] = {
@@ -60,6 +52,50 @@ ADDRESSING: Final[dict[Json, PortAddressing]] = {
 }
 WIRE_ADDRESSING: Final[Mapping[PortAddressing, Json]] = {
     kind: wire for wire, kind in ADDRESSING.items()
+}
+
+
+class PortSettings(TypedDict):
+    """The settings of a routed port of either role, by the model's field names."""
+
+    advertise: bool
+    nat_direct: bool
+    edge_to_edge_encryption: bool
+    underlay_accounting: bool
+    ping_response: bool
+    dns_proxy: bool
+    lldp: bool
+    rpf: ReversePathForwarding
+    description: str
+
+
+class _Setting(NamedTuple):
+    paths: tuple[WirePath, ...]
+    """The keys of a routed row that together store the setting."""
+    values: tuple[tuple[tuple[bool | str, ...], bool | str], ...]
+    """What those keys store, with the model's value for it."""
+
+
+def _flag(*path: str) -> _Setting:
+    return _Setting((path,), (((True,), True), ((False,), False)))
+
+
+_SETTINGS: Final[Mapping[str, _Setting]] = {
+    "advertise": _flag("advertise"),
+    "nat_direct": _flag("natDirect"),
+    "edge_to_edge_encryption": _flag("edgeToEdgeEncryption"),
+    "underlay_accounting": _flag("underlayAccounting"),
+    "ping_response": _flag("pingResponse"),
+    "dns_proxy": _flag("dnsProxy"),
+    "lldp": _flag("l2", "lldp", "enabled"),
+    "rpf": _Setting(
+        (("trusted",), ("rpf",)),
+        (
+            ((False, "SPECIFIC"), "specific"),
+            ((True, "LOOSE"), "loose"),
+            ((True, "DISABLED"), "disabled"),
+        ),
+    ),
 }
 
 
@@ -181,6 +217,57 @@ def role_and_addressing(
     return overlay, kind
 
 
+def _unknown_value(
+    label: str, row: dict[str, Json], path: WirePath, known: Sequence[Json]
+) -> Unrepresentable | None:
+    """Why the key at *path* of *row* holds none of the *known* values, or None."""
+    *parents, key = path
+    stored = as_object(dig(row, *parents)).get(key, ABSENT)
+    if any(same_json(stored, wire) for wire in known):
+        return None
+    *others, last = dict.fromkeys(render_value(wire) for wire in known)
+    return Unrepresentable(
+        f"{' '.join([label, *parents])}: {key} is {render_value(stored)},"
+        f" not {', '.join(others)} or {last}"
+    )
+
+
+def read_settings(label: str, meant: Mapping[str, Json]) -> Read[PortSettings]:
+    """The settings routed row *meant*, a row's `meanings`, states, or why not."""
+    row = dict(meant)
+    found: dict[str, Json] = {"description": row.get("description")}
+    for name, (paths, values) in _SETTINGS.items():
+        known_by_key = zip(*(wires for wires, _ in values), strict=True)
+        for path, known in zip(paths, known_by_key, strict=True):
+            if problem := _unknown_value(label, row, path, known):
+                return problem
+        stored = [dig(row, *path) for path in paths]
+        found[name] = next(
+            (own for wires, own in values if same_json(stored, list(wires))), None
+        )
+    return typed(label, found, PortSettings)
+
+
+def wire_settings(port: Routed) -> Iterator[dict[WirePath, Json]]:
+    """What the keys of a routed row that store each setting of *port* hold.
+
+    Its description is not among them.
+    """
+    stated: dict[str, Json] = port.model_dump(mode="json", include=set(_SETTINGS))
+    for name, (paths, values) in _SETTINGS.items():
+        wires = next(w for w, own in values if same_json(own, stated[name]))
+        yield dict(zip(paths, wires, strict=True))
+
+
+def set_setting(row: dict[str, Json], path: WirePath, value: Json) -> None:
+    """Set the setting at *path* of routed row *row*, in place, to *value*."""
+    *parents, key = path
+    if (holder := made_at(row, parents)) is None:
+        at = ".".join(parents)
+        raise PutError(f"port {row['name']}: {at} of the profile's row is no object")
+    holder[key] = value
+
+
 def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interface]:
     """A routed port row as a LAN or WAN routed port, or why not."""
     meant = meanings(raw, ROUTED_ROW)
@@ -193,19 +280,24 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     (role, overlay), addressing = kind
     if problem := (
         unread_key(label, meant, ROUTED_ROW)
-        or expect(label, meant, ROLE_VALUES[role])
         or (role == "wan" and expect(label, meant, {"segmentId": WAN_SEGMENT_ID}))
         or expect(f"{label} addressing", row["addressing"], TYPICAL_ADDRESSING)
     ):
         return problem
-    if role == "wan":
-        return Routed(mode="routed", role="wan", addressing=addressing, overlay=overlay)
-    segment = at.segments.get(row["segmentId"])
-    if segment is None:
+    settings = read_settings(label, meant)
+    if isinstance(settings, Unrepresentable):
+        return settings
+    segment = at.segments.get(row["segmentId"]) if role == "lan" else None
+    if role == "lan" and segment is None:
         return Unrepresentable(f"{label}: segmentId {row['segmentId']} is no segment")
     return built(
         label,
         lambda: Routed(
-            mode="routed", role="lan", addressing=addressing, segment=segment
+            mode="routed",
+            role=role,
+            addressing=addressing,
+            segment=segment,
+            overlay=overlay,
+            **settings,
         ),
     )

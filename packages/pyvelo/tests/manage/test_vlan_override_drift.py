@@ -25,6 +25,7 @@ EDGE_ONLY: Final = ("local_vlans", "edgeonly")
 GUEST_LINE: Final = "  guest: {address: 10.2.20.1/24}\n"
 GUEST_OVERRIDE: Final = (
     "overrides:\n  vlans:\n    guest:\n      dhcp: {mode: server, lease: 4h}\n"
+    "      advertise: true\n"
     "      address: 10.2.20.1/24\n"
 )
 
@@ -116,7 +117,8 @@ async def test_adopting_a_vlan_made_in_the_vco_writes_it_into_local_vlans(
     result = await adopted(fake, DOCS, folder, state, Named(SPOKE_2, EDGE_ONLY))
     assert isinstance(result, Adopted)
     assert (folder / SPOKE_2_FILE).read_text() == before + (
-        "local_vlans:\n  edgeonly: {address: 10.1.50.1/24, vlan_id: 50}\n"
+        "local_vlans:\n"
+        "  edgeonly: {advertise: true, address: 10.1.50.1/24, vlan_id: 50}\n"
     )
     assert await adopted_converge(fake, folder, state)
 

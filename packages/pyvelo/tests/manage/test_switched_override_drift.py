@@ -34,7 +34,9 @@ GE2: Final = ("interfaces", "GE2")
 OVERRIDE_GE2: Final = ("overrides", "interfaces", "GE2")
 UI_TRUNK: Final = Trunk(mode="trunk", vlans=("corp", "guest"))
 IDS: Final = {"corp": 10, "guest": 20, "voice": 30, "cams": 40}
-CAMS: Final = "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26}\n"
+CAMS: Final = (
+    "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true}\n"
+)
 OVERRIDES_YAML: Final = (
     "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [corp, guest]}\n"
 )
@@ -186,7 +188,8 @@ async def test_a_held_switched_take_over_is_rolled_back_not_adopted(
 GE3: Final = ("interfaces", "GE3")
 OVERRIDE_GE3: Final = ("overrides", "interfaces", "GE3")
 ROUTED_GE3: Final = (
-    "overrides:\n  interfaces:\n    GE3: {mode: routed, role: wan, addressing: dhcp}\n"
+    "overrides:\n  interfaces:\n"
+    "    GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
 )
 
 

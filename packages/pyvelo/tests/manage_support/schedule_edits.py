@@ -10,7 +10,8 @@ SPOKE_EDGE_FILES: Final = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
 GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
 GUEST_VLAN: Final = (
     "  guest:\n    vlan_id: 20\n    segment: Global Segment\n"
-    "    addressing: {mode: per_edge}\n    dhcp: {mode: server, lease: 4h}\n"
+    "    addressing: {mode: per_edge}\n    advertise: true\n"
+    "    dhcp: {mode: server, lease: 4h}\n"
 )
 LAB_VLAN: Final = (
     GUEST_VLAN.replace("guest", "lab").replace("20", "40").replace("4h", "24h")
@@ -47,7 +48,7 @@ def remove_guest_addresses(root: Path, *files: str) -> None:
 
 
 def make_ge3_access(root: Path) -> None:
-    routed = "GE3: {mode: routed, role: wan, addressing: dhcp}"
+    routed = "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}"
     edit(root, SPOKE_FILE, routed, "GE3: {mode: access, vlan: corp}")
 
 

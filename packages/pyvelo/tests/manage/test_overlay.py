@@ -7,7 +7,7 @@ import pytest
 from config_strategies import address_groups, edges, profiles
 from hypothesis import given
 from hypothesis import strategies as st
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings import BY_KIND
 from pyvelo.manage.bindings.base import Source, is_module
@@ -26,7 +26,13 @@ from pyvelo.manage.model import RESOURCES, Profile, Resource, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.edge import EdgeSegment
 from pyvelo.manage.model.profile import Segment, Trunk
-from pyvelo.manage.overlay import binding_fields, field_value, resource_of, written
+from pyvelo.manage.overlay import (
+    UnfitValue,
+    binding_fields,
+    field_value,
+    resource_of,
+    written,
+)
 from pyvelo.manage.owned import kept
 from pyvelo.manage.ownership import KeyedMap, Ordered, Set
 from pyvelo.manage.problems import DocumentError
@@ -420,5 +426,5 @@ def test_written_refuses_a_value_the_model_refuses() -> None:
     )
     assert GLOBAL_SEGMENT in observed.segments
     write = Write(SPOKE, "deviceSettings", changes, "build")
-    with pytest.raises(ValidationError):
+    with pytest.raises(UnfitValue):
         _ = written(observed, observed, write, new=False, held=())

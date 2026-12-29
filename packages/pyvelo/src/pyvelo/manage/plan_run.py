@@ -27,6 +27,7 @@ from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import LifecycleError, Refusal, life_of
 from pyvelo.manage.lives import Lives, facts_of, lives
 from pyvelo.manage.load import Documents
+from pyvelo.manage.merged_values import check_merged
 from pyvelo.manage.model import RESOURCES, Profile, ResourceKey, Target
 from pyvelo.manage.observe import (
     ObserveError,
@@ -45,6 +46,7 @@ from pyvelo.manage.read import (
     observed_flats,
     read_snapshot,
 )
+from pyvelo.manage.recorded_ports import check_recorded
 from pyvelo.manage.referrers import foreign_references
 from pyvelo.manage.renames import Renames
 from pyvelo.manage.rule_comments import (
@@ -289,6 +291,11 @@ def _unheld(seen: Seen, released: Mapping[ResourceKey, frozenset[FieldPath]]) ->
     }
 
 
+def _check_plan(planned: Plan) -> None:
+    check_recorded(planned)
+    check_comments(planned.resources)
+
+
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
@@ -299,6 +306,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     rolled_back: Chosen = NOTHING_CHOSEN,
     stamps_comments: bool = False,
     takes_roles: Collection[ResourceKey] | None = None,
+    checks_values: bool = True,
 ) -> Planned | RunReport:
     """Plan a run of *documents*, or the report that refuses it.
 
@@ -307,7 +315,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     store keeps those building files, and forgets the objects no longer managed,
     only when the run is not refused. With *stamps_comments*, a run that adds a
     comment looks up its author first. Hub role calls are planned only for the profiles
-    in *takes_roles*, or for every profile when it is None.
+    in *takes_roles*, or for every profile when it is None. *checks_values* refuses a
+    write whose value would not be valid with what the VCO holds.
     """
     renaming: dict[ResourceKey, PendingRename] = {}
     try:
@@ -366,7 +375,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     edges = EdgeReader(client, snapshot)
     try:
-        check_comments(planned.resources)
+        _check_plan(planned)
         await check_run(
             ProposedRun(
                 client,
@@ -419,8 +428,9 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             renaming=renaming,
             observations=seen,
             complete=complete,
+            released=rolled_back.released,
         )
-        prepared.context.released = rolled_back.released
+        check_merged(scheduled.steps if checks_values else (), prepared.context)
         if stamps_comments:
             prepared.context.comment_stamp = await _comment_stamp(
                 client, planned, prepared.context.scheduled
@@ -460,17 +470,23 @@ class Selected(NamedTuple):
     chosen: Chosen
 
 
-async def plan_unwritten(
+async def plan_unwritten(  # noqa: PLR0913 (the run's inputs and what it checks)
     documents: Documents,
     client: VcoClientProtocol,
     state: State,
     *,
     version: Callable[[], str] = unix_ms,
     complete: bool = False,
+    checks_values: bool = True,
 ) -> Planned | RunReport:
     """Plan a run on *state* held in memory, which saves nothing."""
     return await plan_run(
-        documents, client, Store(state), version=version, complete=complete
+        documents,
+        client,
+        Store(state),
+        version=version,
+        complete=complete,
+        checks_values=checks_values,
     )
 
 
@@ -486,9 +502,12 @@ async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by whi
     """*selection* resolved against a plan on *state* that saves nothing.
 
     A selection the plan refuses raises `SelectionRefused`; a run refused before
-    planning is returned. A run refused after planning releases no held unit.
+    planning is returned. A run refused after planning releases no held unit. The
+    values are not checked: settling the selection may be what makes them valid.
     """
-    planned = await plan_unwritten(documents, client, state, version=version)
+    planned = await plan_unwritten(
+        documents, client, state, version=version, checks_values=False
+    )
     if planned.plan is None:
         return planned
     held = planned.context.holds if isinstance(planned, Planned) else {}

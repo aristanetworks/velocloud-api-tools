@@ -65,10 +65,13 @@ CAMS: Final = LocalVlan(
     address=at(TAKE_OVER, 40, 26),
     pool=Pool(start=10, size=20),
     dhcp=lease(14400),
+    advertise=True,
 )
-GUEST: Final = VlanOverride(address=at(TAKE_OVER, 20), dhcp=lease(14400))
+GUEST: Final = VlanOverride(
+    address=at(TAKE_OVER, 20), dhcp=lease(14400), advertise=True
+)
 type _Read = tuple[set[int], dict[str, VlanOverride], dict[str, LocalVlan]]
-EDGE_ONLY: Final = LocalVlan(vlan_id=50, address=at(UI_LOCAL, 50))
+EDGE_ONLY: Final = LocalVlan(vlan_id=50, address=at(UI_LOCAL, 50), advertise=True)
 READ: Final[dict[str, _Read]] = {
     SETUP: ({1, 10, 20}, {}, {}),
     TAKE_OVER: ({1, 10}, {"guest": GUEST}, {"cams": CAMS}),

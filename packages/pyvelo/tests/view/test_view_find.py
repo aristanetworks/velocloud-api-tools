@@ -49,7 +49,10 @@ async def test_a_group_is_found_with_the_rules_that_use_it() -> None:
 async def test_an_address_is_found_in_the_vlan_that_holds_it() -> None:
     found = groups_of(await asked(lab(), "10.2.10.7"))
     assert found["edge ut1-spoke-2  section=vlans"] == [
-        "  corp: vlan_id 10, addressing per_edge [profile]; address 10.2.10.1/24 [edge]"
+        (
+            "  corp: advertise true, vlan_id 10, addressing per_edge [profile];"
+            " address 10.2.10.1/24 [edge]"
+        )
     ]
     assert not any("ut1-spoke-1" in where for where in found)
 

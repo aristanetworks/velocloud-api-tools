@@ -28,9 +28,12 @@ from state_helpers import stored
 
 SPOKE_PROFILE: Final = "profiles/ut1-spoke.yaml"
 SPOKES: Final = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
-GE3_AUTO: Final = "      GE3: {mode: routed, role: wan, addressing: dhcp}\n"
+GE3_AUTO: Final = (
+    "      GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
+)
 GE3_USER: Final = (
-    "      GE3: {mode: routed, role: wan, addressing: dhcp, overlay: user_defined}\n"
+    "      GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false,"
+    " overlay: user_defined}\n"
 )
 LINK: Final = "wan_links:\n  isp-a:\n    mode: public\n    interfaces: [GE3]\n"
 
@@ -242,7 +245,7 @@ async def test_to_user_defined_passes_a_managed_edge_overriding_the_port_this_ru
     with (files / SPOKES[0]).open("a") as file:
         _ = file.write(
             "overrides:\n  interfaces:\n"
-            "    GE3: {mode: routed, role: wan, addressing: dhcp}\n"
+            "    GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
         )
     set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
     assert (await run(fake, load(files), state)).ok

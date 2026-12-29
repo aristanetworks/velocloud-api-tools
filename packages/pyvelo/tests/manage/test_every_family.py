@@ -7,6 +7,7 @@ from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.interfaces_put import put_models
 from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.profile import Routed
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 
 CREATED: Final = "02-hub-profile-created"
@@ -66,9 +67,11 @@ def test_a_null_ping_response_reads_as_answering_pings() -> None:
     assert INTERFACES.get(nulled, names) == INTERFACES.get(wire, names)
 
 
-def test_a_routed_port_not_answering_pings_is_unrepresentable() -> None:
+def test_a_routed_port_not_answering_pings_reads_as_silent() -> None:
     wire, names = profile_at(CREATED, "ut1-hub")
     silent = edited(wire, _virtual_ge3(ping_response=False))
-    assert INTERFACES.get(silent, names) == Unrepresentable(
-        "models.virtual port GE3: pingResponse is false, not true"
-    )
+    found = INTERFACES.get(silent, names)
+    assert not isinstance(found, Unrepresentable)
+    port = found["virtual"].interfaces["GE3"]
+    assert isinstance(port, Routed)
+    assert port.ping_response is False

@@ -168,7 +168,7 @@ def test_an_edge_address_may_have_its_own_prefix_length(root: Path) -> None:
 def test_fixed_ips_need_the_profile_vlans_dhcp_server(
     root: Path, dhcp: str, refused: tuple[str, ...]
 ) -> None:
-    per_edge = "    addressing: {mode: per_edge}\n    dhcp: "
+    per_edge = "    addressing: {mode: per_edge}\n    advertise: true\n    dhcp: "
     edit(root, SPOKE, per_edge + "{mode: server, lease: 24h}", per_edge + dhcp)
     edit(
         root,
@@ -351,7 +351,7 @@ def test_vlan_segment_other_than_global(root: Path) -> None:
 
 
 def test_lan_port_segment_other_than_global(root: Path) -> None:
-    edit(root, HUB, "static, segment: Global Segment", "static, segment: Branch")
+    edit(root, HUB, "true, segment: Global Segment", "true, segment: Branch")
     assert found(root) == (
         Problem(
             HUB,
@@ -627,8 +627,8 @@ def test_a_wan_link_follows_the_role_an_override_gives_its_port(root: Path) -> N
         root,
         HUB_1,
         "  GE4: {address: 192.0.2.2/30}\n",
-        "GE4: {mode: routed, role: wan, addressing: dhcp}\n"
-        "    GE3: {mode: routed, role: lan, addressing: dhcp}",
+        "GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
+        "    GE3: {mode: routed, role: lan, addressing: dhcp, advertise: true}",
     )
     with (root / HUB_1).open("a") as file:
         file.write(
@@ -650,12 +650,20 @@ def test_a_profile_static_port_overridden_needs_no_inherited_address(
     root: Path,
 ) -> None:
     line = "  GE4: {address: 192.0.2.2/30}\n"
-    override(root, HUB_1, line, "GE4: {mode: routed, role: wan, addressing: dhcp}")
+    override(
+        root,
+        HUB_1,
+        line,
+        "GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false}",
+    )
     assert found(root) == ()
 
 
 def test_an_override_of_a_switched_profile_port_is_refused(root: Path) -> None:
-    port = "GE1: {mode: routed, role: lan, addressing: static, address: 10.0.0.1/24}"
+    port = (
+        "GE1: {mode: routed, role: lan, addressing: static, advertise: true,"
+        " address: 10.0.0.1/24}"
+    )
     override(root, SPOKE_2, "  GE1: {}\n", port)
     assert found(root) == (
         Problem(
@@ -668,7 +676,10 @@ def test_an_override_of_a_switched_profile_port_is_refused(root: Path) -> None:
 
 
 def test_override_segment_other_than_global(root: Path) -> None:
-    port = "GE3: {mode: routed, role: lan, addressing: dhcp, segment: Branch}"
+    port = (
+        "GE3: {mode: routed, role: lan, addressing: dhcp, advertise: true,"
+        " segment: Branch}"
+    )
     override(root, HUB_1, "  GE3: {}\n", port)
     assert found(root) == (
         Problem(
@@ -680,7 +691,8 @@ def test_override_segment_other_than_global(root: Path) -> None:
 
 
 USER_DEFINED_GE3: Final = (
-    "GE3: {mode: routed, role: wan, addressing: dhcp, overlay: user_defined}"
+    "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false,"
+    " overlay: user_defined}"
 )
 GE3_LINK: Final = "wan_links:\n  isp-a: {mode: public, interfaces: [GE3]}\n"
 
@@ -696,7 +708,7 @@ def test_a_profile_user_defined_port_needs_a_link_on_each_of_its_edges(
     edit(
         root,
         SPOKE,
-        "      GE3: {mode: routed, role: wan, addressing: dhcp}\n",
+        "      GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n",
         f"      {USER_DEFINED_GE3}\n",
     )
     link_ge3(root, SPOKE_2)
@@ -721,7 +733,9 @@ def test_an_override_with_a_user_defined_overlay_needs_a_link(root: Path) -> Non
     assert found(root) == ()
 
 
-GUEST_OVERRIDE: Final = "overrides:\n  vlans:\n    guest: {address: 10.2.20.1/25}\n"
+GUEST_OVERRIDE: Final = (
+    "overrides:\n  vlans:\n    guest: {address: 10.2.20.1/25, advertise: true}\n"
+)
 GUEST_ADDRESS: Final = "  guest: {address: 10.2.20.1/24}\n"
 
 
@@ -737,8 +751,8 @@ def test_a_vlan_both_inherited_and_taken_over_is_refused(root: Path) -> None:
         load_documents(root)
 
 
-LOCAL_GUEST: Final = "guest: {vlan_id: 40, address: 10.2.40.1/24}"
-LOCAL_20: Final = "cams: {vlan_id: 20, address: 10.2.40.1/24}"
+LOCAL_GUEST: Final = "guest: {vlan_id: 40, address: 10.2.40.1/24, advertise: true}"
+LOCAL_20: Final = "cams: {vlan_id: 20, address: 10.2.40.1/24, advertise: true}"
 
 
 @pytest.mark.parametrize(
@@ -766,7 +780,7 @@ def test_a_local_vlan_the_profile_has_is_refused(
 def test_a_local_vlan_on_no_profile_vlan_is_valid(root: Path) -> None:
     (root / SPOKE_2).write_text(
         (root / SPOKE_2).read_text()
-        + "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26,"
+        + "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true,"
         " pool: {start: 10, size: 20}, dhcp: {mode: server, lease: 4h}}\n"
     )
     assert found(root) == ()
@@ -775,7 +789,10 @@ def test_a_local_vlan_on_no_profile_vlan_is_valid(root: Path) -> None:
 def test_a_switched_override_names_profile_and_local_vlans(root: Path) -> None:
     override(root, SPOKE_2, "  GE2: {}\n", "GE2: {mode: trunk, vlans: [cams, voice]}")
     with (root / SPOKE_2).open("a") as file:
-        file.write("local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26}\n")
+        file.write(
+            "local_vlans:\n"
+            "  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true}\n"
+        )
     assert found(root) == ()
 
 

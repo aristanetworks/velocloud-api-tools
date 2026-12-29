@@ -57,6 +57,11 @@ _MISPLACED = (
 _EMPTY_KEY = "the key is empty; give a value or leave the key out"
 _EMPTY_ITEM = "the list item is empty; give a value or remove the item"
 
+_NOT_STATED: Final[Mapping[str, str]] = {
+    "advertise": "not stated; write advertise: true or advertise: false",
+}
+"""What to say of a missing field with no default, by field name."""
+
 
 class StatedRename(NamedTuple):
     """A resource the files state with `renamed_from`."""
@@ -155,6 +160,18 @@ def _yaml_files(root: Path) -> Iterator[PurePosixPath]:
                 yield PurePosixPath(*path.parts)
 
 
+def _missing(loc: FieldPath, stated: Json, message: str) -> FieldProblem:
+    """The problem of a field missing from *stated*.
+
+    Its own wording if it has one, else *message*.
+    """
+    if (told := _NOT_STATED.get(loc[-1])) is None:
+        return loc, message
+    # Pydantic puts the mode of a port between its name and the field.
+    tagged = is_dict(stated) and loc[-2:-1] == (stated.get("mode"),)
+    return ((*loc[:-2], loc[-1]) if tagged else loc), told
+
+
 def field_problems(error: ValidationError) -> Iterator[FieldProblem]:
     """Each message in *error*, with the field path it is about."""
     for item in error.errors(include_url=False):
@@ -164,6 +181,8 @@ def field_problems(error: ValidationError) -> Iterator[FieldProblem]:
             yield from (((*loc, *path), message) for path, message in pairs)
         elif item["type"] == "value_error":
             yield loc, item["msg"].removeprefix("Value error, ")
+        elif item["type"] == "missing":
+            yield _missing(loc, item["input"], item["msg"])
         else:
             yield loc, item["msg"]
 
