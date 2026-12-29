@@ -1,0 +1,140 @@
+"""`token add`: save an API token that was made in the VCO's web interface."""
+
+import asyncio
+import os
+from dataclasses import dataclass
+from datetime import timedelta
+
+from pydantic import SecretStr
+
+from pyvelo.client.auth import clean_token
+from pyvelo.client.exceptions import (
+    VcoCredentialsError,
+    VcoOperationError,
+    VcoTokenOwnerError,
+    is_dead_token,
+)
+from pyvelo.client.token_owner import ApiTokenDetails
+from pyvelo.manage.token_common import (
+    API_TOKEN,
+    CommandEndedError,
+    accepted_certificate,
+    asked_secret,
+    refusal,
+    told,
+    vco_host,
+)
+from pyvelo.manage.token_file import (
+    LONGEST_DAYS,
+    changing_tokens,
+    prove_changeable,
+    read_tokens,
+    tokens_path,
+)
+from pyvelo.manage.token_levels import (
+    TokenSession,
+    saved_token,
+    signed_in,
+    token_entry,
+)
+from pyvelo.manage.token_login import LoginLevel, owner_level, seen_through
+from pyvelo.manage.token_saving import (
+    Place,
+    Progress,
+    carried_out,
+    end_old,
+    refuse_second,
+    save_token,
+    tell_waiting,
+)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AddOrder:
+    """What the command line of `add` asks for."""
+
+    host: str
+    token_stdin: bool
+    replace: bool
+    trust: str | None
+
+
+def add_token(order: AddOrder) -> int:
+    """Save a token as *order* asks, and tell how that ended; the exit status."""
+    progress = Progress(nothing="nothing was saved")
+    return carried_out(lambda: _ask_and_keep(order, progress), progress)
+
+
+def _ask_and_keep(order: AddOrder, progress: Progress) -> None:
+    host = vco_host(order.host)
+    path = tokens_path(os.environ)
+    prove_changeable(path)
+    saved = read_tokens(path).kept_for(host).certificate
+    certificate = accepted_certificate(host, saved=saved, given=order.trust)
+    token = asked_secret(API_TOKEN, piped=order.token_stdin)
+    _refuse_unsendable(token)
+    with changing_tokens(path, waiting=tell_waiting) as file:
+        place = Place(file, host, certificate)
+        asyncio.run(_add(token, place, progress, replace=order.replace))
+
+
+def _refuse_unsendable(token: SecretStr) -> None:
+    text = token.get_secret_value()
+    # The client would take a first word for the scheme, and send the text as it is.
+    if len(text.split()) > 1:
+        raise refusal("an API token has no blanks inside it")
+    try:
+        _ = clean_token(text)
+    except VcoCredentialsError as error:
+        raise refusal(told(error)) from error
+
+
+async def _add(
+    token: SecretStr, place: Place, progress: Progress, *, replace: bool
+) -> None:
+    host = place.host
+    async with signed_in(
+        host, token, place.certificate, read_only=not replace
+    ) as sender:
+        level, details = await _asked(sender)
+        kept = place.file.tokens.kept_for(host)
+        old = saved_token(kept, level)
+        # Revoking the token that is added would end the only one the user has.
+        again = old is not None and old.token_id == details.token_id
+        if again:
+            old = None
+        else:
+            refuse_second(host, level, kept, replace=replace)
+        entry = token_entry(level, token, details, lifetime_days=_days(details))
+        try:
+            save_token(place, level, entry, old, progress)
+        except CommandEndedError:
+            if progress.result is None:
+                progress.result = (
+                    "the file keeps this token as it was saved before"
+                    if again
+                    else "the token is not saved; it still works"
+                )
+            raise
+        if old is not None:
+            await seen_through(end_old(sender, level, old, progress))
+
+
+async def _asked(sender: TokenSession) -> tuple[LoginLevel, ApiTokenDetails]:
+    """Whose token it is that *sender* sends with, and what the VCO tells about it."""
+    try:
+        details = await sender.details()
+        return await owner_level(sender, details.owner), details
+    except VcoOperationError as error:
+        raise refusal(
+            "the VCO does not accept this token: it has expired or was revoked"
+            if is_dead_token(error)
+            else told(error)
+        ) from error
+    except VcoTokenOwnerError as error:
+        raise refusal(told(error)) from error
+
+
+def _days(details: ApiTokenDetails) -> int:
+    days = round((details.expires - details.created) / timedelta(days=1))
+    return min(max(days, 1), LONGEST_DAYS)

@@ -31,6 +31,8 @@ from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.yaml import dump_yaml, load_yaml
 
 _LOCK: Final = "tokens.lock"
+LONGEST_DAYS: Final = 365
+"""The longest lifetime of an API token."""
 _OTHERS_ANY: Final = stat.S_IRWXG | stat.S_IRWXO
 _OTHERS_WRITE: Final = stat.S_IWGRP | stat.S_IWOTH
 _FOR_THE_FILE: Final = object()
@@ -83,7 +85,7 @@ class SavedToken(_Entry):
     """The ID of that user."""
     expires: _Moment
     """When it stops working, in UTC to the second."""
-    lifetime_days: int = Field(ge=1, le=365)
+    lifetime_days: int = Field(ge=1, le=LONGEST_DAYS)
     """How many days it was made for."""
 
 

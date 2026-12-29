@@ -1,18 +1,18 @@
 """The commands `python -m pyvelo.manage token …`, for the user's VCO API tokens."""
 
 import argparse
-from typing import Final
 
+from pyvelo.manage.token_add import AddOrder, add_token
 from pyvelo.manage.token_common import CommandParser, SecretiveParser
 from pyvelo.manage.token_create import CreateOrder, create_token
-
-_LONGEST_DAYS: Final = 365
+from pyvelo.manage.token_file import LONGEST_DAYS
+from pyvelo.manage.token_list import list_tokens
 
 
 def _days(text: str) -> int:
-    if text.isdecimal() and 1 <= int(text) <= _LONGEST_DAYS:
+    if text.isdecimal() and 1 <= int(text) <= LONGEST_DAYS:
         return int(text)
-    raise argparse.ArgumentTypeError(f"takes a whole number from 1 to {_LONGEST_DAYS}")
+    raise argparse.ArgumentTypeError(f"takes a whole number from 1 to {LONGEST_DAYS}")
 
 
 def _name(text: str) -> str:
@@ -31,12 +31,25 @@ def add_token_commands(parser: CommandParser) -> None:
     commands = parser.add_subparsers(
         dest="token_command", required=True, parser_class=SecretiveParser
     )
-    create = commands.add_parser(
-        "create",
-        help="log in with a password, make an API token and save it",
-        allow_abbrev=False,
+    _create_arguments(
+        commands.add_parser(
+            "create",
+            help="log in with a password, make an API token and save it",
+            allow_abbrev=False,
+        )
     )
-    create.add_argument("host", metavar="HOST", help="the VCO's name, without https://")
+    _add_arguments(
+        commands.add_parser(
+            "add",
+            help="save an API token that was made in the VCO's web interface",
+            allow_abbrev=False,
+        )
+    )
+    _ = commands.add_parser("list", help="show which API tokens are saved")
+
+
+def _create_arguments(create: CommandParser) -> None:
+    _host_argument(create)
     create.add_argument("--username", metavar="USER", required=True)
     create.add_argument(
         "--operator", action="store_true", help="the user is an operator's"
@@ -51,18 +64,41 @@ def add_token_commands(parser: CommandParser) -> None:
     )
     create.add_argument("--name", type=_name, help="the token's name in the VCO")
     ends = create.add_mutually_exclusive_group()
-    ends.add_argument(
-        "--replace",
-        action="store_true",
-        help="revoke the token saved for the same operator, MSP or enterprise",
-    )
+    _replace_option(ends)
     ends.add_argument(
         "--print",
         dest="printed",
         action="store_true",
         help="write the token to standard output and do not save it",
     )
-    create.add_argument(
+    _trust_option(create)
+
+
+def _add_arguments(add: CommandParser) -> None:
+    _host_argument(add)
+    add.add_argument(
+        "--token-stdin",
+        action="store_true",
+        help="read the token from standard input instead of asking for it",
+    )
+    _replace_option(add)
+    _trust_option(add)
+
+
+def _host_argument(parser: CommandParser) -> None:
+    parser.add_argument("host", metavar="HOST", help="the VCO's name, without https://")
+
+
+def _replace_option(options: argparse._ActionsContainer) -> None:  # pyright: ignore[reportPrivateUsage]  # the one type of a parser and of a group
+    options.add_argument(
+        "--replace",
+        action="store_true",
+        help="revoke the token saved for the same operator, MSP or enterprise",
+    )
+
+
+def _trust_option(parser: CommandParser) -> None:
+    parser.add_argument(
         "--trust-certificate",
         metavar="FINGERPRINT",
         help="accept the certificate with this SHA-256 fingerprint, and no other",
@@ -71,15 +107,29 @@ def add_token_commands(parser: CommandParser) -> None:
 
 def run_token_command(args: argparse.Namespace) -> int:
     """Run the token command of *args*; the exit status."""
-    order = CreateOrder(
-        host=args.host,
-        username=args.username,
-        operator=args.operator,
-        password_stdin=args.password_stdin,
-        days=args.days,
-        name=args.name,
-        replace=args.replace,
-        printed=args.printed,
-        trust=args.trust_certificate,
-    )
-    return create_token(order)
+    match args.token_command:
+        case "create":
+            return create_token(
+                CreateOrder(
+                    host=args.host,
+                    username=args.username,
+                    operator=args.operator,
+                    password_stdin=args.password_stdin,
+                    days=args.days,
+                    name=args.name,
+                    replace=args.replace,
+                    printed=args.printed,
+                    trust=args.trust_certificate,
+                )
+            )
+        case "add":
+            return add_token(
+                AddOrder(
+                    host=args.host,
+                    token_stdin=args.token_stdin,
+                    replace=args.replace,
+                    trust=args.trust_certificate,
+                )
+            )
+        case _:
+            return list_tokens()

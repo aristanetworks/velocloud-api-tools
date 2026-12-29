@@ -8,35 +8,28 @@ from collections.abc import Coroutine
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Final, final
+from typing import Final, final, override
 
 from pydantic import SecretStr
 
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.schemas.api_token import (
-    ApiTokenId,
-    CreateApiToken,
-)
-from pyvelo.manage.exit_codes import INTERRUPTED, NOT_DONE
+from pyvelo.client.schemas.api_token import ApiTokenId, CreateApiToken
 from pyvelo.manage.token_common import (
+    PASSWORD,
     VCO_FAILURES,
     CommandEndedError,
     accepted_certificate,
+    asked_secret,
     checking,
-    conclude,
     note,
-    piped_secret,
     refusal,
     told,
-    typed_password,
     unwritten,
     vco_host,
 )
 from pyvelo.manage.token_file import (
     OpenTokenFile,
-    OwnedToken,
     SavedToken,
-    TokenFileError,
     VcoTokens,
     changing_tokens,
     prove_changeable,
@@ -48,18 +41,26 @@ from pyvelo.manage.token_levels import (
     level_calls,
     revoke_failure,
     saved_token,
-    token_facts,
-    who_has,
-    with_token,
+    signed_in,
+    token_entry,
 )
 from pyvelo.manage.token_login import (
     LoginLevel,
-    LoginRefused,
     LoginSession,
     OperatorLogin,
     logged_in,
     login_level,
     seen_through,
+)
+from pyvelo.manage.token_saving import (
+    Place,
+    Progress,
+    carried_out,
+    described,
+    end_old,
+    refuse_second,
+    save_token,
+    tell_waiting,
 )
 
 _REVOKE_LIMIT: Final = 5.0
@@ -88,76 +89,42 @@ class _NewToken:
     """None as long as the VCO has not told it."""
 
 
-@dataclass(slots=True)
-class _Progress:
-    """What a creation did so far; it is told however the command ends."""
+@dataclass
+class _CreationProgress(Progress):
+    """What a creation did so far."""
 
-    login_sent: bool = False
-    result: str | None = None
     revoked: str | None = None
     """The name of a new token that was revoked again."""
     unused: _NewToken | None = None
     """A new token that may be in the VCO and is not in the user's hands."""
-    replaced: SavedToken | None = None
-    """An old token that is out of the file and may still work."""
-    not_revoked: str | None = None
-    """Why the revoke of whichever of the two is left failed, if it was tried."""
 
+    @override
     def lines(self) -> list[str]:
         lines: list[str] = []
-        if self.result is not None:
-            lines.append(self.result)
         if self.revoked is not None:
             lines.append(f'the new token "{self.revoked}" was revoked')
-        by_hand = "revoke it in the VCO's web interface"
-        if self.not_revoked is not None:
-            reason = " ".join(self.not_revoked.split())
-            by_hand += f"; the command could not: {reason}"
         if self.unused is not None:
             lines.append(
                 f'the new token "{self.unused.name}" may be in the VCO, and is not'
-                f" saved: {by_hand}"
+                f" saved: {self.by_hand()}"
             )
-        if self.replaced is not None:
-            old = self.replaced
-            lines.append(
-                f"the old token (ID {old.token_id}, made for {old.user}, valid until"
-                f" {old.expires.date()}) may still work: {by_hand}"
-            )
-        return lines
+        return [*lines, *super().lines()]
 
     @property
+    @override
     def something_left(self) -> bool:
-        return self.unused is not None or self.replaced is not None
+        return self.unused is not None or super().something_left
 
 
 def create_token(order: CreateOrder) -> int:
     """Make a token as *order* asks, and tell how that ended; the exit status."""
-    progress = _Progress()
-    status, lines = 0, list[str]()
-    try:
-        _make_and_keep(order, progress)
-    except KeyboardInterrupt:
-        nothing = "no token was made" if progress.login_sent else "nothing was sent"
-        done = "\n".join(progress.lines() or [nothing])
-        note(f"stopped: {done}\n")
-        return INTERRUPTED
-    except CommandEndedError as ended:
-        status, lines = ended.status, [str(ended)]
-    except (LoginRefused, TokenFileError) as error:
-        ended = refusal(str(error))
-        status, lines = ended.status, [str(ended)]
-    except VCO_FAILURES as error:
-        status, lines = 1, [told(error)]
-    if progress.something_left:
-        status = NOT_DONE
-    lines += progress.lines()
-    tell = note if order.printed or status == 1 else conclude
-    tell("".join(f"{line}\n" for line in lines))
-    return status
+    progress = _CreationProgress(nothing="nothing was sent")
+    return carried_out(
+        lambda: _make_and_keep(order, progress), progress, only_notes=order.printed
+    )
 
 
-def _make_and_keep(order: CreateOrder, progress: _Progress) -> None:
+def _make_and_keep(order: CreateOrder, progress: _CreationProgress) -> None:
     if order.printed and sys.stdout is None:  # pyright: ignore[reportUnnecessaryComparison]  # it is None when the process starts with it closed
         raise refusal("--print needs standard output, and it is closed")
     host = vco_host(order.host)
@@ -167,23 +134,19 @@ def _make_and_keep(order: CreateOrder, progress: _Progress) -> None:
     kept = read_tokens(path).kept_for(host)
     _refuse_second_operator(order, host, kept)
     certificate = accepted_certificate(host, saved=kept.certificate, given=order.trust)
-    password = piped_secret("password") if order.password_stdin else typed_password()
+    password = asked_secret(PASSWORD, piped=order.password_stdin)
     with (
         nullcontext()
         if order.printed
-        else changing_tokens(path, waiting=_waiting) as file
+        else changing_tokens(path, waiting=tell_waiting) as file
     ):
         if file is not None:
             kept = file.tokens.kept_for(host)
             _refuse_second_operator(order, host, kept)
         creation = _Creation(order, host, certificate, file, progress)
-        progress.login_sent = True
+        progress.nothing = "no token was made"
         # The lock is taken outside: waiting for it inside would hold off Ctrl-C.
         asyncio.run(_closing_when_stopped(creation.run(password)))
-
-
-def _waiting() -> None:
-    note("another token command is changing the tokens file; waiting for it\n")
 
 
 async def _closing_when_stopped(work: Coroutine[object, object, None]) -> None:
@@ -202,18 +165,7 @@ async def _closing_when_stopped(work: Coroutine[object, object, None]) -> None:
 def _refuse_second_operator(order: CreateOrder, host: str, kept: VcoTokens) -> None:
     # The level of any other login is known only once it is open.
     if order.operator and not order.printed:
-        _refuse_second(order, host, OperatorLogin(), kept)
-
-
-def _refuse_second(
-    order: CreateOrder, host: str, level: LoginLevel, kept: VcoTokens
-) -> None:
-    saved = saved_token(kept, level)
-    if saved is not None and not order.replace:
-        raise refusal(
-            f"a token for {who_has(level, saved.user)} on {host} is saved already; to"
-            " revoke it and save a new one, run the command again with --replace"
-        )
+        refuse_second(host, OperatorLogin(), kept, replace=order.replace)
 
 
 @final
@@ -226,7 +178,7 @@ class _Creation:
         host: str,
         certificate: str | None,
         file: OpenTokenFile | None,
-        progress: _Progress,
+        progress: _CreationProgress,
     ) -> None:
         self._order = order
         self._host = host
@@ -252,7 +204,7 @@ class _Creation:
             old = None
             if self._file is not None:
                 kept = self._file.tokens.kept_for(self._host)
-                _refuse_second(order, self._host, level, kept)
+                refuse_second(self._host, level, kept, replace=order.replace)
                 old = saved_token(kept, level)
             new = _NewToken(order.name or _default_name())
             self._progress.unused = new
@@ -271,7 +223,7 @@ class _Creation:
                 else:
                     await seen_through(take_back)
             if old is not None:
-                await seen_through(self._end_old(session, level, old))
+                await seen_through(end_old(session, level, old, self._progress))
 
     async def _made(
         self, session: LoginSession, level: LoginLevel, new: _NewToken
@@ -292,7 +244,7 @@ class _Creation:
         try:
             request = ApiTokenId(id_=token_id)
             fetched = await level_calls(level).download(session, request)
-            return await self._checked(level, token_id, fetched.token)
+            return await self._checked(level, fetched.token)
         except VCO_FAILURES as error:
             raise CommandEndedError(
                 1, f"the new token cannot be used: {told(error)}"
@@ -302,52 +254,32 @@ class _Creation:
         self, level: LoginLevel, new: SavedToken, old: SavedToken | None
     ) -> None:
         """Save *new* in the place of *old*, or print it."""
-        made = f"a token for {who_has(level, new.user)} on {self._host}"
-        until = f"valid until {new.expires.date()}"
         if self._file is None:
             _print_token(new.token)
             self._progress.unused = None
-            self._progress.result = f"made {made}, {until}; it is not saved"
+            made = described(self._host, level, new)
+            self._progress.result = f"made {made}; it is not saved"
             return
-        kept = with_token(self._file.tokens.kept_for(self._host), level, new)
-        kept = kept.model_copy(update={"certificate": self._certificate})
-        failure = None
         try:
-            self._file.save(self._file.tokens.with_vco(self._host, kept))
-        except TokenFileError as error:
-            failure = error
-        # A save can fail although the new file is in place.
-        in_file = saved_token(self._file.tokens.kept_for(self._host), level) == new
-        if in_file:
-            self._progress.unused = None
-            self._progress.replaced = old
-            self._progress.result = f"saved {made}, {until}"
-        if failure is not None:
-            raise CommandEndedError(NOT_DONE if in_file else 1, str(failure))
+            place = Place(self._file, self._host, self._certificate)
+            save_token(place, level, new, old, self._progress)
+        finally:
+            if self._progress.result is not None:
+                self._progress.unused = None
 
-    async def _checked(
-        self, level: LoginLevel, token_id: int, token: SecretStr
-    ) -> SavedToken:
+    async def _checked(self, level: LoginLevel, token: SecretStr) -> SavedToken:
         """The new token as the file keeps it, once the VCO has answered to it."""
-        details = await token_facts(self._host, token, self._certificate)
-        owner = details.owner
-        if not is_login_of(level, owner, self._order.username):
+        async with signed_in(
+            self._host, token, self._certificate, read_only=True
+        ) as sender:
+            details = await sender.details()
+        if not is_login_of(level, details.owner, self._order.username):
             raise CommandEndedError(
                 1,
                 "the new token cannot be used: the VCO names another owner than the"
                 " user that logged in",
             )
-        saved = SavedToken(
-            token=token,
-            token_id=token_id,
-            user=owner.username,
-            user_id=owner.user_id,
-            expires=details.expires,
-            lifetime_days=self._order.days,
-        )
-        if isinstance(level, OperatorLogin):
-            return saved
-        return OwnedToken.model_validate({**dict(saved), "name": level.name})
+        return token_entry(level, token, details, lifetime_days=self._order.days)
 
     async def _take_back_unused(self, session: LoginSession, level: LoginLevel) -> None:
         new = self._progress.unused
@@ -364,14 +296,6 @@ class _Creation:
                 await revoke
         except TimeoutError:
             self._progress.not_revoked = "no answer in time"
-
-    async def _end_old(
-        self, session: LoginSession, level: LoginLevel, old: SavedToken
-    ) -> None:
-        failure = await revoke_failure(session, level, old.token_id)
-        self._progress.not_revoked = failure
-        if failure is None:
-            self._progress.replaced = None
 
 
 def _default_name() -> str:

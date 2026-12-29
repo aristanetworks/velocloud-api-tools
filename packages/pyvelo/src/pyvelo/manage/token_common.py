@@ -10,7 +10,7 @@ import sys
 import warnings
 from collections.abc import Sequence
 from contextlib import suppress
-from typing import Final, Literal, NoReturn, TextIO, override
+from typing import Final, Literal, NamedTuple, NoReturn, TextIO, override
 
 import httpx2
 from pydantic import SecretStr, ValidationError
@@ -151,26 +151,54 @@ def vco_host(text: str) -> str:
     return name
 
 
-def typed_password() -> SecretStr:
-    """The password, asked for at the terminal without showing it."""
+class SecretKind(NamedTuple):
+    """A secret that a command asks for."""
+
+    name: str
+    prompt: str
+    option: str
+    """The option to read it from standard input."""
+    stripped: bool
+    """Whether blanks around it are no part of it."""
+
+
+PASSWORD: Final = SecretKind(
+    "password", "Password: ", "--password-stdin", stripped=False
+)
+API_TOKEN: Final = SecretKind(
+    "API token", "API token: ", "--token-stdin", stripped=True
+)
+
+
+def asked_secret(kind: SecretKind, *, piped: bool) -> SecretStr:
+    """The secret, from standard input if *piped*, else asked for at the terminal."""
+    text = _piped(kind.name) if piped else _typed(kind)
+    if kind.stripped:
+        text = text.strip()
+    if not text:
+        raise refusal(f"the {kind.name} is empty")
+    return SecretStr(text)
+
+
+def _typed(kind: SecretKind) -> str:
+    """What is typed at the terminal, which does not show it."""
     try:
         with warnings.catch_warnings():
             # The warning comes before anything is typed.
             warnings.simplefilter("error", getpass.GetPassWarning)
-            password = getpass.getpass()
+            return getpass.getpass(kind.prompt)
     except getpass.GetPassWarning as error:
         raise refusal(
-            "this terminal would show the password while it is typed; use another one,"
-            " or --password-stdin"
+            f"this terminal would show the {kind.name} while it is typed; use another"
+            f" one, or {kind.option}"
         ) from error
     except EOFError:
-        password = ""
+        return ""
     except UnicodeDecodeError:
-        raise refusal("the password is not text this terminal can send") from None
-    return _not_empty(password, "password")
+        raise refusal(f"the {kind.name} is not text this terminal can send") from None
 
 
-def piped_secret(what: str) -> SecretStr:
+def _piped(what: str) -> str:
     """The one line on standard input, without its line end; *what* names it."""
     if sys.stdin is None:  # pyright: ignore[reportUnnecessaryComparison]  # it is None when the process starts with it closed
         raise refusal("standard input is closed")
@@ -183,16 +211,9 @@ def piped_secret(what: str) -> SecretStr:
     if more:
         raise refusal(f"standard input holds more than the one line of the {what}")
     try:
-        text = line.decode()
+        return line.decode()
     except UnicodeDecodeError:
         raise refusal(f"the {what} is not UTF-8 text") from None
-    return _not_empty(text, what)
-
-
-def _not_empty(secret: str, what: str) -> SecretStr:
-    if not secret:
-        raise refusal(f"the {what} is empty")
-    return SecretStr(secret)
 
 
 def accepted_certificate(

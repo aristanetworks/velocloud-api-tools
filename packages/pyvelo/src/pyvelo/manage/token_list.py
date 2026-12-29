@@ -1,0 +1,54 @@
+"""`token list`: show which API tokens are saved, without their values."""
+
+import os
+from collections import Counter
+from collections.abc import Iterator
+from datetime import UTC, datetime
+
+from pyvelo.manage.token_file import SavedToken, VcoTokens, read_tokens, tokens_path
+from pyvelo.manage.token_saving import Progress, carried_out
+
+
+def list_tokens() -> int:
+    """Show every saved token, and contact nobody; the exit status."""
+    progress = Progress(nothing="nothing was shown")
+
+    def read() -> None:
+        progress.result = _table() or "no tokens are saved"
+
+    return carried_out(read, progress)
+
+
+def _table() -> str:
+    now = datetime.now(UTC)
+    vcos = sorted(read_tokens(tokens_path(os.environ)).vcos.items())
+    rows = [
+        (host, whose, token.user, _validity(token, now))
+        for host, kept in vcos
+        for whose, token in _by_level(kept)
+    ]
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    return "\n".join(
+        "  ".join(
+            cell.ljust(width) for cell, width in zip(row, widths, strict=True)
+        ).rstrip()
+        for row in rows
+    )
+
+
+def _by_level(kept: VcoTokens) -> Iterator[tuple[str, SavedToken]]:
+    """The tokens of one VCO, each with whose it is."""
+    if kept.operator is not None:
+        yield "operator", kept.operator
+    for level, tokens in (("MSP", kept.msps), ("enterprise", kept.enterprises)):
+        times = Counter(token.name for token in tokens.values())
+        for owner_id, token in sorted(
+            tokens.items(), key=lambda item: (item[1].name.casefold(), item[0])
+        ):
+            by_id = f" (ID {owner_id})" if times[token.name] > 1 else ""
+            yield f"{level} {token.name}{by_id}", token
+
+
+def _validity(token: SavedToken, now: datetime) -> str:
+    word = "valid until" if token.expires > now else "expired"
+    return f"{word} {token.expires.date()}"

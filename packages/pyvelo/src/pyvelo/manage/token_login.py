@@ -4,11 +4,11 @@ import asyncio
 import json
 import logging
 import ssl
-from collections.abc import AsyncGenerator, Coroutine, Generator
+from collections.abc import AsyncGenerator, Awaitable, Coroutine, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from threading import Lock
-from typing import Final, Literal, final
+from typing import Final, Literal, Protocol, final
 
 import httpx2
 from anyio import CancelScope
@@ -19,9 +19,18 @@ from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_proxy import EnterpriseProxyGroup
 from pyvelo.client.protocol import check_rpc_result, guard_tls_handshake
-from pyvelo.client.schemas.api_token import GetUserByName
-from pyvelo.client.schemas.enterprise import GetEnterprise
-from pyvelo.client.schemas.enterprise_proxy import GetEnterpriseProxy
+from pyvelo.client.schemas.api_token import (
+    EnterpriseOwner,
+    GetUserByName,
+    MspOwner,
+    OperatorOwner,
+    TokenOwner,
+)
+from pyvelo.client.schemas.enterprise import EnterpriseResult, GetEnterprise
+from pyvelo.client.schemas.enterprise_proxy import (
+    EnterpriseProxyResult,
+    GetEnterpriseProxy,
+)
 from pyvelo.client.token_owner import ENTERPRISE_USER_BY_NAME, MSP_USER_BY_NAME
 from pyvelo.core import JsonRpcRequest, JsonRpcResponse, VcoModel
 from pyvelo.core.json import Json, dig
@@ -77,6 +86,16 @@ class UnreadableAnswerError(Exception):
         """The error for *method*; it quotes nothing, as the answer may hold a token."""
         self.method: str = method
         super().__init__(f"the answer to {method} cannot be read")
+
+
+class Sender(Protocol):
+    """Sends calls to one VCO, signed with a login's session or with an API token."""
+
+    async def send[Req: VcoModel, Res: BaseModel](
+        self, call: Call[..., Req, Res], request: Req
+    ) -> Res:
+        """The result of *call*; its errors are those of `LoginSession.send`."""
+        ...
 
 
 @final
@@ -184,32 +203,57 @@ async def login_level(
     if operator:
         return OperatorLogin()
     by_name = GetUserByName(username=username)
-    read_msp = EnterpriseProxyGroup.get_enterprise_proxy
-    msp = await _unless_refused(session, read_msp, GetEnterpriseProxy())
+    msp = await _unless_refused(_own_msp(session))
     if not isinstance(msp, VcoOperationError):
-        if not isinstance(msp.name, str):
-            raise UnreadableAnswerError(read_msp.method)
         user = await session.send(MSP_USER_BY_NAME, by_name)
-        return MspLogin(owner_id=msp.id_, name=msp.name, user_id=user.id_)
-    enterprise = await _unless_refused(
-        session, EnterpriseGroup.get_enterprise, GetEnterprise()
-    )
+        return _msp_login(msp, user.id_)
+    enterprise = await _unless_refused(_own_enterprise(session))
     if not isinstance(enterprise, VcoOperationError):
         user = await session.send(ENTERPRISE_USER_BY_NAME, by_name)
-        return EnterpriseLogin(
-            owner_id=enterprise.id_, name=enterprise.name, user_id=user.id_
-        )
+        return _enterprise_login(enterprise, user.id_)
     raise LoginRefused(
         f"the VCO names no MSP and no enterprise for this login: {msp}; {enterprise}"
     )
 
 
-async def _unless_refused[Req: VcoModel, Res: BaseModel](
-    session: LoginSession, call: Call[..., Req, Res], request: Req
-) -> Res | VcoOperationError:
-    """The result of *call*, or the VCO's refusal of it to a user of another level."""
+async def owner_level(sender: Sender, owner: TokenOwner) -> LoginLevel:
+    """The level of *owner*, whose token *sender* sends with, as the VCO names it.
+
+    Raises what `LoginSession.send` raises.
+    """
+    match owner:
+        case OperatorOwner():
+            return OperatorLogin()
+        case MspOwner():
+            return _msp_login(await _own_msp(sender), owner.user_id)
+        case EnterpriseOwner():
+            return _enterprise_login(await _own_enterprise(sender), owner.user_id)
+
+
+def _own_msp(sender: Sender) -> Awaitable[EnterpriseProxyResult]:
+    return sender.send(EnterpriseProxyGroup.get_enterprise_proxy, GetEnterpriseProxy())
+
+
+def _own_enterprise(sender: Sender) -> Awaitable[EnterpriseResult]:
+    return sender.send(EnterpriseGroup.get_enterprise, GetEnterprise())
+
+
+def _msp_login(msp: EnterpriseProxyResult, user_id: int) -> MspLogin:
+    if not isinstance(msp.name, str):
+        raise UnreadableAnswerError(EnterpriseProxyGroup.get_enterprise_proxy.method)
+    return MspLogin(owner_id=msp.id_, name=msp.name, user_id=user_id)
+
+
+def _enterprise_login(enterprise: EnterpriseResult, user_id: int) -> EnterpriseLogin:
+    return EnterpriseLogin(
+        owner_id=enterprise.id_, name=enterprise.name, user_id=user_id
+    )
+
+
+async def _unless_refused[Res](answer: Awaitable[Res]) -> Res | VcoOperationError:
+    """The *answer*, or the VCO's refusal of the call to a user of another level."""
     try:
-        return await session.send(call, request)
+        return await answer
     except VcoOperationError as error:
         # Such an error is about the session itself, which has ended.
         if error.error.startswith("tokenError"):

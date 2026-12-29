@@ -23,6 +23,7 @@ SALT: Final = "invented-salt"
 WRONG_LOGIN: Final = "Invalid username or password"
 REFUSED_ON_PURPOSE: Final = "refused on purpose"
 CREATED: Final = datetime(2026, 12, 29, 12, 0, 0, tzinfo=UTC)
+LIFETIME: Final = timedelta(days=30)
 
 NAME_TAKEN: Final = RpcError(
     -32003,
@@ -130,12 +131,14 @@ class Arrived(NamedTuple):
 
 @final
 class Token:
-    def __init__(self, id_: int, name: str, level: LevelName, lifetime: int) -> None:
+    def __init__(
+        self, id_: int, name: str, level: LevelName, lifetime: timedelta
+    ) -> None:
         self.id_ = id_
         self.name = name
         self.level: LevelName = level
         self.uuid = str(UUID(int=id_))
-        self.expires = CREATED + timedelta(milliseconds=lifetime)
+        self.expires = CREATED + lifetime
         self.downloaded = False
         self.dead: RpcError | None = None
         self.values: list[str] = []
@@ -183,8 +186,13 @@ class TokenVco:
         """Make the next request of *method* fail."""
         self._failing[method] = how
 
-    def add_token(self, level: LevelName, *, name: str = "made elsewhere") -> Token:
-        lifetime = int(timedelta(days=30).total_seconds() * 1000)
+    def add_token(
+        self,
+        level: LevelName,
+        *,
+        name: str = "made elsewhere",
+        lifetime: timedelta = LIFETIME,
+    ) -> Token:
         token = Token(101 + len(self.tokens), name, level, lifetime)
         self.tokens[token.id_] = token
         return token
@@ -301,8 +309,9 @@ class TokenVco:
         assert type(lifetime) is int
         if any((t.level, t.name) == (level, name) for t in self.tokens.values()):
             raise NAME_TAKEN
-        token = Token(101 + len(self.tokens), name, level, lifetime)
-        self.tokens[token.id_] = token
+        token = self.add_token(
+            level, name=name, lifetime=timedelta(milliseconds=lifetime)
+        )
         return {"id": token.id_, "rows": 1}
 
     def _named(self, level: LevelName, params: Params) -> Token:
