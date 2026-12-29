@@ -80,7 +80,8 @@ python -m pyvelo.manage token revoke vco.example.net enterprise "Example Bakery"
   `--trust-certificate FINGERPRINT`. That one certificate is saved with the token and
   accepted from then on. When it changes, the commands stop again.
 - **A timer.** `renew --expiring` renews every saved token that expires within
-  7 days. Run it once a day, for example from cron:
+  7 days. Run it once a day, as the user who saved the tokens and with the same
+  `XDG_CONFIG_HOME` if that is set, for example from that user's crontab:
 
   ```
   0 6 * * *  cd /srv/network && .venv/bin/python -m pyvelo.manage token renew --expiring
@@ -95,8 +96,10 @@ python -m pyvelo.manage token revoke vco.example.net enterprise "Example Bakery"
   that, so store the output at once; a pipe that loses it loses the token:
 
   ```bash
-  new_token=$(python -m pyvelo.manage token renew --print) || echo "see the message above" >&2
-  [ -z "$new_token" ] || printf %s "$new_token" | your-secret-store put VCO_TOKEN
+  status=0
+  new_token=$(python -m pyvelo.manage token renew --print) || status=$?
+  [ -z "$new_token" ] || printf %s "$new_token" | your-secret-store put VCO_TOKEN || status=1
+  exit "$status"
   ```
 
   `create --print` makes the first one.

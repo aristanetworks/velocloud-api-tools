@@ -289,6 +289,24 @@ def interrupt() -> None:
     os.kill(os.getpid(), signal.SIGINT)
 
 
+def one_of_two_saved(commands: Commands, new: Token, old: Token, named: str) -> str:
+    return (
+        f"{commands.path} has one of these two tokens, and which one is not known:\n"
+        f"  {named} (ID {new.id_}, valid until {new.expires.date()})\n"
+        f"  the old token (ID {old.id_}, valid until {old.expires.date()})\n"
+        "look for the token_id in the file, and revoke the one that is not there in the"
+        " VCO's web interface\n"
+    )
+
+
+def may_be_saved(commands: Commands, named: str) -> str:
+    return f"{named} may be saved in {commands.path}: see token list\n"
+
+
+def kill(token: Token) -> None:
+    token.dead = REVOKED
+
+
 def old_revoked(old: Token) -> str:
     user = LEVELS[old.level].username
     return f"the old token (ID {old.id_}, made for {user}) was revoked"

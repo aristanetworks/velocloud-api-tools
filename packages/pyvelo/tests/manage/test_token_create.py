@@ -50,9 +50,11 @@ from token_command_helpers import (
     fingerprint,
     folders_cannot_be_synced,
     interrupt,
+    may_be_saved,
     needs_full,
     old_revoked,
     old_was_dead,
+    one_of_two_saved,
     signers_of_revokes,
     stopped_in_the_save,
 )
@@ -944,11 +946,13 @@ def test_a_new_token_that_may_be_saved_is_not_revoked(
     stopped_in_the_save(monkeypatch, replaced=replaced, readable=False)
     ran = commands.create("--replace", "--name", "mine")
     assert ran[:2] == (130, "")
-    first, *left = ran.err.removeprefix(STOPPING).splitlines()
-    assert first == 'stopped: the new token "mine" may be saved: see token list'
-    assert [line.partition(",")[0] for line in left] == [
-        f"the old token (ID {old.id_}" for old in olds
-    ]
+    named = 'the new token "mine"'
+    told = (
+        one_of_two_saved(commands, commands.new, olds[0], named)
+        if olds
+        else may_be_saved(commands, named)
+    )
+    assert ran.err.removeprefix(STOPPING) == f"stopped: {told}"
     assert commands.live == [*olds, commands.new]
 
 

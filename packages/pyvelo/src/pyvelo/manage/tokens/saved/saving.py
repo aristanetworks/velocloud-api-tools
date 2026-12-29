@@ -74,7 +74,7 @@ def save_token(
         host,
         kept.model_copy(update={"certificate": certificate}),
         done=lambda: progress.done(result),
-        unknown=progress.may_be_saved,
+        unknown=lambda: progress.may_be_saved(file.path, token),
     )
 
 

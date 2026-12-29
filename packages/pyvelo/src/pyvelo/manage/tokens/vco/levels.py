@@ -269,12 +269,8 @@ class Revocation(NamedTuple):
 
 async def revoked(sender: Sender, level: Level, token_id: int) -> Revocation:
     """Revoke the token *token_id*, which must be one that *sender* made."""
-    return await _revoked(
-        sender,
-        level,
-        token_id,
-        is_over=lambda error: is_dead_token(error) or is_revoke_of_ended_token(error),
-    )
+    # That a token is dead would be about the one that signs the call.
+    return await _revoked(sender, level, token_id, is_over=is_revoke_of_ended_token)
 
 
 async def _revoked(

@@ -28,6 +28,7 @@ from token_command_helpers import (
     fingerprint,
     folders_cannot_be_synced,
     interrupt,
+    kill,
     save_other_msp,
     signers_of_revokes,
     stopped_in_the_save,
@@ -37,7 +38,6 @@ from token_vco import (
     LEVELS,
     OWNER_NAMES,
     REFUSED_ON_PURPOSE,
-    REVOKED,
     Failure,
     LevelName,
     Token,
@@ -141,13 +141,9 @@ def test_a_token_that_the_vco_accepted_is_never_called_dead(
 
 def test_a_token_that_dies_before_the_revoke_was_dead(commands: Commands) -> None:
     token = commands.save_old("operator")
-    commands.at[REVOKE] = lambda: _kill(token)
+    commands.at[REVOKE] = lambda: kill(token)
     assert commands.revoke("operator") == (0, was_dead(commands), "")
     assert commands.entry("operator") is None
-
-
-def _kill(token: Token) -> None:
-    token.dead = REVOKED
 
 
 @pytest.mark.parametrize(
@@ -496,7 +492,7 @@ def test_ctrl_c_during_revoke(commands: Commands, how: str | None) -> None:
 
     def stopped() -> None:
         if how == "dead":
-            _kill(token)
+            kill(token)
         interrupt()
 
     commands.at[REVOKE] = stopped

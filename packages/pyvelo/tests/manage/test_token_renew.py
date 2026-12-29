@@ -37,7 +37,9 @@ from token_command_helpers import (
     fingerprint,
     folders_cannot_be_synced,
     interrupt,
+    kill,
     needs_full,
+    one_of_two_saved,
     save_other_msp,
     signers_of_revokes,
     stopped_in_the_save,
@@ -82,7 +84,13 @@ def make_anew(commands: Commands, level: LevelName = "operator") -> str:
         " more; make a new one with:\n"
         f"  token create {commands.host} --username {LEVELS[level].username}{operator}"
         " --replace\n"
+        "or save one made in the VCO's web interface with:\n"
+        f"  token add {commands.host} --replace\n"
     )
+
+
+def lifetime_advice(words: str) -> str:
+    return f"if the lifetime is the reason, run: token renew {words} --days N\n"
 
 
 def not_revoked(old: Token, why: str) -> str:
@@ -328,6 +336,93 @@ def test_ctrl_c_in_the_save_of_renew(
     assert commands.live == ([old, commands.new] if replaced else [old])
 
 
+@pytest.mark.usefixtures("interrupts")
+@pytest.mark.parametrize("replaced", [True, False])
+def test_an_interrupted_save_of_renew_that_nobody_can_read_tells_how_to_look(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, replaced: bool
+) -> None:
+    old = commands.save_old("operator")
+    stopped_in_the_save(monkeypatch, replaced=replaced, readable=False)
+    ran = commands.renew("operator")
+    new = commands.new
+    told = one_of_two_saved(commands, new, old, f'the new token "{new.name}"')
+    assert ran[:2] == (130, "")
+    assert ran.err.removeprefix(STOPPING) == f"stopped: {told}"
+    assert commands.live == [old, new]
+    commands.path.chmod(0o600)
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token_id == (new if replaced else old).id_
+
+
+@pytest.mark.parametrize("printed", [True, False])
+def test_a_new_token_is_named_when_the_old_one_dies_before_the_clean_up(
+    commands: Commands, *, printed: bool
+) -> None:
+    old = commands.vco.add_token("operator")
+    if not printed:
+        _ = commands.save_old("operator", token=old)
+    commands.at[FETCH] = lambda: kill(old)
+    ran = commands.print_renewed(old.value) if printed else commands.renew("operator")
+    told, silent = (ran.err, ran.out) if printed else (ran.out, ran.err)
+    assert (ran.status, silent) == (5, "")
+    assert told.endswith(
+        f'\nthe new token "{commands.new.name}" may be in the VCO, and is not saved:'
+        " revoke it in the VCO's web interface; the command could not:"
+        f" {REVOKE} failed: {REVOKED.message}\n"
+    )
+    assert commands.live == [commands.new]
+
+
+def test_two_prints_at_once_with_one_token_name_the_one_that_is_lost(
+    commands: Commands,
+) -> None:
+    old = commands.vco.add_token("operator")
+    others: list[Ran] = []
+
+    def by_another() -> None:
+        trusting = ("--trust-certificate", commands.trusted)
+        others.append(commands.command("", "renew", "--print", *trusting))
+
+    commands.at[FETCH] = by_another
+    ran = commands.print_renewed(old.value)
+    lost, printed = commands.live
+    commands.printed = printed.value
+    assert [(one.status, one.out) for one in others] == [(0, f"{printed.value}\n")]
+    assert ran[:2] == (5, "")
+    assert f'the new token "{lost.name}" may be in the VCO' in ran.err
+
+
+@pytest.mark.parametrize("printed", [True, False])
+def test_a_refused_creation_tells_how_to_change_the_lifetime(
+    commands: Commands, *, printed: bool
+) -> None:
+    old = commands.save_old("msp")
+    _ = save_other_msp(commands, "Other")
+    failing = "enterpriseProxy/createApiToken"
+    commands.vco.failing(failing, "refused")
+    if printed:
+        fresh = commands.vco.add_token("msp")
+        ran = commands.print_renewed(fresh.value)
+        words, told = "--print", ran.err
+    else:
+        ran = commands.renew("msp", str(MSP_ID))
+        words, told = f"{commands.host} msp {MSP_ID}", ran.out
+    assert ran.status == 3
+    refused = f"refused: {failing} failed: {REFUSED_ON_PURPOSE}\n"
+    assert told == refused + lifetime_advice(words)
+    assert old in commands.live
+
+
+def test_a_token_that_dies_before_the_creation_gets_no_advice_on_its_lifetime(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("operator")
+    commands.at[CREATE] = lambda: kill(old)
+    ran = commands.renew("operator")
+    assert ran == (3, make_anew(commands), "")
+
+
 def test_the_time_that_ctrl_c_can_take_is_told_as_it_is() -> None:
     patience = calls._PATIENCE  # pyright: ignore[reportPrivateUsage]  # nothing public tells it
     limit = making._REVOKE_LIMIT  # pyright: ignore[reportPrivateUsage]  # nothing public tells it
@@ -409,10 +504,10 @@ def test_the_user_in_the_command_to_copy_is_quoted(commands: Commands) -> None:
     odd = entry.model_copy(update={"user": "o'neill $x\x1b"})
     commands.keep(commands.tokens.with_operator(odd))
     ran = commands.renew("operator")
-    assert ran.out.endswith(
+    assert (
         f"\n  token create {commands.host} --username 'o'\"'\"'neill $x\\x1b'"
         " --operator --replace\n"
-    )
+    ) in ran.out
 
 
 @pytest.mark.parametrize("value", ["hidden-wörd", "hidden-word"])
@@ -461,7 +556,8 @@ def test_a_token_of_another_owner_than_its_entry_is_refused(
         (
             f"refused: the token saved for the MSP {OWNER_NAMES['msp']} (ID {MSP_ID})"
             f" ({LEVELS['msp'].username}) on {commands.host} is one for {named}"
-            f" ({level.username})\n"
+            f" ({level.username}); save it under its present owner with:\n"
+            f"  token add {commands.host}\n"
         ),
         "",
     )
@@ -536,7 +632,11 @@ def test_expiring_with_nothing_to_do_says_so(
 ) -> None:
     if has_file:
         _ = save_expiring(commands, "operator", certificates, LATER)
-    told = "no token expires within 7 days\n"
+    told = (
+        "no token expires within 7 days\n"
+        if has_file
+        else f"no tokens are saved in {commands.path}\n"
+    )
     assert commands.run("renew", "--expiring") == (0, told, "")
     assert commands.vco.arrived == []
 

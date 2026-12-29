@@ -32,8 +32,10 @@ from token_command_helpers import (
     fail_second_operator_read,
     folders_cannot_be_synced,
     interrupt,
+    may_be_saved,
     old_revoked,
     old_was_dead,
+    one_of_two_saved,
     signers_of_revokes,
     stopped_in_the_save,
 )
@@ -601,18 +603,29 @@ def test_what_the_vco_says_of_an_added_token_is_escaped(commands: Commands) -> N
 
 @pytest.mark.usefixtures("interrupts")
 @pytest.mark.parametrize("replaced", [True, False])
+@pytest.mark.parametrize("has_old", [True, False])
 def test_an_added_token_that_may_be_saved_is_told(
-    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, replaced: bool
+    commands: Commands,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    replaced: bool,
+    has_old: bool,
 ) -> None:
-    old = commands.save_old("operator")
+    olds = [commands.save_old("operator")] if has_old else []
+    if not has_old:
+        commands.keep(VcoTokens(certificate="invented"))
     new = commands.vco.add_token("operator")
     stopped_in_the_save(monkeypatch, replaced=replaced, readable=False)
     ran = commands.add(new.value, "--replace")
     assert ran[:2] == (130, "")
-    first, left = ran.err.splitlines()
-    assert first == "stopped: the new token may be saved: see token list"
-    assert left.startswith(f"the old token (ID {old.id_}, ")
-    assert commands.live == [old, new]
+    named = "the new token"
+    told = (
+        one_of_two_saved(commands, new, olds[0], named)
+        if olds
+        else may_be_saved(commands, named)
+    )
+    assert ran.err == f"stopped: {told}"
+    assert commands.live == [*olds, new]
 
 
 def test_a_signal_that_ends_add_saves_nothing(commands: Commands) -> None:

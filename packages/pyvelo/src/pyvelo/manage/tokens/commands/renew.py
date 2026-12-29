@@ -11,7 +11,11 @@ from typing import Final, NamedTuple
 from pydantic import SecretStr
 
 from pyvelo.client.credentials import get_vco_credentials
-from pyvelo.client.exceptions import VcoCredentialsError
+from pyvelo.client.exceptions import (
+    VcoCredentialsError,
+    VcoOperationError,
+    is_dead_token,
+)
 from pyvelo.manage.exit_codes import NOT_DONE
 from pyvelo.manage.tokens.certificate import checking
 from pyvelo.manage.tokens.endings import (
@@ -21,7 +25,7 @@ from pyvelo.manage.tokens.endings import (
     telling_when_stopped,
 )
 from pyvelo.manage.tokens.hosts import client_host
-from pyvelo.manage.tokens.messages import conclude, note, printable, refusal
+from pyvelo.manage.tokens.messages import conclude, note, printable, refusal, told
 from pyvelo.manage.tokens.opening import opened
 from pyvelo.manage.tokens.saved.choice import (
     ChosenToken,
@@ -125,6 +129,17 @@ class _OldToken(NamedTuple):
     """How long the new one is made for; None for as long as this one was."""
     dead: str
     malformed: str
+    command: str
+    """The command that renews this token, up to its options."""
+
+    def creation_refused(self, error: VcoOperationError) -> str:
+        """What is told when the VCO refuses to make the new one."""
+        if is_dead_token(error):
+            return self.dead
+        return (
+            f"{told(error)}\n"
+            f"if the lifetime is the reason, run: {self.command} --days N"
+        )
 
 
 def _renewed(
@@ -165,7 +180,11 @@ async def _make(
         days = days_made_for(details) if old.days is None else old.days
         progress.old = token_entry(level, old.token, details, lifetime_days=days)
         order = TokenOrder(
-            level=level, username=user, user_is="the user of the old token", days=days
+            level=level,
+            username=user,
+            user_is="the user of the old token",
+            days=days,
+            refused=old.creation_refused,
         )
         maker = TokenMaker(old.host, order, progress, verify=verify)
         await maker.make(sender, lambda new: hand_over(level, new))
@@ -193,14 +212,19 @@ def _renew_saved(
         if not _same_owner(level, chosen.level):
             raise refusal(
                 f"the token saved for {by_id.who} on {host} is one for"
-                f" {who_has(level, user, by_id=True)}"
+                f" {who_has(level, user, by_id=True)}; save it under its present owner"
+                f" with:\n  token add {shlex.quote(host)}"
             )
 
     def hand_over(level: Level, new: SavedToken) -> None:
         made = described(host, level, new, by_id=chosen.by_id)
         save_token(place, level, new, progress, result=f"renewed the {made}")
 
-    anew = f"make a new one with:\n  {_create_command(host, chosen)}"
+    anew = (
+        f"make a new one with:\n  {_create_command(host, chosen)}\n"
+        "or save one made in the VCO's web interface with:\n"
+        f"  token add {shlex.quote(host)} --replace"
+    )
     named = f"the token for {chosen.who} on {host}"
     old = _OldToken(
         host=host,
@@ -209,6 +233,7 @@ def _renew_saved(
         days=chosen.token.lifetime_days if days is None else days,
         dead=f"{named} does not work any more; {anew}",
         malformed=f"what is saved as {named} is no API token; {anew}",
+        command=_renew_command(host, chosen.level, place.file.tokens.kept_for(host)),
     )
     _renewed(old, progress, check=check, hand_over=hand_over)
 
@@ -272,17 +297,23 @@ def _renew_and_print(
             "and with --operator if the user is an operator's"
         ),
         malformed="VCO_TOKEN is not a complete API token",
+        command="token renew --print",
     )
     _renewed(old, progress, check=check, hand_over=hand_over)
 
 
 def _renew_each(progress: Progress) -> None:
     """Renew the saved tokens that expire soon; *progress* is that of all of them."""
-    tokens = read_tokens(tokens_path(os.environ))
+    path = tokens_path(os.environ)
+    tokens = read_tokens(path)
+    saved = tokens_of_every_host(tokens)
+    if not saved:
+        progress.result = f"no tokens are saved in {path}"
+        return
     limit = datetime.now(UTC) + timedelta(days=_SOON_DAYS)
     soon = [
         _Expiring(host, one, _renew_command(host, one.level, tokens.kept_for(host)))
-        for host, one in tokens_of_every_host(tokens)
+        for host, one in saved
         if one.token.expires <= limit
     ]
     if not soon:

@@ -53,6 +53,8 @@ class TokenOrder:
     days: int
     name: str | None = None
     """None for a name of its own."""
+    refused: Callable[[VcoOperationError], str] = told
+    """What is told when the VCO refuses to make it."""
 
 
 @dataclass(slots=True)
@@ -159,7 +161,7 @@ class TokenMaker:
             new.id_ = created.id_
         except VcoOperationError as error:
             self._progress.unused = None
-            raise refusal(told(error)) from error
+            raise refusal(self._order.refused(error)) from error
         return new.id_
 
     async def _fetched(self, sender: Sender, token_id: int) -> SavedToken:

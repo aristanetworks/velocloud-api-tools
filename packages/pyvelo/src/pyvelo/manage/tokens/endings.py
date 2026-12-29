@@ -4,6 +4,7 @@ import asyncio
 import signal
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final, NamedTuple
 
 from pyvelo.manage.ending_signals import ending_like_ctrl_c
@@ -67,9 +68,20 @@ class Progress:
         self.result = result
         self.replaced = self.old
 
-    def may_be_saved(self) -> None:
-        """Keep that nobody knows whether the token is saved."""
-        self.done(f"{self.new_token} may be saved: see token list")
+    def may_be_saved(self, path: Path, new: SavedToken) -> None:
+        """Keep that nobody knows whether *path* has *new* or what it had before."""
+        if self.old is None:
+            self.done(f"{self.new_token} may be saved in {path}: see token list")
+            return
+        self.done(
+            f"{path} has one of these two tokens, and which one is not known:\n"
+            f"  {_with_id(self.new_token, new)}\n"
+            f"  {_with_id('the old token', self.old)}\n"
+            "look for the token_id in the file, and revoke the one that is not there in"
+            " the VCO's web interface"
+        )
+        # A line of its own would have the user revoke it, saved or not.
+        self.replaced = None
 
     @property
     def new_token(self) -> str:
@@ -87,6 +99,10 @@ class Progress:
     def something_left(self) -> bool:
         """Whether a token is left that the user has to revoke."""
         return self.replaced is not None
+
+
+def _with_id(named: str, token: SavedToken) -> str:
+    return f"{named} (ID {token.token_id}, valid until {token.expires.date()})"
 
 
 def _old(token: SavedToken, more: str = "") -> str:
