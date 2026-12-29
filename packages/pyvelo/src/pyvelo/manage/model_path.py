@@ -19,6 +19,7 @@ from pyvelo.manage.flatten import (
     render_path,
     shape_of,
     tagged_field,
+    tagged_member,
     unwrap,
 )
 from pyvelo.manage.model.common import SortedEntries
@@ -114,12 +115,17 @@ def annotation_at(annotation: object, path: FieldPath) -> object:
 def _member_tagged(annotation: object, tag: str) -> object | None:
     """The member of a union annotated *annotation* that *tag* names, if one does."""
     core, _ = unwrap(annotation)
-    for member in get_args(core) if is_union(core) else ():
-        kind, marks = unwrap(member)
-        fields = kind.model_fields.values() if is_model(kind) else ()
-        if Tag(tag) in marks or any(tag in get_args(f.annotation) for f in fields):
-            return kind
-    return None
+    if not is_union(core):
+        return None
+    members = [unwrap(member) for member in get_args(core)]
+    if named := [kind for kind, marks in members if Tag(tag) in marks]:
+        return named[0]
+    # The field that tells the members apart is one that all of them have.
+    fields = [
+        set(kind.model_fields) if is_model(kind) else set() for kind, _ in members
+    ]
+    found = (tagged_member(core, key, tag) for key in sorted(set.intersection(*fields)))
+    return next((member for member in found if member is not None), None)
 
 
 def without_tags(annotation: object, path: FieldPath) -> FieldPath:

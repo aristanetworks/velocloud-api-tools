@@ -73,7 +73,7 @@ class _Addressing(TypedDict):
     netmask: str | None
 
 
-class StatedOverride(StatedPort):
+class _StatedOverride(StatedPort):
     """What a routed row that takes over a port states for either side."""
 
     address: IPv4Interface | None
@@ -290,8 +290,8 @@ def read_override_as[P: AnyRoutedOverride](  # noqa: PLR0913 (the row, and what 
     segments: Mapping[int, str],
     *,
     of: PortType,
-    wan: Callable[[WanOverlay, StatedOverride], P],
-    lan: Callable[[str, StatedOverride], P],
+    wan: Callable[[WanOverlay, _StatedOverride], P],
+    lan: Callable[[str, _StatedOverride], P],
 ) -> Read[P]:
     """Edge row *row*, which takes over profile row *made*, as *wan* or *lan* builds it.
 
@@ -310,8 +310,8 @@ def read_override_as[P: AnyRoutedOverride](  # noqa: PLR0913 (the row, and what 
     if isinstance(side, Unrepresentable):
         return side
 
-    def with_address(stated: StatedPort) -> StatedOverride:
-        return StatedOverride(address=own.address, gateway=own.gateway, **stated)
+    def with_address(stated: StatedPort) -> _StatedOverride:
+        return _StatedOverride(address=own.address, gateway=own.gateway, **stated)
 
     port = read_routed_port(
         label,

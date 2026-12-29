@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from edge_port_helpers import LAN, USER_DEFINED, WAN, Ports, edge_data, link
+from edge_port_helpers import LAN, LINK, USER_DEFINED, WAN, Ports, edge_data, link
 from lag_helpers import joined, lag, with_lags
 from model_problems import problems
 from pydantic import ValidationError
@@ -41,6 +41,13 @@ def test_an_edge_states_lags_and_their_members_in_one_place() -> None:
     assert isinstance(first, LagWan)
     assert isinstance(second, LagLan)
     assert (first.members, second.members) == (("GE3", "GE4"), ("GE1",))
+
+
+def test_a_bandwidth_problem_is_at_the_path_the_file_has() -> None:
+    links: Json = {"isp": {**LINK, "interfaces": ["GE3"], "bandwidth": {"up_mbps": 10}}}
+    assert problems(Edge, edge_data(HUB_AND_SPOKES, wan_links=links)) == [
+        "wan_links.isp.bandwidth.down_mbps: Field required"
+    ]
 
 
 def test_a_lag_without_members_and_a_disabled_one_are_stated() -> None:

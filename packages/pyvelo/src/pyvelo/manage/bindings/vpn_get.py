@@ -28,6 +28,7 @@ from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.operations.record import Shown
 from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.manage.snapshot import ProfileWire
+from pyvelo.wire.row_tables import BLOCK_OFF
 
 HUB_REF: Final = "deviceSettings:vpn:edgeHub"
 TYPICAL: Final[dict[str, Json]] = {
@@ -39,12 +40,12 @@ TYPICAL_DETAIL: Final[dict[str, Json]] = {
     "autoSelectVpnHubs": False,
     "dynamic": {
         "enabled": True,
-        "isolation": {"enabled": False},
+        "isolation": BLOCK_OFF,
         "timeout": 180,
         "type": "DIRECT",
     },
     "encryptionProtocol": "GROUP_IPSEC",
-    "isolation": {"enabled": False},
+    "isolation": BLOCK_OFF,
     "isolationGroupId": None,
     "isolationGroups": [],
     "profileIsolation": {

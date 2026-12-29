@@ -28,6 +28,7 @@ from pyvelo.manage.model_path import (
 )
 from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
 from pyvelo.manage.problems import Problem
+from pyvelo.manage.read import field_adapter
 
 _GLOBAL: Final = f'segments["{GLOBAL_SEGMENT}"].'
 _MOST_NAMED: Final = 30
@@ -98,10 +99,9 @@ def only_choices(model: type[BaseModel]) -> Mapping[str, object]:
     return found
 
 
-def check_value(
-    adapter: TypeAdapter[object], value: object, where: str, annotation: object
+def _checked(
+    adapter: TypeAdapter[object], annotation: object, value: object, where: str
 ) -> object:
-    """*value* as *adapter*, of *annotation*, takes it; refused, naming *where*."""
     try:
         return adapter.validate_python(value)
     except ValidationError as error:
@@ -109,11 +109,21 @@ def check_value(
         raise DraftError(f"{where}: {problems}") from None
 
 
+def check_field(model: type[BaseModel], name: str, value: object, where: str) -> object:
+    """*value* as *model*'s field *name* takes it; refused, naming *where*, if not."""
+    annotation = model.model_fields[name].annotation
+    return _checked(field_adapter(model, name), annotation, value, where)
+
+
 @functools.cache
-def part_adapter(annotation: object) -> TypeAdapter[object]:
-    """The adapter that validates a map's key or a list's entry."""
+def _part_adapter(annotation: object) -> TypeAdapter[object]:
     # An annotation read from a model at run time has no static type.
     return TypeAdapter(cast("type[object]", annotation))
+
+
+def check_part(annotation: object, value: object, where: str) -> object:
+    """*value* as a map's key or a list's entry takes it; refused, naming *where*."""
+    return _checked(_part_adapter(annotation), annotation, value, where)
 
 
 def code_text(model: type[BaseModel], path: FieldPath) -> str:
