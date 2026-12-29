@@ -12,6 +12,7 @@ import inspect
 import json
 import math
 import re
+import ssl
 import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
@@ -218,7 +219,7 @@ class VcoClientProtocol(Protocol):
     _transport: httpx2.AsyncBaseTransport | None = None
     _vco_fqdn: str
     _token: SecretStr
-    _verify_ssl: bool
+    _verify_ssl: bool | ssl.SSLContext
     _timeout: float = 60.0
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
