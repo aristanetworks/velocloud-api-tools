@@ -269,7 +269,7 @@ async def _post(client: httpx2.AsyncClient, path: str, body: str) -> httpx2.Resp
     try:
         response = await client.post(path, content=body)
     except httpx2.RequestError as error:
-        failure = _connection_error(client.base_url.netloc.decode("ascii"), error)
+        failure = connection_error(client.base_url.netloc.decode("ascii"), error)
     else:
         if response.is_success:
             return response
@@ -280,9 +280,16 @@ async def _post(client: httpx2.AsyncClient, path: str, body: str) -> httpx2.Resp
     raise failure
 
 
-def _connection_error(host: str, error: httpx2.RequestError) -> OSError:
+_CLOSED: Final = "Server disconnected without sending a response."
+"""What httpcore2 says of a connection that ended before an answer began."""
+
+
+def connection_error(host: str, error: httpx2.RequestError) -> OSError:
+    """*error* of a request to *host*, without the request that it holds."""
     if isinstance(error, httpx2.TimeoutException):
         return TimeoutError(f"{host} did not answer in time")
+    if isinstance(error, httpx2.ReadError | httpx2.WriteError) or str(error) == _CLOSED:
+        return OSError(f"{host} closed the connection before it answered")
     # Any other text can quote a header, and so the cookie.
     connecting = isinstance(error, httpx2.ConnectError | httpx2.ProxyError)
     told = str(error) if connecting else ""

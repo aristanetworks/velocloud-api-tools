@@ -3,12 +3,14 @@
 import argparse
 import asyncio
 import getpass
+import os
 import re
 import ssl
 import sys
 import warnings
 from collections.abc import Sequence
-from typing import Final, Literal, NoReturn, final, override
+from contextlib import suppress
+from typing import Final, Literal, NoReturn, TextIO, override
 
 import httpx2
 from pydantic import SecretStr, ValidationError
@@ -49,7 +51,6 @@ VCO_FAILURES: Final = (
     OSError,
     VcoError,
     UnreadableAnswerError,
-    httpx2.RequestError,
     ValidationError,
 )
 """What a login or a client can raise when a call fails."""
@@ -60,17 +61,46 @@ def told(error: Exception) -> str:
     match error:
         case VcoHttpError():
             return f"the VCO answered with HTTP {error.status_code}"
-        case httpx2.RequestError():
-            return f"no answer from the VCO: {type(error).__name__}"
         case ValidationError():
             return "an answer of the VCO cannot be read"
         case _:
             return str(error)
 
 
-@final
-class SecretiveParser(argparse.ArgumentParser):
-    """A parser whose errors never repeat what was typed: it can be a password."""
+def unwritten(stream: TextIO | None, text: str) -> str | None:
+    """Write *text* to *stream* at once; why that failed, or None.
+
+    What *stream* cannot encode is escaped.
+    """
+    if stream is None:
+        return "it is closed"
+    encoding = stream.encoding or "utf-8"
+    try:
+        _ = stream.write(text.encode(encoding, "backslashreplace").decode(encoding))
+        stream.flush()
+    except OSError as error:
+        # The text is still in the buffer, and Python writes that again when it ends.
+        with suppress(OSError), open(os.devnull, "wb") as nowhere:  # noqa: PTH123  # not a path of ours
+            _ = os.dup2(nowhere.fileno(), stream.fileno())
+        return error.strerror or type(error).__name__
+    return None
+
+
+def note(text: str) -> None:
+    """Write *text* to standard error, if there is one."""
+    _ = unwritten(sys.stderr, text)
+
+
+def conclude(text: str) -> None:
+    """Write *text* to standard output, or to standard error if that is not possible."""
+    if unwritten(sys.stdout, text) is not None:
+        note(text)
+
+
+class CommandParser(argparse.ArgumentParser):
+    """A parser that can be told not to repeat what was typed."""
+
+    hides_typing: bool = False
 
     @override
     def parse_known_args(  # pyright: ignore[reportIncompatibleMethodOverride]  # typeshed overloads it by the type of the namespace
@@ -78,17 +108,24 @@ class SecretiveParser(argparse.ArgumentParser):
         args: Sequence[str] | None = None,
         namespace: argparse.Namespace | None = None,
     ) -> tuple[argparse.Namespace, list[str]]:
-        """The arguments; one this command does not know is an error."""
+        """The arguments, and those it does not know, which can be an error at once."""
         into = argparse.Namespace() if namespace is None else namespace
         known, unknown = super().parse_known_args(args, into)
-        if unknown:
+        if unknown and self.hides_typing:
             self.error("there is an argument that this command does not know")
         return known, unknown
 
     @override
     def error(self, message: str) -> NoReturn:
-        """End with status 2 and *message*, without what it quotes."""
-        super().error(re.sub(r"'.*'", "…", message, flags=re.DOTALL))
+        """End with status 2 and *message*, up to where it quotes what was typed."""
+        told, quote, _ = re.split(r"(['\"]|$)", message, maxsplit=1)
+        super().error(f"{told}…" if quote and self.hides_typing else message)
+
+
+class SecretiveParser(CommandParser):
+    """A parser whose errors never repeat what was typed: it can be a password."""
+
+    hides_typing: bool = True
 
 
 def vco_host(text: str) -> str:
@@ -98,7 +135,7 @@ def vco_host(text: str) -> str:
     """
     try:
         url = httpx2.URL(text if "://" in text else f"https://{text}")
-    except httpx2.InvalidURL:
+    except (httpx2.InvalidURL, UnicodeError):
         url = httpx2.URL()
     name = url.netloc.decode("ascii")
     port = _DEFAULT_PORT if url.port is None else url.port
@@ -135,6 +172,8 @@ def typed_password() -> SecretStr:
 
 def piped_secret(what: str) -> SecretStr:
     """The one line on standard input, without its line end; *what* names it."""
+    if sys.stdin is None:  # pyright: ignore[reportUnnecessaryComparison]  # it is None when the process starts with it closed
+        raise refusal("standard input is closed")
     piped = sys.stdin.buffer.read(_LONGEST_SECRET + len("\r\n") + 1)
     line, ended, more = piped.partition(b"\n")
     if ended:
@@ -181,7 +220,7 @@ async def _accepted(host: str, *, saved: str | None, given: str | None) -> str |
     shown = await untrusted_certificate(host)
     if shown is None:
         if given is not None:
-            sys.stderr.write(
+            note(
                 "--trust-certificate was not needed: normal checking accepts the"
                 f" certificate of {host}\n"
             )

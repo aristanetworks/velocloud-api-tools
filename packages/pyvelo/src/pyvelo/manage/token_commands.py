@@ -8,28 +8,31 @@ import sys
 from collections.abc import Coroutine
 from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final, final
 
 from pydantic import SecretStr
 
-from pyvelo.client import VcoClient
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.api_token import (
     ApiTokenId,
+    CreateApiToken,
 )
-from pyvelo.client.token_owner import token_details
 from pyvelo.manage.exit_codes import INTERRUPTED, NOT_DONE
 from pyvelo.manage.token_common import (
     VCO_FAILURES,
     CommandEndedError,
+    CommandParser,
     SecretiveParser,
     accepted_certificate,
     checking,
+    conclude,
+    note,
     piped_secret,
     refusal,
     told,
     typed_password,
+    unwritten,
     vco_host,
 )
 from pyvelo.manage.token_file import (
@@ -44,11 +47,11 @@ from pyvelo.manage.token_file import (
     tokens_path,
 )
 from pyvelo.manage.token_levels import (
-    created_token,
-    download_call,
     is_login_of,
-    revoke_token,
+    level_calls,
+    revoke_failure,
     saved_token,
+    token_facts,
     who_has,
     with_token,
 )
@@ -63,6 +66,8 @@ from pyvelo.manage.token_login import (
 )
 
 _LONGEST_DAYS: Final = 365
+_REVOKE_LIMIT: Final = 5.0
+"""How long the revoke of a new token is waited for after Ctrl-C."""
 
 
 def _days(text: str) -> int:
@@ -72,13 +77,18 @@ def _days(text: str) -> int:
 
 
 def _name(text: str) -> str:
-    if text.strip():
-        return text
-    raise argparse.ArgumentTypeError("must not be empty")
+    try:
+        _ = text.encode()
+    except UnicodeEncodeError:
+        raise argparse.ArgumentTypeError("is not UTF-8 text") from None
+    if not text.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return text
 
 
-def add_token_commands(parser: argparse.ArgumentParser) -> None:
+def add_token_commands(parser: CommandParser) -> None:
     """Give *parser*, of `token`, its commands."""
+    parser.hides_typing = True
     commands = parser.add_subparsers(
         dest="token_command", required=True, parser_class=SecretiveParser
     )
@@ -170,6 +180,8 @@ class _Progress:
     """A new token that may be in the VCO and is not in the user's hands."""
     replaced: SavedToken | None = None
     """An old token that is out of the file and may still work."""
+    not_revoked: str | None = None
+    """Why the revoke of whichever of the two is left failed, if it was tried."""
 
     def lines(self) -> list[str]:
         lines: list[str] = []
@@ -178,6 +190,9 @@ class _Progress:
         if self.revoked is not None:
             lines.append(f'the new token "{self.revoked}" was revoked')
         by_hand = "revoke it in the VCO's web interface"
+        if self.not_revoked is not None:
+            reason = " ".join(self.not_revoked.split())
+            by_hand += f"; the command could not: {reason}"
         if self.unused is not None:
             lines.append(
                 f'the new token "{self.unused.name}" may be in the VCO, and is not'
@@ -186,8 +201,8 @@ class _Progress:
         if self.replaced is not None:
             old = self.replaced
             lines.append(
-                f"the old token (ID {old.token_id}, made for {old.user}) may still"
-                f" work: {by_hand}"
+                f"the old token (ID {old.token_id}, made for {old.user}, valid until"
+                f" {old.expires.date()}) may still work: {by_hand}"
             )
         return lines
 
@@ -204,7 +219,7 @@ def _create(order: _Order) -> int:
     except KeyboardInterrupt:
         nothing = "no token was made" if progress.login_sent else "nothing was sent"
         done = "\n".join(progress.lines() or [nothing])
-        sys.stderr.write(f"stopped: {done}\n")
+        note(f"stopped: {done}\n")
         return INTERRUPTED
     except CommandEndedError as ended:
         status, lines = ended.status, [str(ended)]
@@ -216,12 +231,14 @@ def _create(order: _Order) -> int:
     if progress.something_left:
         status = NOT_DONE
     lines += progress.lines()
-    stream = sys.stderr if order.printed or status == 1 else sys.stdout
-    stream.write("".join(f"{line}\n" for line in lines))
+    tell = note if order.printed or status == 1 else conclude
+    tell("".join(f"{line}\n" for line in lines))
     return status
 
 
 def _make_and_keep(order: _Order, progress: _Progress) -> None:
+    if order.printed and sys.stdout is None:  # pyright: ignore[reportUnnecessaryComparison]  # it is None when the process starts with it closed
+        raise refusal("--print needs standard output, and it is closed")
     host = vco_host(order.host)
     path = tokens_path(os.environ)
     if not order.printed:
@@ -230,7 +247,11 @@ def _make_and_keep(order: _Order, progress: _Progress) -> None:
     _refuse_second_operator(order, host, kept)
     certificate = accepted_certificate(host, saved=kept.certificate, given=order.trust)
     password = piped_secret("password") if order.password_stdin else typed_password()
-    with nullcontext() if order.printed else changing_tokens(path) as file:
+    with (
+        nullcontext()
+        if order.printed
+        else changing_tokens(path, waiting=_waiting) as file
+    ):
         if file is not None:
             kept = file.tokens.kept_for(host)
             _refuse_second_operator(order, host, kept)
@@ -240,15 +261,17 @@ def _make_and_keep(order: _Order, progress: _Progress) -> None:
         asyncio.run(_closing_when_stopped(creation.run(password)))
 
 
+def _waiting() -> None:
+    note("another token command is changing the tokens file; waiting for it\n")
+
+
 async def _closing_when_stopped(work: Coroutine[object, object, None]) -> None:
     """Run *work*; when Ctrl-C stops it, say at once that its end can take a while."""
     task = asyncio.create_task(work)
     try:
         _ = await asyncio.wait({task})
     except asyncio.CancelledError:
-        sys.stderr.write(
-            "stopping: the session is being closed, which can take ten seconds\n"
-        )
+        note("stopping: the session is being closed, which can take 15 seconds\n")
         _ = task.cancel()
         _ = await asyncio.gather(task, return_exceptions=True)
         raise
@@ -312,12 +335,20 @@ class _Creation:
                 old = saved_token(kept, level)
             new = _NewToken(order.name or _default_name())
             self._progress.unused = new
+            stopping = False
             try:
                 token_id = await seen_through(self._made(session, level, new))
                 saved = await self._fetched(session, level, token_id)
                 self._hand_over(level, saved, old)
+            except asyncio.CancelledError:
+                stopping = True
+                raise
             finally:
-                await seen_through(self._take_back_unused(session, level))
+                take_back = self._take_back_unused(session, level)
+                if stopping:
+                    await self._in_time(take_back)
+                else:
+                    await seen_through(take_back)
             if old is not None:
                 await seen_through(self._end_old(session, level, old))
 
@@ -326,7 +357,9 @@ class _Creation:
     ) -> int:
         """The new token's ID, which *new* keeps too, for when Ctrl-C ends the wait."""
         try:
-            new.id_ = await created_token(session, level, new.name, self._order.days)
+            lifetime = timedelta(days=self._order.days) // timedelta(milliseconds=1)
+            request = CreateApiToken(name=new.name, lifetime_ms=lifetime)
+            new.id_ = (await level_calls(level).create(session, request)).id_
         except VcoOperationError as error:
             self._progress.unused = None
             raise refusal(told(error)) from error
@@ -337,7 +370,7 @@ class _Creation:
     ) -> SavedToken:
         try:
             request = ApiTokenId(id_=token_id)
-            fetched = await session.send(download_call(level), request)
+            fetched = await level_calls(level).download(session, request)
             return await self._checked(level, token_id, fetched.token)
         except VCO_FAILURES as error:
             raise CommandEndedError(
@@ -375,13 +408,7 @@ class _Creation:
         self, level: LoginLevel, token_id: int, token: SecretStr
     ) -> SavedToken:
         """The new token as the file keeps it, once the VCO has answered to it."""
-        async with VcoClient(
-            self._host,
-            token.get_secret_value(),
-            verify_ssl=checking(self._certificate),
-            read_only=True,
-        ) as client:
-            details = await token_details(client)
+        details = await token_facts(self._host, token, self._certificate)
         owner = details.owner
         if not is_login_of(level, owner, self._order.username):
             raise CommandEndedError(
@@ -405,14 +432,24 @@ class _Creation:
         new = self._progress.unused
         if new is None or new.id_ is None:
             return
-        if await revoke_token(session, level, new.id_):
+        self._progress.not_revoked = await revoke_failure(session, level, new.id_)
+        if self._progress.not_revoked is None:
             self._progress.unused = None
             self._progress.revoked = new.name
+
+    async def _in_time(self, revoke: Coroutine[object, object, None]) -> None:
+        try:
+            async with asyncio.timeout(_REVOKE_LIMIT):
+                await revoke
+        except TimeoutError:
+            self._progress.not_revoked = "no answer in time"
 
     async def _end_old(
         self, session: LoginSession, level: LoginLevel, old: SavedToken
     ) -> None:
-        if await revoke_token(session, level, old.token_id):
+        failure = await revoke_failure(session, level, old.token_id)
+        self._progress.not_revoked = failure
+        if failure is None:
             self._progress.replaced = None
 
 
@@ -422,13 +459,8 @@ def _default_name() -> str:
 
 
 def _print_token(token: SecretStr) -> None:
-    try:
-        _ = sys.stdout.write(f"{token.get_secret_value()}\n")
-        sys.stdout.flush()
-    except OSError as error:
-        # The token is still in the buffer, and Python writes that again when it ends.
-        with open(os.devnull, "wb") as nowhere:  # noqa: PTH123  # not a path of ours
-            _ = os.dup2(nowhere.fileno(), sys.stdout.fileno())
+    failure = unwritten(sys.stdout, f"{token.get_secret_value()}\n")
+    if failure is not None:
         raise CommandEndedError(
-            1, f"the token cannot be written to standard output: {error.strerror}"
-        ) from error
+            1, f"the token cannot be written to standard output: {failure}"
+        )

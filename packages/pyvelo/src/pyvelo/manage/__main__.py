@@ -40,6 +40,7 @@ from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import StateError, StateSaveError
 from pyvelo.manage.state_files import opened_store, read_state
 from pyvelo.manage.token_commands import add_token_commands, run_token_command
+from pyvelo.manage.token_common import CommandParser
 from pyvelo.manage.validate import check
 from pyvelo.manage.yaml_write import WriteRefused
 
@@ -74,7 +75,9 @@ def _named(args: argparse.Namespace) -> _Named:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m pyvelo.manage")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(
+        dest="command", required=True, parser_class=CommandParser
+    )
     plan = commands.add_parser("plan", help="print the changes the files call for")
     plan.add_argument("directory", type=Path)
     observed = commands.add_parser(

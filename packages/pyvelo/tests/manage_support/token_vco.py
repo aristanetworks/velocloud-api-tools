@@ -29,6 +29,16 @@ NAME_TAKEN: Final = RpcError(
     "validationError",
     {"error": [{"message": "Cannot create API token due to duplicate token name"}]},
 )
+ALREADY_REVOKED: Final = RpcError(
+    -32003,
+    "validationError",
+    {"error": [{"message": "Token has already been Revoked"}]},
+)
+NO_SUCH_TOKEN: Final = RpcError(
+    -32003,
+    "validationError",
+    {"error": [{"message": "Token record does not exist"}]},
+)
 NOT_ALLOWED: Final = RpcError(-32603, "not allowed for this user")
 NO_SESSION: Final = RpcError(-32000, "tokenError [session expired or missing]")
 ALREADY_DOWNLOADED: Final = RpcError(-32603, "API token was already downloaded")
@@ -310,7 +320,12 @@ class TokenVco:
         return {"token": token.value}
 
     def _revoke(self, level: LevelName, params: Params) -> Json:
-        self._named(level, params).dead = REVOKED
+        if params.get("id") not in self.tokens:
+            raise NO_SUCH_TOKEN
+        token = self._named(level, params)
+        if token.dead is REVOKED:
+            raise ALREADY_REVOKED
+        token.dead = REVOKED
         return {"rows": 1}
 
     def _refresh(self, level: LevelName, scope: str, params: Params) -> Json:

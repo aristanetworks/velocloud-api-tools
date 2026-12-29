@@ -4,7 +4,7 @@ import os
 import shlex
 import stat
 import tempfile
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -238,10 +238,13 @@ def prove_changeable(path: Path) -> None:
 
 
 @contextmanager
-def changing_tokens(path: Path) -> Generator[OpenTokenFile]:
+def changing_tokens(
+    path: Path, *, waiting: Callable[[], None] | None = None
+) -> Generator[OpenTokenFile]:
     """Hold the tokens file for a change; another command waits until this one ends.
 
-    Raises `TokenFileError` at once when its folder cannot be written.
+    Calls *waiting* before it waits for another command. Raises `TokenFileError` at once
+    when its folder cannot be written.
     """
     file = path.resolve()
 
@@ -254,7 +257,12 @@ def changing_tokens(path: Path) -> Generator[OpenTokenFile]:
     with ExitStack() as held:
         # Only taking the lock is translated, not an error of the command that holds it.
         try:
-            held.enter_context(locked(opened, shared=False, wait=True))
+            try:
+                held.enter_context(locked(opened, shared=False, wait=False))
+            except BlockingIOError:
+                if waiting is not None:
+                    waiting()
+                held.enter_context(locked(opened, shared=False, wait=True))
         except LocksUnsupportedError as error:
             raise TokenFileError("saving tokens needs Linux or macOS") from error
         except OSError as error:

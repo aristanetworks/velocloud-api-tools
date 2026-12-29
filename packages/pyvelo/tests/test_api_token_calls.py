@@ -13,6 +13,7 @@ from pyvelo.client.exceptions import (
     VcoReadOnlyError,
     VcoTokenOwnerError,
     is_dead_token,
+    is_revoke_of_ended_token,
 )
 from pyvelo.client.schemas.api_token import (
     ApiTokenId,
@@ -207,3 +208,41 @@ def test_a_dead_token_is_told_from_other_errors(
 ) -> None:
     error = VcoOperationError("enterprise/getEnterprise", text, code=code)
     assert is_dead_token(error) is dead
+
+
+@pytest.mark.parametrize(
+    ("entry", "shown"),
+    [
+        ({"message": "taken"}, "\n  - taken"),
+        ({"code": "C1", "message": "taken"}, "\n  - [C1] taken"),
+        ({"path": "a.b", "message": "taken"}, "\n  - a.b: taken"),
+        ({"code": "C1", "path": "a.b", "message": "taken"}, "\n  - [C1] a.b: taken"),
+    ],
+)
+def test_a_refusal_shows_only_what_its_entry_has(
+    entry: dict[str, str], shown: str
+) -> None:
+    error = VcoOperationError("m", "validationError", data={"error": [entry]})
+    assert str(error) == f"m failed: validationError{shown}"
+
+
+GONE: Final = "Token record does not exist"
+
+
+@pytest.mark.parametrize(
+    ("code", "messages", "ended"),
+    [
+        (-32003, ["Token has already been Revoked"], True),
+        (-32003, [GONE], True),
+        (-32000, [GONE], False),
+        (-32003, ["Token is protected", GONE], False),
+        (-32003, [], False),
+    ],
+)
+def test_a_revoke_of_a_token_that_ended_before_is_told_apart(
+    code: int, messages: list[str], *, ended: bool
+) -> None:
+    data = {"error": [{"message": message} for message in messages]}
+    error = VcoOperationError("m", "validationError", code=code, data=data)
+    assert is_revoke_of_ended_token(error) is ended
+    assert not is_revoke_of_ended_token(VcoOperationError("m", GONE, code=code))

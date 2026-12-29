@@ -473,7 +473,7 @@ async def test_a_vco_out_of_reach_is_not_taken_for_another_level(
 ) -> None:
     vco.failing("enterpriseProxy/getEnterpriseProxy", "lost")
     async with opened(host, verify, "enterprise") as session:
-        with pytest.raises(OSError, match="RemoteProtocolError") as lost:
+        with pytest.raises(OSError, match=f"^{host} closed the connection") as lost:
             _ = await login_level(
                 session, LEVELS["enterprise"].username, operator=False
             )
@@ -622,7 +622,7 @@ async def test_a_lost_answer_to_the_login_is_sent_once(
 
     with (
         tls_server(certificates.self_signed, lost, arrived=arrived) as host,
-        pytest.raises(OSError, match="RemoteProtocolError") as failed,
+        pytest.raises(OSError, match=f"^{host} closed the connection") as failed,
     ):
         async with opened(host, verify):
             pytest.fail("logged in")
