@@ -42,7 +42,6 @@ from pyvelo.manage.model.high_availability import (
 from pyvelo.manage.model.profile import CloudSecurity, Interface, Routed, RoutedWan, Vpn
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
-from pyvelo.wire.routed_rows import is_lag
 from wan_link_strategies import wan_links
 
 type Values = Callable[[Wire, Desired], st.SearchStrategy[object]]
@@ -170,9 +169,7 @@ def _edge_overrides(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     ports = [
         port
         for port, mode in modes.items()
-        if isinstance(mode, Routed)
-        and (row := profile_row(edge, family, port)) is not None
-        and not is_lag(row)
+        if isinstance(mode, Routed) and profile_row(edge, family, port) is not None
     ]
     segments = segments_in(wire, "deviceSettings")
     port = routed_override(segments)

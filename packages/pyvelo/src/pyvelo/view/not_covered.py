@@ -40,7 +40,7 @@ NOT_COVERED: Final[tuple[Gap, ...]] = (
         ),
     ),
     Gap(
-        "Wi-Fi and USB ports and radio settings",
+        "Wi-Fi, USB and cell ports, radio settings",
         "interfaces",
         keys=(
             "radioSettings",

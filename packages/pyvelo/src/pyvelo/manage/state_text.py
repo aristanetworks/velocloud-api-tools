@@ -11,6 +11,7 @@ from typing import Final, NamedTuple, final
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, Leaves, parse_path, render_path
 from pyvelo.manage.model import ResourceKey, kind_named
+from pyvelo.manage.model.common import UNSTATED_PORTS
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.state import (
@@ -122,9 +123,22 @@ def _path(text: str) -> FieldPath:
         raise BadLineError(text, str(error)) from error
 
 
+def _is_unstated_port(path: FieldPath) -> bool:
+    match path:
+        case (
+            ("models", _, "interfaces", port, *_)
+            | ("overrides", "interfaces", port, *_)
+            | ("interfaces", port, *_)
+        ):
+            return port in UNSTATED_PORTS
+        case _:
+            return False
+
+
 def leaves_of(data: Mapping[str, Json]) -> dict[FieldPath, Json]:
-    """The leaves a state file's lines hold."""
-    return {_path(text): value for text, value in data.items()}
+    """The leaves a state file's lines hold, less those of ports no file names now."""
+    leaves = {_path(text): value for text, value in data.items()}
+    return {p: v for p, v in leaves.items() if not _is_unstated_port(p)}
 
 
 def commit_text(commit: str) -> str:

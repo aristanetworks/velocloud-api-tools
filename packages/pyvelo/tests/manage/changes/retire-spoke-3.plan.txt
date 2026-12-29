@@ -5,8 +5,6 @@ remove Edge ut1-spoke-3
   - interfaces.GE4 (was {})
   - interfaces.GE5 (was {})
   - interfaces.GE6 (was {})
-  - interfaces.LAG1 (was {})
-  - interfaces.LAG2 (was {})
   - interfaces.SFP1 (was {})
   - interfaces.SFP2 (was {})
   - kind (was "Edge")

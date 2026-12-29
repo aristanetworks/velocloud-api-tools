@@ -12,23 +12,18 @@ from pyvelo.manage.bindings.helpers import (
     stored_models,
 )
 from pyvelo.manage.bindings.interface_rows import (
-    UNMODELLED_TYPES,
     RowContext,
+    is_unstated,
     read_routed,
     read_switched,
 )
 from pyvelo.manage.bindings.vlans_get import vlan_names
-from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.common import lan_ports, unstated_ports
 from pyvelo.manage.model.profile import Disabled, Interface, ModelSettings
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
-from pyvelo.wire.families import FAMILIES, also_stored, ignored, ports
+from pyvelo.wire.families import FAMILIES, ignored
 
 type _Reader = Callable[[str, dict[str, Json], RowContext], Read[Interface]]
-
-
-def _unmodelled(family: str, row: dict[str, Json]) -> bool:
-    known = {port.name for port in ports(family)} | set(also_stored(family))
-    return row.get("type") in UNMODELLED_TYPES or row.get("name") in known
 
 
 def read_ports(
@@ -45,7 +40,7 @@ def read_ports(
         port = row.get("name")
         label = f"models.{family} port {port}"
         if not isinstance(port, str) or port not in lan:
-            if not _unmodelled(family, row):
+            if not is_unstated(row, unstated_ports(family)):
                 reason = f"{label}: no {family} port has this name"
                 yield str(port), Unrepresentable(reason)
         elif port in seen:

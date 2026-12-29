@@ -49,7 +49,5 @@ models:
       GE4: {mode: wan, addressing: dhcp, advertise: false}
       GE5: {mode: wan, addressing: dhcp, advertise: false}
       GE6: {mode: wan, addressing: dhcp, advertise: false}
-      LAG1: {mode: wan, addressing: dhcp, advertise: false}
-      LAG2: {mode: wan, addressing: dhcp, advertise: false}
       SFP1: {mode: wan, addressing: dhcp, advertise: false}
       SFP2: {mode: wan, addressing: dhcp, advertise: false}

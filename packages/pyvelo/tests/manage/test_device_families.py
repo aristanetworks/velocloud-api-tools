@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from pyvelo.manage.model.common import UNSTATED_PORTS, lan_ports
 from pyvelo.wire.families import (
     FAMILIES,
     Port,
@@ -23,7 +24,7 @@ NEW_ANSWERS: Final = {"edge722": ("edge7X0", MISSED), "edge742": ("edge7X0", MIS
 def _as_old_specs(found: tuple[Port, ...]) -> dict[str, dict[str, Any]]:
     return {
         p.name: {
-            "type": p.type,
+            "type": "wired" if p.type == "lag" else p.type,
             "mode": p.mode,
             "modeOptions": list(p.mode_options),
             "autoNegotiation": list(p.auto_negotiation),
@@ -87,6 +88,10 @@ def test_an_unknown_model_keeps_its_spelling() -> None:
 def test_an_unknown_family_has_no_ports() -> None:
     with pytest.raises(KeyError):
         _ = ports("edge9x9")
+
+
+def test_no_family_states_a_port_that_another_leaves_unstated() -> None:
+    assert not UNSTATED_PORTS & {port for f in FAMILIES for port in lan_ports(f)}
 
 
 def test_a_port_only_stored_in_a_block_is_no_port_of_the_family() -> None:

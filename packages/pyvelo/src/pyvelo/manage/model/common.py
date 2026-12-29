@@ -26,7 +26,14 @@ from pydantic_core import PydanticCustomError
 
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.ownership import Kind, Set
-from pyvelo.wire.families import SUPPORTED_FAMILIES, Port, ignored, ports
+from pyvelo.wire.families import (
+    FAMILIES,
+    SUPPORTED_FAMILIES,
+    Port,
+    also_stored,
+    ignored,
+    ports,
+)
 
 _NAME: Final = r"^[^<>\x00-\x1f\x7f-\x9f]+$"
 _LONGEST_EDGE_NAME: Final = 50
@@ -35,6 +42,7 @@ _SHOWN: Final = {"h": 3600, "m": 60, "s": 1}
 _UNITS: Final = {"d": 86400, **_SHOWN}
 _DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
 _LAN_PORTS: Final = frozenset({"wired", "sfp"})
+_STEERING_PORTS: Final = _LAN_PORTS | {"lag"}
 _DOMAIN_LABEL: Final = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _DOMAIN_LENGTH: Final = 253
 _RANGE_TEXT: Final = re.compile(r"\s*([0-9]+)\s*-\s*([0-9]+)\s*")
@@ -300,6 +308,21 @@ RENAMED_FROM: Final[FieldPath] = ("renamed_from",)
 def lan_ports(family: str) -> dict[str, Port]:
     """The wired and SFP ports of *family* by name."""
     return {p.name: p for p in ports(family) if p.type in _LAN_PORTS}
+
+
+def steering_ports(family: str) -> frozenset[str]:
+    """The ports of *family* that a business policy rule may steer to."""
+    return frozenset(p.name for p in ports(family) if p.type in _STEERING_PORTS)
+
+
+def unstated_ports(family: str) -> frozenset[str]:
+    """The ports the VCO stores for *family* that no file names."""
+    stored = {p.name for p in ports(family)} | set(also_stored(family))
+    return frozenset(stored - lan_ports(family).keys())
+
+
+UNSTATED_PORTS: Final = frozenset[str]().union(*map(unstated_ports, FAMILIES))
+"""The ports no file names, of any family; each family states none of them."""
 
 
 def port_problems(

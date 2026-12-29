@@ -24,6 +24,7 @@ from pyvelo.manage.flatten import (
 )
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.profile import ROUTED_MODES, SWITCHED_MODES
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen, held_in, observed_flat
@@ -75,20 +76,20 @@ class ProfileAfter:
 
     def is_routed(self, row: PortRow) -> bool:
         """Whether *row*'s port is an enabled routed port after the run."""
-        if not self._changes_ports(row.family):
+        if not self._decides(row.family, row.port):
             return row.enabled
         return self._written_mode(row.family, row.port) in ROUTED_MODES
 
     def is_removed(self, row: PortRow) -> bool:
         """Whether the run removes the settings of *row*'s port."""
-        return self._changes_ports(row.family) and not self._written(
+        return self._decides(row.family, row.port) and not self._written(
             row.family, row.port
         )
 
     def makes_switched(self, row: PortRow) -> bool:
         """Whether the run writes *row*'s port as a switched port."""
         return (
-            self._changes_ports(row.family)
+            self._decides(row.family, row.port)
             and self._written_mode(row.family, row.port) in SWITCHED_MODES
         )
 
@@ -97,7 +98,7 @@ class ProfileAfter:
 
         Disabling a port keeps how it is stored.
         """
-        written = self._changes_ports(family)
+        written = self._decides(family, port)
         if written and (mode := self._written_mode(family, port)) != "disabled":
             return mode in SWITCHED_MODES
         if self.wire is None:
@@ -107,7 +108,7 @@ class ProfileAfter:
 
     def is_access(self, family: str, port: str) -> bool:
         """Whether *port* of *family* is an enabled access port after the run."""
-        if self._changes_ports(family):
+        if self._decides(family, port):
             return self._written_mode(family, port) == "access"
         block = {} if self.wire is None else stored_models(self.wire).get(family)
         return is_access_row(named_row(rows_at(block, *SWITCHED), port))
@@ -137,10 +138,17 @@ class ProfileAfter:
         """What the run's settings state for *port*; empty without the port."""
         return as_object(self.after.get(("models", family, "interfaces", port)))
 
-    def _changes_ports(self, family: str) -> bool:
-        """Whether the ports of *family* are read and written, not left as stored."""
-        leaves = () if self.device_settings_held else (*self.before, *self.after)
-        return any(starts_with(path, ("models", family)) for path in leaves)
+    def _decides(self, family: str, port: str) -> bool:
+        """Whether the run's settings decide *port*, and not what is stored.
+
+        A family the run keeps leaves a port that no file names as stored.
+        """
+        at: FieldPath = ("models", family)
+        if self.device_settings_held:
+            return False
+        if any(starts_with(path, at) for path in self.after):
+            return port in lan_ports(family)
+        return any(starts_with(path, at) for path in self.before)
 
 
 def _differences(wanted: Leaves, stored: Leaves) -> Iterator[FieldChange]:

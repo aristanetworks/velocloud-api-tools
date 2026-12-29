@@ -42,7 +42,7 @@ async def test_one_profile_adds_one_call_and_asking_again_adds_none() -> None:
     vco = lab()
     view = await opened(vco)
     first = await view.profile("ut1-spoke")
-    assert "interfaces 10" in first.text
+    assert "interfaces 8" in first.text
     assert await view.profile("ut1-spoke") == first
     assert len(vco.calls) == 10
 
@@ -99,9 +99,9 @@ async def test_a_failed_edge_is_unseen_and_the_rest_still_read() -> None:
     [failed] = (await view.edge("ut1-spoke-1")).unseen
     assert (failed.where, failed.kind) == ("edge ut1-spoke-1", "failed")
     assert "simulated failure" in failed.reason
-    assert "interfaces 10" in (await view.edge("ut1-spoke-2")).text
+    assert "interfaces 8" in (await view.edge("ut1-spoke-2")).text
     vco.failing.clear()
-    assert "interfaces 10" in (await view.edge("ut1-spoke-1")).text
+    assert "interfaces 8" in (await view.edge("ut1-spoke-1")).text
 
 
 async def test_three_hundred_edges_are_counted_and_fit() -> None:

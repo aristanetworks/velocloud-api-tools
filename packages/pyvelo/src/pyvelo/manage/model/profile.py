@@ -28,6 +28,7 @@ from pyvelo.manage.model.common import (
     refuse,
     repeated,
     repeated_names,
+    steering_ports,
 )
 from pyvelo.manage.model.policy import (
     BusinessPolicyRule,
@@ -303,7 +304,7 @@ class Profile(UserModel):
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         problems = self._vlan_id_problems()
-        ports = frozenset(p for s in self.models.values() for p in s.interfaces)
+        ports = frozenset[str]().union(*map(steering_ports, self.models))
         for family, settings in self.models.items():
             problems += self._interface_problems(family, settings)
         for name, segment in self.segments.items():

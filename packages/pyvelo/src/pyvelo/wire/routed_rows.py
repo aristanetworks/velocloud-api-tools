@@ -83,8 +83,3 @@ TAKE_OVER_DROPS: Final = ("v6Detail", "clientPrefixDelegation", "tag")
 """The key the take-over removes from the profile's row."""
 SFP_TYPE: Final[Mapping[str, Json]] = {"sfpType": "standard"}
 """The key the take-over adds to an SFP port's row where it lacks it."""
-
-
-def is_lag(row: Mapping[str, Json]) -> bool:
-    """Whether *row* is a LAG port's: it holds LACP settings or member ports."""
-    return "lacp" in row or bool(row.get("slaveInterfaces"))

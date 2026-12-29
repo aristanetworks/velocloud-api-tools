@@ -8,6 +8,7 @@ from typing import Any, Final, NamedTuple
 
 from fake_vco import EDGE_LIST, PROVISION, STACK, UPDATE, FakeVco, rpc
 from fake_vco_seed import Row
+from fill_helpers import row_named
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
@@ -390,7 +391,7 @@ def make_vlan_unreadable(settings: Row) -> None:
 
 
 def make_port_unreadable(settings: Row) -> None:
-    settings["data"]["routedInterfaces"][0]["override"] = "bad"
+    row_named(settings["data"]["routedInterfaces"], "GE3")["override"] = "bad"
 
 
 def shorten_guest_lease(fake: FakeVco, configuration: int) -> None:

@@ -22,8 +22,8 @@ from pyvelo.manage.bindings.helpers import (
 )
 from pyvelo.manage.bindings.interface_rows import (
     TYPICAL_ADDRESSING,
-    UNMODELLED_TYPES,
     RowContext,
+    is_unstated,
 )
 from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.bindings.override_rows import (
@@ -41,7 +41,7 @@ from pyvelo.manage.bindings.switched_rows import (
     profile_switched_row,
     read_switched_override,
 )
-from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.common import lan_ports, unstated_ports
 from pyvelo.manage.model.edge_overrides import EdgeInterface, PortOverride
 from pyvelo.manage.model.profile import Interface, Routed
 from pyvelo.manage.snapshot import EdgeWire
@@ -111,15 +111,11 @@ def _addresses(
     profile: Read[Mapping[str, Interface]],
     taken: Collection[str],
 ) -> Read[dict[str, EdgeInterface]]:
-    lan = lan_ports(family)
+    lan, unstated = lan_ports(family), unstated_ports(family)
     found: dict[str, EdgeInterface] = {}
     for raw in rows_at(module_data(wire, "deviceSettings"), *ROUTED):
         port = raw.get("name")
-        if (
-            "override" not in raw
-            or raw.get("type") in UNMODELLED_TYPES
-            or port in taken
-        ):
+        if "override" not in raw or is_unstated(raw, unstated) or port in taken:
             continue
         label = f"port {port}"
         if not isinstance(port, str) or port not in lan:
@@ -145,7 +141,7 @@ def override_ports(wire: EdgeWire) -> PerKey[PortOverride]:
     switched = edge_switched_rows(data)
     segments = segment_ids(wire)
     at = RowContext(port_vlan_names(wire), {})
-    lan = lan_ports(family)
+    lan, unstated = lan_ports(family), unstated_ports(family)
     found: dict[str, Read[PortOverride]] = {}
     for kind, rows in (("routed", routed), ("switched", switched)):
         for raw in rows:
@@ -155,7 +151,7 @@ def override_ports(wire: EdgeWire) -> PerKey[PortOverride]:
             label = f"port {port}"
             if port in found:
                 found[port] = Unrepresentable(f"{label}: listed twice")
-            elif raw.get("type") in UNMODELLED_TYPES or port not in lan:
+            elif is_unstated(raw, unstated) or port not in lan:
                 found[port] = Unrepresentable(
                     f"{label}: overriding a port that is not wired or SFP {NOT_YET}"
                 )

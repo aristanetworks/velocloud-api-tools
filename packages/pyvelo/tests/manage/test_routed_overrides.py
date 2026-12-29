@@ -345,7 +345,6 @@ UNSUPPORTED_ROWS: Final[dict[str, tuple[dict[str, Json], str]]] = {
         {"subinterfaces": [{}]},
         "a port with subinterfaces is not supported yet",
     ),
-    "lag": ({"lacp": {}}, "overriding a LAG port is not supported yet"),
     "flag": ({"disableV6": False}, "disableV6 is false, not true"),
     "overlay": (
         {"wanOverlay": "SOMETHING"},
@@ -538,7 +537,6 @@ def test_an_overrides_role_change_moves_the_settings_the_file_leaves_out() -> No
 
 
 UNTAKEABLE: Final[dict[str, tuple[str, dict[str, Json], str]]] = {
-    "lag": ("LAG1", {}, "port LAG1: overriding a LAG port is not supported yet"),
     "vlan-tag": (
         "GE3",
         {"vlanId": 10},

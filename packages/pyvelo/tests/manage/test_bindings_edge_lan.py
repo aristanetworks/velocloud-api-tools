@@ -83,7 +83,7 @@ def test_a_per_edge_row_with_another_prefix_and_no_address_holds_vlans() -> None
 
 
 def test_spoke_edges_list_every_port_with_no_address() -> None:
-    assert len(NO_ADDRESSES) == 10
+    assert len(NO_ADDRESSES) == 8
     assert read_interfaces("17-spoke-edges", "ut1-spoke-1") == NO_ADDRESSES
     assert read_interfaces("17-spoke-edges", "ut1-spoke-2") == NO_ADDRESSES
 

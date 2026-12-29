@@ -57,7 +57,6 @@ from pyvelo.wire.routed_rows import (
     SFP_TYPE,
     TAKE_OVER,
     TAKE_OVER_DROPS,
-    is_lag,
 )
 from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
@@ -214,8 +213,6 @@ def inherited_row(
 
 def take_over_refusal(row: Mapping[str, Json]) -> str | None:
     """Why routed row *row* cannot be taken over, or None when it can."""
-    if is_lag(row):
-        return f"overriding a LAG port {NOT_YET}"
     if (tag := row.get("vlanId")) is not None:
         return f"a VLAN tag (vlanId {render_value(tag)}) {NOT_YET}"
     if row.get("subinterfaces"):

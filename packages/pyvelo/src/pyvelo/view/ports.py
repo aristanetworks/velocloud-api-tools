@@ -11,7 +11,7 @@ from pyvelo.core import Origin
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
-from pyvelo.manage.bindings.interface_rows import UNMODELLED_TYPES
+from pyvelo.manage.bindings.interface_rows import is_unstated
 from pyvelo.manage.bindings.interfaces_get import read_ports, row_context
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.model.profile import Interface, Routed, RoutedLan, RoutedWan
@@ -90,13 +90,13 @@ def _stored_take_over(row: Mapping[str, Json]) -> str:
 
 
 def _edge_rows(subject: Subject) -> dict[str, dict[str, Json]]:
-    """The edge's port rows by port, less the kinds of port no answer covers."""
+    """The edge's port rows by port, less those no file names that it inherits."""
     data = subject.data(Origin.EDGE, _DEVICE_SETTINGS)
     rows = [*rows_at(data, "routedInterfaces"), *edge_switched_rows(data)]
     return {
         str(row.get("name")): row
         for row in rows
-        if row.get("type") not in UNMODELLED_TYPES
+        if row.get("override") is True or not is_unstated(row)
     }
 
 

@@ -9,8 +9,6 @@ interfaces:
   GE4: {address: 192.0.2.2/30}
   GE5: {}
   GE6: {}
-  LAG1: {}
-  LAG2: {}
   SFP1: {}
   SFP2: {}
 segments:

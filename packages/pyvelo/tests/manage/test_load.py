@@ -73,7 +73,7 @@ local_vlans:
     ("file", "path"),
     [
         (SPOKE, "models.edge6X0.interfaces.GE3"),
-        (SPOKE, "models.edge6X0.interfaces.LAG1"),
+        (SPOKE, "models.edge6X0.interfaces.SFP1"),
         (SPOKE, "vlans.corp"),
         (SPOKE_1, "overrides.interfaces.GE3"),
         (SPOKE_1, "overrides.vlans.guest"),

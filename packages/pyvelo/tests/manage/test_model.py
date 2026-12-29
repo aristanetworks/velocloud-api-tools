@@ -21,7 +21,13 @@ from pyvelo.manage.model import (
     Target,
     json_schemas,
 )
-from pyvelo.manage.model.common import Duration, SortedSet, UserModel, refuse
+from pyvelo.manage.model.common import (
+    Duration,
+    SortedSet,
+    UserModel,
+    lan_ports,
+    refuse,
+)
 from pyvelo.manage.model.edge_overrides import AnyRoutedOverride
 from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
@@ -157,15 +163,14 @@ def test_edge_missing_port_refused() -> None:
     assert "missing GE5" in message
 
 
-def test_access_on_routed_only_port_refused() -> None:
+def test_routed_mode_on_a_switched_only_port_refused() -> None:
     data = load("profiles/ut1-spoke.yaml")
-    data["models"]["edge6X0"]["interfaces"]["LAG1"] = {
-        "mode": "access",
-        "vlan": "corp",
-    }
+    ports = {port: {"mode": "disabled"} for port in lan_ports("edge500")}
+    wan = {"mode": "wan", "addressing": "dhcp", "advertise": False}
+    data["models"]["edge500"] = {"interfaces": {**ports, "LAN1": wan}}
     message = refused(Profile, data)
-    assert "models.edge6X0.interfaces.LAG1" in message
-    assert "LAG1 cannot be switched; use mode wan, lan or disabled" in message
+    assert "models.edge500.interfaces.LAN1" in message
+    assert "LAN1 cannot be routed; use mode access, trunk or disabled" in message
 
 
 def test_trunk_naming_unknown_vlan_refused() -> None:
@@ -546,6 +551,26 @@ def test_backhaul_through_an_edge_that_is_no_vpn_hub_refused() -> None:
             " of: ut1-hub-1"
         )
     ]
+
+
+def test_a_rule_steers_to_a_lag_that_no_file_names_as_a_port() -> None:
+    steered = spoke_with(steering={"mode": "available", "port": "LAG1"})
+    assert Profile.model_validate(steered)
+
+
+def test_a_lag_among_a_profiles_ports_refused() -> None:
+    data = load("profiles/ut1-spoke.yaml")
+    data["models"]["edge6X0"]["interfaces"]["LAG1"] = {"mode": "disabled"}
+    assert "unknown LAG1" in refused(Profile, data)
+
+
+@pytest.mark.parametrize("ports", ["interfaces", "overrides"])
+def test_a_lag_among_an_edges_ports_refused(ports: str) -> None:
+    data = load("edges/ut1-spoke-1.yaml")
+    lag = {"interfaces": {"LAG1": {"mode": "disabled"}}}
+    data |= {"overrides": lag} if ports == "overrides" else {}
+    data["interfaces"] |= {"LAG1": {}} if ports == "interfaces" else {}
+    assert "unknown LAG1" in refused(Edge, data)
 
 
 def test_steering_to_a_port_the_profile_lacks_refused() -> None:

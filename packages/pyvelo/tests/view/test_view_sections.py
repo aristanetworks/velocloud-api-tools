@@ -21,7 +21,7 @@ from pyvelo.view.sections import SECTIONS
 from view_helpers import LONGEST, changed, lab, opened
 
 SUMMARY = """\
-interfaces 10 | vlans 3 (1 overridden) | wan_links 0 | vpn ON [profile] | \
+interfaces 8 | vlans 3 (1 overridden) | wan_links 0 | vpn ON [profile] | \
 firewall ON [profile], 2 rules | business_policy 23 rules
 static routes 0 | BGP off | OSPF off | HA off | SNMP off | NTP off | syslog off | \
 NetFlow off"""
@@ -112,7 +112,7 @@ async def test_the_interfaces_join_the_profiles_port_and_the_edges_values() -> N
     assert "  GE1: access, vlan corp [profile]" in lines
     assert "  GE2: trunk, vlans corp guest voice [profile]" in lines
     assert "  GE3: wan, addressing dhcp, advertise false [profile]" in lines
-    assert sum(line.startswith("  ") for line in lines) == 10
+    assert sum(line.startswith("  ") for line in lines) == 8
 
 
 @pytest.mark.parametrize("subject", ["edge", "profile"])
@@ -130,6 +130,16 @@ async def test_the_ports_name_each_sides_usual_settings(subject: str) -> None:
         " on a wan port, overlay auto_detected, nat_direct true,"
         " edge_to_edge_encryption true, underlay_accounting true"
     ) in body(answer)
+
+
+async def test_a_lag_is_listed_only_where_the_edge_takes_it_over() -> None:
+    def take_over(modules: Any) -> None:
+        rows = settings(modules)["routedInterfaces"]
+        next(r for r in rows if r["name"] == "LAG1")["override"] = True
+
+    lines = body(await asked(lab(edge=take_over), "interfaces"))
+    [lag] = [line for line in lines if line.startswith("  LAG")]
+    assert lag.startswith("  LAG1: routed, addressing ")
 
 
 async def test_the_vlans_join_the_profiles_vlan_and_the_edges_address() -> None:
@@ -164,7 +174,7 @@ async def test_an_edge_with_its_own_firewall_still_shows_its_vlans_and_ports() -
         )
         assert own == plain
     assert (
-        "interfaces 10 | vlans 3 (1 overridden) |"
+        "interfaces 8 | vlans 3 (1 overridden) |"
         in (await asked(lab(edge=override))).text
     )
 
@@ -281,7 +291,7 @@ async def test_a_profile_shows_the_ports_of_the_models_in_use() -> None:
     answer = await view.profile("ut1-spoke", "interfaces")
     lines = answer.text.splitlines()
     assert "[edge6X0]" in lines
-    assert sum(line.startswith("  ") for line in lines) == 10
+    assert sum(line.startswith("  ") for line in lines) == 8
     assert "other models it has ports for: edge7X0" in lines
 
 

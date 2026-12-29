@@ -610,7 +610,7 @@ def test_wan_link_on_a_port_that_is_not_a_routed_wan_port(root: Path) -> None:
             SPOKE_2,
             "wan_links.isp-b.interfaces",
             "GE1 is not a routed wan port on profile ut1-spoke; name one of:"
-            " GE3, GE4, GE5, GE6, LAG1, LAG2, SFP1, SFP2",
+            " GE3, GE4, GE5, GE6, SFP1, SFP2",
         ),
     )
 
@@ -641,7 +641,7 @@ def test_a_wan_link_follows_the_role_an_override_gives_its_port(root: Path) -> N
             HUB_1,
             "wan_links.isp-b.interfaces",
             "GE3 is not a routed wan port on this edge; name one of:"
-            " GE1, GE2, GE4, GE5, GE6, LAG1, LAG2, SFP1, SFP2",
+            " GE1, GE2, GE4, GE5, GE6, SFP1, SFP2",
         ),
     )
 

@@ -6,8 +6,6 @@ Profile ut1-hub
   models.edge6X0.interfaces.GE4 = {"addressing":"static","advertise":true,"description":"","dns_proxy":false,"edge_to_edge_encryption":false,"lldp":false,"mode":"lan","nat_direct":false,"ping_response":true,"rpf":"specific","segment":"Global Segment","underlay_accounting":false}
   models.edge6X0.interfaces.GE5 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   models.edge6X0.interfaces.GE6 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
-  models.edge6X0.interfaces.LAG1 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
-  models.edge6X0.interfaces.LAG2 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   models.edge6X0.interfaces.SFP1 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   name = "ut1-hub"
@@ -76,8 +74,6 @@ Profile ut1-spoke
   models.edge6X0.interfaces.GE4 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   models.edge6X0.interfaces.GE5 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   models.edge6X0.interfaces.GE6 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
-  models.edge6X0.interfaces.LAG1 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
-  models.edge6X0.interfaces.LAG2 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   models.edge6X0.interfaces.SFP1 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","advertise":false,"description":"","dns_proxy":false,"edge_to_edge_encryption":true,"lldp":false,"mode":"wan","nat_direct":true,"overlay":"auto_detected","ping_response":true,"rpf":"specific","underlay_accounting":true}
   name = "ut1-spoke"
@@ -170,8 +166,6 @@ Edge ut1-hub-1
   interfaces.GE4.address = "192.0.2.2/30"
   interfaces.GE5 = {}
   interfaces.GE6 = {}
-  interfaces.LAG1 = {}
-  interfaces.LAG2 = {}
   interfaces.SFP1 = {}
   interfaces.SFP2 = {}
   kind = "Edge"
@@ -193,8 +187,6 @@ Edge ut1-spoke-1
   interfaces.GE4 = {}
   interfaces.GE5 = {}
   interfaces.GE6 = {}
-  interfaces.LAG1 = {}
-  interfaces.LAG2 = {}
   interfaces.SFP1 = {}
   interfaces.SFP2 = {}
   kind = "Edge"
@@ -215,8 +207,6 @@ Edge ut1-spoke-2
   interfaces.GE4 = {}
   interfaces.GE5 = {}
   interfaces.GE6 = {}
-  interfaces.LAG1 = {}
-  interfaces.LAG2 = {}
   interfaces.SFP1 = {}
   interfaces.SFP2 = {}
   kind = "Edge"
