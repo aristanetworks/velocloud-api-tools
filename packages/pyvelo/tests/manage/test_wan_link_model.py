@@ -4,11 +4,11 @@ from typing import Any, Final
 
 import pytest
 import yaml
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from pyvelo.manage.flatten import flatten
 from pyvelo.manage.load import load_documents
 from pyvelo.manage.model import Edge
-from pyvelo.manage.model.wan_link import WanLink
+from pyvelo.manage.model.wan_link import ManualBandwidth, StaticSla, WanLink
 from pyvelo.manage.owned import owned
 from pyvelo.manage.problems import DocumentError
 from schedule_helpers import HUB_AND_SPOKES
@@ -52,6 +52,21 @@ PRIVATE: Final[dict[str, Any]] = {
 }
 PUBLIC: Final[dict[str, Any]] = {"mode": "public", "interfaces": ["GE3"]}
 VOICE: Final = ("classes_of_service", "classes", "voice")
+
+
+@pytest.mark.parametrize(
+    ("stated", "shown"),
+    [(10, "10"), (10.0, "10.0"), (2.5, "2.5"), ("10", "10"), ("2.5", "2.5")],
+)
+def test_a_number_is_kept_as_it_is_stated(stated: float | str, shown: str) -> None:
+    bandwidth = ManualBandwidth.model_validate({"up_mbps": stated, "down_mbps": 1})
+    assert bandwidth.model_dump_json() == f'{{"up_mbps":{shown},"down_mbps":1}}'
+
+
+def test_the_schema_takes_a_whole_number_or_a_fraction_as_a_number() -> None:
+    schema = TypeAdapter(StaticSla).json_schema()
+    assert schema["properties"]["loss_pct"]["$ref"] == "#/$defs/Number"
+    assert schema["$defs"]["Number"] == {"type": "number"}
 
 
 def edge(wan_links: dict[str, Any] | None) -> dict[str, Any]:

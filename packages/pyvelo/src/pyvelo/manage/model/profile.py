@@ -115,7 +115,7 @@ class Trunk(UserModel):
     """A switched port carrying several tagged VLANs."""
     vlans: SortedSet[Name]
     """The VLANs the port carries, by profile VLAN name."""
-    untagged: Literal["drop"] | Name = "drop"
+    untagged: Name = "drop"
     """drop to drop untagged frames, or the VLAN they belong to, from vlans."""
 
     @model_validator(mode="after")

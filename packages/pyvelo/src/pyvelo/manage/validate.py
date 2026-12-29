@@ -19,8 +19,10 @@ from pyvelo.manage.model.common import (
     repeated_problem,
 )
 from pyvelo.manage.model.edge_overrides import (
+    LOCAL_VLANS,
     OWN_PORTS,
     PORT_OVERRIDES,
+    VLAN_ADDRESSES,
     Lag,
     PortOverride,
     effective_routed,
@@ -132,21 +134,21 @@ def _vlan_problems(
             why = " (the VCO refuses the edge's settings without one)" if ports else ""
             yield Problem(
                 file,
-                render_path(("vlans", name)),
+                render_path((*VLAN_ADDRESSES, name)),
                 f"VLAN {name} is per-edge on profile {profile.name}{carried};"
                 f" state its address{why}",
             )
         elif mode == "shared" and stated:
             yield Problem(
                 file,
-                render_path(("vlans", name)),
+                render_path((*VLAN_ADDRESSES, name)),
                 f"VLAN {name} is shared on profile {profile.name}; remove its address",
             )
         own = edge.vlans.get(name)
         if own is not None and own.fixed and not isinstance(vlan.dhcp, DhcpServer):
             yield Problem(
                 file,
-                render_path(("vlans", name, "fixed")),
+                render_path((*VLAN_ADDRESSES, name, "fixed")),
                 f"VLAN {name}'s DHCP is {vlan.dhcp.mode} on profile {profile.name};"
                 " fixed IPs need the DHCP server, so remove them",
             )
@@ -160,14 +162,14 @@ def _local_vlan_problems(
         if name in profile.vlans:
             yield Problem(
                 file,
-                render_path(("local_vlans", name)),
+                render_path((*LOCAL_VLANS, name)),
                 f"profile {profile.name} has a VLAN named {name}; name the local"
                 " VLAN otherwise, or take the profile's over in overrides.vlans",
             )
         if (other := ids.get(local.vlan_id)) is not None:
             yield Problem(
                 file,
-                render_path(("local_vlans", name, "vlan_id")),
+                render_path((*LOCAL_VLANS, name, "vlan_id")),
                 f"profile {profile.name}'s VLAN {other} has VLAN ID {local.vlan_id};"
                 " give the local VLAN another ID",
             )

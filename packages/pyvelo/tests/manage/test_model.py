@@ -36,7 +36,7 @@ from pyvelo.manage.model.policy import (
     PolicyRoutes,
     Steering,
 )
-from pyvelo.manage.model.profile import Interface, RoutedLan, RoutedWan
+from pyvelo.manage.model.profile import Interface, RoutedLan, RoutedWan, Trunk
 from pyvelo.manage.model.target import LIST_FIELDS, NamedObjects
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge
 from pyvelo.manage.ownership import Kind
@@ -190,6 +190,11 @@ def test_untagged_outside_trunk_vlans_refused() -> None:
     }
     message = refused(Profile, data)
     assert "models.edge6X0.interfaces.GE2.trunk\n  untagged: 'guest'" in message
+
+
+def test_an_untagged_vlan_that_is_no_name_is_one_problem() -> None:
+    trunk = {"mode": "trunk", "vlans": ["corp"], "untagged": 5}
+    assert problems(Trunk, trunk) == ["untagged: Input should be a valid string"]
 
 
 def test_repeated_firewall_rule_name_within_a_segment_refused() -> None:

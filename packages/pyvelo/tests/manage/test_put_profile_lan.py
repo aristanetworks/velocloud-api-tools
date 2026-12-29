@@ -338,11 +338,13 @@ def hub_port_written(
 UNTRUSTED_LOOSE: Final = source_check("LOOSE", trusted=False)
 TRUSTED_SPECIFIC: Final = source_check("SPECIFIC", trusted=True)
 SPECIFIC: Final = source_check("SPECIFIC", trusted=False)
+NO_CHECK: Final[Changes] = {("trusted",): ABSENT, ("rpf",): ABSENT}
 LOOSE: Final = source_check("LOOSE", trusted=True)
 DISABLED: Final = source_check("DISABLED", trusted=True)
 SOURCE_CHECKS: Final[dict[str, tuple[Changes, str, Changes]]] = {
-    "untrusted loose stays": (UNTRUSTED_LOOSE, "specific", UNTRUSTED_LOOSE),
+    "untrusted loose becomes specific": (UNTRUSTED_LOOSE, "specific", SPECIFIC),
     "trusted specific loses its trust": (TRUSTED_SPECIFIC, "specific", SPECIFIC),
+    "no keys to loose": (NO_CHECK, "loose", LOOSE),
     "loose stays": (LOOSE, "loose", LOOSE),
     "untrusted loose to loose": (UNTRUSTED_LOOSE, "loose", LOOSE),
     "untrusted loose to disabled": (UNTRUSTED_LOOSE, "disabled", DISABLED),
@@ -358,13 +360,34 @@ SOURCE_CHECKS: Final[dict[str, tuple[Changes, str, Changes]]] = {
 @pytest.mark.parametrize(
     ("stored", "rpf", "written"), SOURCE_CHECKS.values(), ids=SOURCE_CHECKS
 )
-def test_a_changed_source_check_writes_both_its_keys(
+def test_an_edited_port_stores_the_source_check_it_states(
     usual: RoutedPort, stored: Changes, rpf: str, written: Changes
 ) -> None:
     port = "GE4" if usual.mode == "lan" else "GE3"
     row = hub_port_written(port, stating(usual, rpf=rpf, dns_proxy=True), stored)
     assert row["dnsProxy"] is True
     assert {path: dig(row, *path) for path in written} == written
+
+
+@pytest.mark.parametrize(
+    ("stored", "written"),
+    [
+        (NO_CHECK, {}),
+        ({("trusted",): True, ("rpf",): ABSENT}, {"trusted": False}),
+        ({("trusted",): ABSENT, ("rpf",): "LOOSE"}, {"rpf": "SPECIFIC"}),
+        (
+            {("trusted",): None, ("rpf",): "LOOSE"},
+            {"trusted": None, "rpf": "SPECIFIC"},
+        ),
+    ],
+    ids=["neither", "no rpf", "no trusted", "null trusted"],
+)
+def test_an_edited_port_gains_no_source_check_key(
+    stored: Changes, written: dict[str, Json]
+) -> None:
+    mode = stating(wan_dhcp("auto_detected"), dns_proxy=True)
+    row = hub_port_written("GE3", mode, stored)
+    assert {key: row[key] for key in ("trusted", "rpf") if key in row} == written
 
 
 @pytest.mark.parametrize("stored", [UNTRUSTED_LOOSE, TRUSTED_SPECIFIC])

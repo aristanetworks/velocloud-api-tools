@@ -21,11 +21,11 @@ from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.puts import (
     EDGE_INTERFACES_PUT,
     EDGE_LAGS_PUT,
+    EDGE_LOCAL_VLANS_PUT,
     EDGE_OVERRIDES_PUT,
     EDGE_PUTS,
     EDGE_VLANS_PUT,
     HIGH_AVAILABILITY_PUT,
-    LOCAL_VLANS_PUT,
     WAN_LINKS_PUT,
 )
 from pyvelo.manage.bindings.switched_rows import vlan_ports
@@ -82,7 +82,7 @@ def test_edge_puts_are_registered() -> None:
         EDGE_VLANS_PUT,
         EDGE_INTERFACES_PUT,
         EDGE_LAGS_PUT,
-        LOCAL_VLANS_PUT,
+        EDGE_LOCAL_VLANS_PUT,
         EDGE_OVERRIDES_PUT,
         WAN_LINKS_PUT,
         HIGH_AVAILABILITY_PUT,

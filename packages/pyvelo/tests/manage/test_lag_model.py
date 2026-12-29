@@ -50,6 +50,29 @@ def test_a_bandwidth_problem_is_at_the_path_the_file_has() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("link", "path"),
+    [
+        ({"bandwidth": {"up_mbps": "fast", "down_mbps": 1}}, "bandwidth.up_mbps"),
+        (
+            {"static_sla": {"latency_ms": 1, "jitter_ms": 1, "loss_pct": "low"}},
+            "static_sla.loss_pct",
+        ),
+    ],
+    ids=["bandwidth", "loss"],
+)
+def test_text_where_a_number_belongs_is_one_problem(
+    link: Mapping[str, Json], path: str
+) -> None:
+    links: Json = {"mpls": {**LINK, "mode": "private", "interfaces": ["GE3"], **link}}
+    assert problems(Edge, edge_data(HUB_AND_SPOKES, wan_links=links)) == [
+        (
+            f"wan_links.mpls.{path}: Input should be a valid number,"
+            " unable to parse string as a number"
+        )
+    ]
+
+
 def test_a_lag_without_members_and_a_disabled_one_are_stated() -> None:
     lags = {"LAG1": WAN, "LAG2": {"mode": "disabled"}}
     edge = Edge.model_validate(lag_data(lags))

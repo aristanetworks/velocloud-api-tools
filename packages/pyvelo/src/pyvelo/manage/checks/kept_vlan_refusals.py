@@ -11,7 +11,7 @@ from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import entry_of, render_path
 from pyvelo.manage.markers import map_keys
 from pyvelo.manage.model import Edge, Profile, ResourceKey
-from pyvelo.manage.model.edge_overrides import VLAN_OVERRIDES
+from pyvelo.manage.model.edge_overrides import VLAN_ADDRESSES, VLAN_OVERRIDES
 from pyvelo.manage.model.vlan import PerEdge
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.schedule_cascade import held_removals
@@ -29,7 +29,7 @@ def _addressed(run: ProposedRun, edge: ResourceKey, profile: str) -> set[str]:
         or seen.value.profile != profile
     ):
         return set()
-    maps = (("vlans",), VLAN_OVERRIDES)
+    maps = (VLAN_ADDRESSES, VLAN_OVERRIDES)
     held = (entry_of(at, path) for path in maps for at in seen.held)
     return {
         *(vlan for path in maps for vlan in map_keys(seen.value, path)),
@@ -59,7 +59,7 @@ def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
             ):
                 yield Problem(
                     run.documents.files.get(key),
-                    render_path(("vlans", vlan)),
+                    render_path((*VLAN_ADDRESSES, vlan)),
                     f"profile {edge.profile} keeps VLAN {vlan} (VLAN ID"
                     f" {settings.vlan_id}), whose removal is held, and this edge has no"
                     " address for it; make the profile readable first",
