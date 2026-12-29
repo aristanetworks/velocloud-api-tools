@@ -181,8 +181,9 @@ def override_row(
         for path, value in keys.items():
             set_setting(row, path, value)
     # The VCO shows an override without the key as having no description.
-    if not port.description:
-        del row["description"]
+    row.pop("description", None)
+    if port.description:
+        row["description"] = port.description
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[port.role]
     addressing = row["addressing"]

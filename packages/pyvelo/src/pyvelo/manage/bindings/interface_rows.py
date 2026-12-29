@@ -23,6 +23,7 @@ from pyvelo.manage.model.profile import (
     Routed,
     Trunk,
 )
+from pyvelo.wire.fills import WirePath
 from pyvelo.wire.routed_rows import (
     PORT_OVERLAYS,
     PortAddressing,
@@ -68,27 +69,25 @@ class PortSettings(TypedDict):
     description: str
 
 
-type _Path = tuple[str, ...]
-
-
 class _Setting(NamedTuple):
-    paths: tuple[_Path, ...]
+    paths: tuple[WirePath, ...]
     """The keys of a routed row that together store the setting."""
-    values: tuple[tuple[tuple[bool | str, ...], bool | str], ...] = (
-        ((True,), True),
-        ((False,), False),
-    )
-    """What the keys store for each value of the model; none, one key with any text."""
+    values: tuple[tuple[tuple[bool | str, ...], bool | str], ...]
+    """What those keys store, with the model's value for it."""
+
+
+def _flag(*path: str) -> _Setting:
+    return _Setting((path,), (((True,), True), ((False,), False)))
 
 
 _SETTINGS: Final[Mapping[str, _Setting]] = {
-    "advertise": _Setting((("advertise",),)),
-    "nat_direct": _Setting((("natDirect",),)),
-    "edge_to_edge_encryption": _Setting((("edgeToEdgeEncryption",),)),
-    "underlay_accounting": _Setting((("underlayAccounting",),)),
-    "ping_response": _Setting((("pingResponse",),)),
-    "dns_proxy": _Setting((("dnsProxy",),)),
-    "lldp": _Setting((("l2", "lldp", "enabled"),)),
+    "advertise": _flag("advertise"),
+    "nat_direct": _flag("natDirect"),
+    "edge_to_edge_encryption": _flag("edgeToEdgeEncryption"),
+    "underlay_accounting": _flag("underlayAccounting"),
+    "ping_response": _flag("pingResponse"),
+    "dns_proxy": _flag("dnsProxy"),
+    "lldp": _flag("l2", "lldp", "enabled"),
     "rpf": _Setting(
         (("trusted",), ("rpf",)),
         (
@@ -97,7 +96,6 @@ _SETTINGS: Final[Mapping[str, _Setting]] = {
             ((True, "DISABLED"), "disabled"),
         ),
     ),
-    "description": _Setting((("description",),), ()),
 }
 
 
@@ -220,7 +218,7 @@ def role_and_addressing(
 
 
 def _unknown_value(
-    label: str, row: dict[str, Json], path: _Path, known: Sequence[Json]
+    label: str, row: dict[str, Json], path: WirePath, known: Sequence[Json]
 ) -> Unrepresentable | None:
     """Why the key at *path* of *row* holds none of the *known* values, or None."""
     *parents, key = path
@@ -236,29 +234,32 @@ def _unknown_value(
 
 def read_settings(label: str, meant: Mapping[str, Json]) -> Read[PortSettings]:
     """The settings routed row *meant*, a row's `meanings`, states, or why not."""
-    row, found = dict(meant), dict[str, Json]()
+    row = dict(meant)
+    found: dict[str, Json] = {"description": row.get("description")}
     for name, (paths, values) in _SETTINGS.items():
         known_by_key = zip(*(wires for wires, _ in values), strict=True)
-        for path, known in zip(paths, known_by_key, strict=bool(values)):
+        for path, known in zip(paths, known_by_key, strict=True):
             if problem := _unknown_value(label, row, path, known):
                 return problem
         stored = [dig(row, *path) for path in paths]
         found[name] = next(
-            (own for wires, own in values if same_json(stored, list(wires))), stored[0]
+            (own for wires, own in values if same_json(stored, list(wires))), None
         )
     return typed(label, found, PortSettings)
 
 
-def wire_settings(port: Routed) -> Iterator[dict[_Path, Json]]:
-    """What the keys of a routed row that store each setting of *port* hold."""
+def wire_settings(port: Routed) -> Iterator[dict[WirePath, Json]]:
+    """What the keys of a routed row that store each setting of *port* hold.
+
+    Its description is not among them.
+    """
     stated: dict[str, Json] = port.model_dump(mode="json", include=set(_SETTINGS))
     for name, (paths, values) in _SETTINGS.items():
-        value = stated[name]
-        wires = next((w for w, own in values if same_json(own, value)), (value,))
+        wires = next(w for w, own in values if same_json(own, stated[name]))
         yield dict(zip(paths, wires, strict=True))
 
 
-def set_setting(row: dict[str, Json], path: _Path, value: Json) -> None:
+def set_setting(row: dict[str, Json], path: WirePath, value: Json) -> None:
     """Set the setting at *path* of routed row *row*, in place, to *value*."""
     *parents, key = path
     if (holder := made_at(row, parents)) is None:
