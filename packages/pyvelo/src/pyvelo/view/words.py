@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.view.answer import shown_name
+from pyvelo.wire.routed_rows import PortRole
 
 _MODE: Final = "mode"
 
@@ -44,8 +45,10 @@ def words(value: BaseModel, *, without: Collection[str] = ()) -> str:
     return ", ".join(_leaves("", stated))
 
 
-def usual(kind: type[BaseModel]) -> str:
-    """The defaults `words` leaves out for a *kind*."""
+def usual(
+    kind: type[BaseModel], by_role: Mapping[PortRole, Mapping[str, bool]] | None = None
+) -> str:
+    """The defaults `words` leaves out for a *kind*, with those of each port role."""
     defaults: Mapping[str, object] = {
         name: info.get_default(call_default_factory=True)
         for name, info in kind.model_fields.items()
@@ -53,4 +56,9 @@ def usual(kind: type[BaseModel]) -> str:
     }
     whole = kind.model_construct(None, **defaults)
     stated: Json = whole.model_dump(mode="json", include=set(defaults), warnings=False)
-    return f"left out where usual: {', '.join(_leaves('', stated))}"
+    shown = ", ".join(_leaves("", stated))
+    roles = "".join(
+        f"; on a {role} port, {', '.join(_leaves('', dict[str, Json](own)))}"
+        for role, own in (by_role or {}).items()
+    )
+    return f"left out where usual: {shown}{roles}"

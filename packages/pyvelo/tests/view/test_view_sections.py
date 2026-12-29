@@ -117,6 +117,23 @@ async def test_the_interfaces_join_the_profiles_port_and_the_edges_values() -> N
     assert sum(line.startswith("  ") for line in lines) == 10
 
 
+@pytest.mark.parametrize("subject", ["edge", "profile"])
+async def test_the_ports_name_each_roles_usual_settings(subject: str) -> None:
+    view = await opened(lab())
+    answer = (
+        await view.edge("ut1-spoke-2", "interfaces")
+        if subject == "edge"
+        else await view.profile("ut1-spoke", "interfaces")
+    )
+    assert (
+        "left out where usual: overlay auto_detected, ping_response true,"
+        " dns_proxy false, trusted false, lldp false,"
+        " reverse_path_forwarding specific; on a lan port, nat_direct false,"
+        " edge_to_edge_encryption false, underlay_accounting false; on a wan port,"
+        " nat_direct true, edge_to_edge_encryption true, underlay_accounting true"
+    ) in body(answer)
+
+
 async def test_the_vlans_join_the_profiles_vlan_and_the_edges_address() -> None:
     lines = body(await asked(lab(), "vlans"))
     assert (

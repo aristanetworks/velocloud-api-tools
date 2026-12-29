@@ -10,9 +10,9 @@ from pyvelo.manage.identity import followed
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.overlay import resource_of
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.read import Observation, Seen
+from pyvelo.manage.recorded_ports import recorded_resource
 from pyvelo.manage.renames import (
     Moved,
     Renames,
@@ -41,7 +41,7 @@ def referrers_of(previous: Mapping[ResourceKey, Flat], moved: Moved) -> Referrer
     if not moved:
         return Referrers({}, {})
     named = {
-        key: references(resource_of(key.kind, flat.leaves))
+        key: references(recorded_resource(key.kind, flat))
         for key, flat in previous.items()
     }
     return Referrers(

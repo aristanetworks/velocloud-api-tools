@@ -14,7 +14,7 @@ from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.bindings.interface_rows import UNMODELLED_TYPES
 from pyvelo.manage.bindings.interfaces_get import read_ports, row_context
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
-from pyvelo.manage.model.profile import Interface, Routed
+from pyvelo.manage.model.profile import ROLE_DEFAULTS, Interface, Routed
 from pyvelo.manage.snapshot import edge_record_family
 from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
 from pyvelo.view.layers import Subject
@@ -36,6 +36,8 @@ from pyvelo.view.words import usual, words
 
 _DEVICE_SETTINGS: Final = "deviceSettings"
 _DHCP: Final = "DHCP"
+
+_USUAL_PORT: Final = usual(Routed, ROLE_DEFAULTS)
 
 
 def _models(subject: Subject) -> dict[str, Json]:
@@ -150,7 +152,7 @@ def interfaces(subject: Subject) -> Shown:
             held.append(Unseen("the profile's ports", why, "held"))
     lines = list(_edge_lines(subject, inherited))
     return Shown(
-        head=(usual(Routed),),
+        head=(_USUAL_PORT,),
         items=items("", line_texts(lines), held),
         unseen=tuple(held),
         summary=f"interfaces {lines_size(lines, held)}",
@@ -169,7 +171,7 @@ def _profile_interfaces(subject: Subject) -> Shown:
         for family, found in ports.items()
         for one in _unread_ports(found)
     ]
-    head = [usual(Routed)]
+    head = [_USUAL_PORT]
     if others := [family for family in models if family not in shown]:
         head.append(f"other models it has ports for: {', '.join(others)}")
     listed = [

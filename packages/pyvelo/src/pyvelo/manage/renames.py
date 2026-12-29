@@ -20,10 +20,10 @@ from pyvelo.manage.markers import with_refs
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import Operation
 from pyvelo.manage.operations.roles import is_hub_role
-from pyvelo.manage.overlay import resource_of
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.read import Observation
+from pyvelo.manage.recorded_ports import recorded_resource
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import State
 
@@ -164,7 +164,7 @@ def renamed_flat(flat: Flat, kind: Kind, moved: Moved) -> Flat:
 
     Only the leaves the rewrite changes are replaced; the rest are kept as stored.
     """
-    changed = renamed_leaves(resource_of(kind, flat.leaves), moved) if moved else {}
+    changed = renamed_leaves(recorded_resource(kind, flat), moved) if moved else {}
     if not changed:
         return flat
     leaves = {**flat.leaves, **changed}

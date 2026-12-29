@@ -1,0 +1,312 @@
+from collections.abc import Callable
+from pathlib import Path
+from typing import Final, NamedTuple
+
+import pytest
+from drift_helpers import adopted, adopted_converge, rolled
+from earlier_state import record_without_port_settings
+from execute_helpers import (
+    converged,
+    edge_configuration,
+    edit_corp_address,
+    run,
+    stopped_while_building_spoke,
+    store_text,
+    u1_applied,
+    writes,
+)
+from fake_vco import UPDATE, FakeVco
+from fake_vco_renames import RENAME_PROFILE, UPDATE_GROUP
+from fake_vco_seed import Row
+from fill_helpers import row_named
+from pyvelo.core.json import Json
+from pyvelo.manage.adopt import Adopted
+from pyvelo.manage.flatten import FieldPath, flatten, render_path
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.plan import render_plan
+from pyvelo.manage.run_report import RunReport, render_report
+from pyvelo.manage.selection import Named, SelectionRefused
+from schedule_documents import DOCS, retiring
+from schedule_edits import SPOKE_FILE
+from schedule_helpers import (
+    GROUP,
+    SPOKE,
+    SPOKE_2,
+    SPOKE_X,
+    copy_hub_and_spokes,
+    edit,
+    load,
+    renamed,
+    spoke_renamed,
+)
+from state_helpers import stored
+from vlan_override_helpers import (
+    SPOKE_2_FILE,
+    edge_device_settings,
+    spoke_profile_family,
+)
+
+GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
+GE3: Final = ("models", "edge6X0", "interfaces", "GE3")
+OVERRIDE_GE3: Final = ("overrides", "interfaces", "GE3")
+GE3_YAML: Final = "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
+APPLY_ONCE: Final = (
+    "recorded before pyvelo recorded every setting of a routed port; make its file"
+    " state what the VCO holds and apply once first"
+)
+
+
+class Earlier(NamedTuple):
+    fake: FakeVco
+    state: Path
+    folder: Path
+
+
+async def recorded_earlier(root: Path) -> Earlier:
+    fake, state = await u1_applied(root)
+    folder = copy_hub_and_spokes(root)
+    edit(folder, SPOKE_2_FILE, "  GE3: {}\n", "")
+    with (folder / SPOKE_2_FILE).open("a") as file:
+        _ = file.write(f"overrides:\n  interfaces:\n    {GE3_YAML}")
+    assert (await run(fake, load(folder), state)).ok
+    record_without_port_settings(state)
+    return Earlier(fake, state, folder)
+
+
+def profile_ge3(made: Earlier) -> Row:
+    family = spoke_profile_family(made.fake, made.state)
+    return row_named(family["routedInterfaces"], "GE3")
+
+
+def override_ge3(made: Earlier) -> Row:
+    rows = edge_device_settings(made.fake, made.state)["routedInterfaces"]
+    return row_named(rows, "GE3")
+
+
+def apply_once(key: ResourceKey, port: FieldPath) -> str:
+    return f"refused: {key.label} {render_path(port)}: {APPLY_ONCE}"
+
+
+async def refused_run(made: Earlier) -> RunReport:
+    before, sent = store_text(made.state), len(writes(made.fake))
+    report = await run(made.fake, load(made.folder), made.state)
+    assert len(writes(made.fake)) == sent
+    assert store_text(made.state) == before
+    return report
+
+
+async def roll_back_refused(made: Earlier, *named: Named) -> str:
+    before, sent = store_text(made.state), len(writes(made.fake))
+    with pytest.raises(SelectionRefused) as refused:
+        _ = await rolled(made.fake, load(made.folder), made.state, *named)
+    assert len(writes(made.fake)) == sent
+    assert store_text(made.state) == before
+    return str(refused.value)
+
+
+async def test_state_recorded_before_the_settings_existed_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    docs, sent = load(made.folder), len(writes(made.fake))
+    assert "advertise" not in str(stored(made.state).previous[SPOKE].leaves[GE3])
+    assert (await run(made.fake, docs, made.state)).ok
+    assert len(writes(made.fake)) == sent
+    previous = stored(made.state).previous
+    for key in (SPOKE, SPOKE_2):
+        value = docs.get(key)
+        assert value is not None
+        assert flatten(value).leaves.items() <= previous[key].leaves.items()
+    assert await converged(made.fake, docs, made.state)
+
+
+def _described(row: Row) -> None:
+    row["description"] = "to the core"
+
+
+def _lldp_on(row: Row) -> None:
+    row["l2"]["lldp"] = {"enabled": True}
+
+
+type Change = Callable[[Row], None]
+IGNORED_BEFORE: Final[dict[str, tuple[Change, str, Json]]] = {
+    "description": (_described, "description", "to the core"),
+    "lldp": (_lldp_on, "lldp", True),
+}
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["file as it was", "file edited"])
+@pytest.mark.parametrize(
+    ("change", "setting", "value"), IGNORED_BEFORE.values(), ids=IGNORED_BEFORE
+)
+async def test_a_profile_ports_unstated_setting_is_shown_and_not_cleared(
+    tmp_path: Path, change: Change, setting: str, value: Json, *, edited: bool
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    change(profile_ge3(made))
+    if edited:
+        edit(
+            made.folder, SPOKE_FILE, GE3_YAML, GE3_YAML.replace("}", ", trusted: true}")
+        )
+    report = await refused_run(made)
+    assert report.refused == apply_once(SPOKE, GE3)
+    assert report.plan is not None
+    (shown,) = (
+        c
+        for r in report.plan.resources
+        if r.key == SPOKE
+        for c in r.changes
+        if c.path == GE3
+    )
+    assert isinstance(shown.observed, dict)
+    assert shown.observed[setting] == value
+    text = f'"{setting}":{"true" if value is True else f'"{value}"'}'
+    assert text in render_plan(report.plan)
+    assert text in render_report(report)
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["file as it was", "file edited"])
+@pytest.mark.parametrize(
+    ("change", "setting", "value"), IGNORED_BEFORE.values(), ids=IGNORED_BEFORE
+)
+async def test_an_overrides_unstated_setting_is_shown_and_not_cleared(
+    tmp_path: Path, change: Change, setting: str, value: Json, *, edited: bool
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    change(override_ge3(made))
+    if edited:
+        stated = GE3_YAML.replace("dhcp", "static, address: 192.0.2.2/30")
+        edit(made.folder, SPOKE_2_FILE, GE3_YAML, stated)
+    report = await refused_run(made)
+    assert report.refused == apply_once(SPOKE_2, OVERRIDE_GE3)
+    shown = "true" if value is True else value
+    at = render_path((*OVERRIDE_GE3, setting))
+    assert f"{at} (device settings): last applied absent, files " in render_report(
+        report
+    )
+    assert f", VCO {shown}\n" in render_report(report)
+
+
+async def test_a_ports_unstated_setting_is_adopted_and_then_applies(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    _described(profile_ge3(made))
+    docs = load(made.folder)
+    named = Named(SPOKE, GE3)
+    result = await adopted(made.fake, docs, made.folder, made.state, named)
+    assert isinstance(result, Adopted)
+    assert "description: to the core" in (made.folder / SPOKE_FILE).read_text()
+    assert await adopted_converge(made.fake, made.folder, made.state)
+
+
+async def test_an_edit_beside_a_port_recorded_earlier_is_written_alone(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    edit(made.folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.9/24")
+    before, sent = override_ge3(made).copy(), len(writes(made.fake))
+    docs = load(made.folder)
+    assert (await run(made.fake, docs, made.state)).ok
+    assert writes(made.fake)[sent:] == [UPDATE]
+    assert override_ge3(made) == before
+    assert await converged(made.fake, docs, made.state)
+
+
+async def test_rolling_back_a_port_recorded_without_advertise_is_refused(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    profile_ge3(made)["advertise"] = True
+    refused = await roll_back_refused(made, Named(SPOKE, GE3))
+    assert refused == apply_once(SPOKE, GE3)
+
+
+async def test_rolling_back_another_field_beside_such_a_port_is_written(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    configuration = edge_configuration(made.fake, made.state, SPOKE_2)
+    edit_corp_address(made.fake, configuration, "10.2.10.5")
+    docs, sent = load(made.folder), len(writes(made.fake))
+    named = Named(SPOKE_2, ("vlans", "corp", "address"))
+    assert (await rolled(made.fake, docs, made.state, named)).ok
+    assert writes(made.fake)[sent:] == [UPDATE]
+    assert await converged(made.fake, docs, made.state)
+
+
+async def test_an_override_recorded_without_advertise_and_given_back_is_refused(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    override_ge3(made)["override"] = False
+    expected = apply_once(SPOKE_2, OVERRIDE_GE3)
+    assert (await refused_run(made)).refused == expected
+    given_back = Named(SPOKE_2, ("interfaces", "GE3"))
+    assert await roll_back_refused(made, given_back) == expected
+
+
+async def test_removing_an_override_recorded_without_advertise_is_refused(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    before, sent = store_text(made.state), len(writes(made.fake))
+    report = await run(made.fake, DOCS, made.state)
+    assert report.refused == apply_once(SPOKE_2, OVERRIDE_GE3)
+    assert len(writes(made.fake)) == sent
+    assert store_text(made.state) == before
+
+
+async def test_retiring_an_edge_whose_override_was_recorded_without_advertise_waits(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    docs, sent = load(made.folder), len(writes(made.fake))
+    report = await run(made.fake, retiring(docs, SPOKE_2), made.state)
+    assert report.refused == apply_once(SPOKE_2, OVERRIDE_GE3)
+    assert len(writes(made.fake)) == sent
+    assert (await run(made.fake, docs, made.state)).ok
+    assert (await run(made.fake, retiring(docs, SPOKE_2), made.state)).ok
+
+
+async def test_a_rename_over_ports_recorded_without_advertise_is_sent_alone(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    docs, sent = spoke_renamed(made.folder), len(writes(made.fake))
+    assert (await run(made.fake, docs, made.state)).ok
+    assert writes(made.fake)[sent:] == [RENAME_PROFILE]
+    after = stored(made.state).previous
+    assert SPOKE not in after
+    assert after[SPOKE_2].leaves["profile",] == SPOKE_X.name
+    assert await converged(made.fake, docs, made.state)
+
+
+async def test_a_group_rename_over_ports_recorded_without_advertise_is_sent_alone(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    renamed(made.folder, GROUP, GROUP_X)
+    edit(
+        made.folder,
+        SPOKE_FILE,
+        "address_group: ut1-dc-servers",
+        "address_group: ut1-dc-x",
+    )
+    docs, sent = load(made.folder), len(writes(made.fake))
+    assert (await run(made.fake, docs, made.state)).ok
+    assert writes(made.fake)[sent:] == [UPDATE_GROUP]
+    assert await converged(made.fake, docs, made.state)
+
+
+async def test_a_create_stopped_before_the_settings_existed_is_kept_and_rolls_back(
+    tmp_path: Path,
+) -> None:
+    fake, _ = await stopped_while_building_spoke(tmp_path)
+    record_without_port_settings(tmp_path)
+    sent = len(writes(fake))
+    report = await run(fake, DOCS, tmp_path)
+    assert [g.key for g in report.guarded if g.needs is None] == [SPOKE]
+    assert len(writes(fake)) == sent
+    assert (await rolled(fake, DOCS, tmp_path, Named(SPOKE))).ok
+    assert await converged(fake, DOCS, tmp_path)

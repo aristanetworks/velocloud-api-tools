@@ -45,6 +45,7 @@ from pyvelo.manage.read import (
     observed_flats,
     read_snapshot,
 )
+from pyvelo.manage.recorded_ports import check_recorded
 from pyvelo.manage.referrers import foreign_references
 from pyvelo.manage.renames import Renames
 from pyvelo.manage.rule_comments import (
@@ -289,6 +290,11 @@ def _unheld(seen: Seen, released: Mapping[ResourceKey, frozenset[FieldPath]]) ->
     }
 
 
+def _check_plan(planned: Plan) -> None:
+    check_recorded(planned)
+    check_comments(planned.resources)
+
+
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
@@ -366,7 +372,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     edges = EdgeReader(client, snapshot)
     try:
-        check_comments(planned.resources)
+        _check_plan(planned)
         await check_run(
             ProposedRun(
                 client,
