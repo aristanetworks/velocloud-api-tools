@@ -9,7 +9,7 @@ from typing import Final, NamedTuple, Self
 from pydantic import ValidationError
 
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.manage.file_names import document_stems
+from pyvelo.manage.file_names import document_stems, told_file_names
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model import (
     RESOURCES,
@@ -45,16 +45,20 @@ def folder_of(kind: Kind) -> PurePosixPath:
     return _FOLDERS[kind]
 
 
-def document_files(key: ResourceKey) -> tuple[PurePosixPath, PurePosixPath]:
-    """The files the document of *key* may be in, under the root; the first if free."""
-    plain, hashed = document_stems(key.name)
+class DocumentFiles(NamedTuple):
+    """The files a document may be in, under the root."""
+
+    plain: PurePosixPath
+    hashed: PurePosixPath
+    """For when another document has the plain one."""
+
+
+def document_files(key: ResourceKey) -> DocumentFiles:
+    """The files the document of *key* may be in."""
     folder = folder_of(key.kind)
-    return folder / f"{plain}.yaml", folder / f"{hashed}.yaml"
-
-
-def document_file(key: ResourceKey) -> PurePosixPath:
-    """The file of the document of *key*, under the root, if no other has it."""
-    return document_files(key)[0]
+    return DocumentFiles(
+        *(folder / f"{stem}.yaml" for stem in document_stems(key.name))
+    )
 
 
 _MISPLACED = (
@@ -241,13 +245,12 @@ def _mapping(
 def _misfiled(name: str, file: PurePosixPath) -> Iterator[Problem]:
     """The problem of a *file* not named for *name*; none when no file can be."""
     try:
-        plain, hashed = document_stems(name)
+        stems = document_stems(name)
     except UnicodeEncodeError:
         return  # The model refuses such a name.
-    if file.stem not in (plain, hashed):
-        shared = f", or in {hashed}.yaml if another object has that file"
+    if file.stem not in stems:
         message = (
-            f"{name!r} belongs in {plain}.yaml{'' if plain == hashed else shared};"
+            f"{name!r} belongs in {told_file_names(name)};"
             f" found in {file.name}; rename the file or change the name"
         )
         yield Problem(file, "name", message)

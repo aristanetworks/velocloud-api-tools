@@ -198,7 +198,7 @@ def test_syntax_error_names_its_line() -> None:
 
 def test_names_differing_only_in_case_collide(root: Path) -> None:
     text = (root / SPOKE).read_text().replace("name: ut1-spoke", "name: UT1-Spoke")
-    file = f"profiles/{document_stems('UT1-Spoke')[1]}.yaml"
+    file = f"profiles/{document_stems('UT1-Spoke').hashed}.yaml"
     (root / file).write_text(text)
     [problem] = problems_of(root)
     assert problem.file == PurePosixPath("profiles/ut1-spoke.yaml")

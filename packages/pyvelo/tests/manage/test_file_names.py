@@ -189,6 +189,12 @@ def test_a_file_no_ids_line_names_is_refused(tmp_path: Path, name: str) -> None:
         ("Café Zürich #2", "cafe-zurich-2"),
         ("Cafe\u0301", "cafe"),
         ("Straße 5", "strasse-5"),
+        ("Site № 5", "site-no-5"),
+        ("Acme™", "acmetm"),
+        ("\U0001d400cme", "acme"),
+        ("København", "kobenhavn"),
+        ("ŁÓDŹ", "lodz"),
+        ("Ærø", "aero"),
         ("Global_Segment 2.0", "global-segment-2-0"),
         ("../x", "x"),
         ("a" * 80, "a" * 80),
@@ -197,13 +203,13 @@ def test_a_file_no_ids_line_names_is_refused(tmp_path: Path, name: str) -> None:
     ],
 )
 def test_a_document_is_named_in_lowercase_with_dashes(name: str, plain: str) -> None:
-    assert document_stems(name)[0] == plain
+    assert document_stems(name).plain == plain
 
 
 @given(NAMES, NAMES)
 def test_two_names_never_share_a_hashed_file(one: str, other: str) -> None:
     assume(one != other)
-    assert document_stems(one)[1] != document_stems(other)[1]
+    assert document_stems(one).hashed != document_stems(other).hashed
 
 
 @given(NAMES)
@@ -228,8 +234,8 @@ def file_spoke_1_as(root: Path, *files: tuple[str, str]) -> None:
 def test_two_objects_whose_names_give_one_file_name_both_load(
     tmp_path: Path, one: str, other: str
 ) -> None:
-    plain, hashed = document_stems(one)[0], document_stems(other)[1]
-    assert document_stems(other)[0] == plain
+    plain, hashed = document_stems(one).plain, document_stems(other).hashed
+    assert document_stems(other).plain == plain
     root = copy_hub_and_spokes(tmp_path)
     file_spoke_1_as(root, (one, plain), (other, hashed))
     assert {one, other} <= load_documents(root).edges.keys()

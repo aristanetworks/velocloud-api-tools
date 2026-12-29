@@ -8,7 +8,7 @@ from fake_vco import FakeVco
 from fake_vco_seed import Row
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.draft import DraftError, edit
-from pyvelo.manage.load import document_file
+from pyvelo.manage.load import document_files
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import GROUP, copy_hub_and_spokes, drop
 from schedule_helpers import edit as edit_file
@@ -47,7 +47,7 @@ def applied(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> RuleWithoutGr
 
 def drop_group_and_rule(folder: Path) -> None:
     edit_file(folder, SPOKE_FILE, RULE, " []\n")
-    drop(folder, document_file(GROUP))
+    drop(folder, document_files(GROUP).plain)
     with (folder / "target.yaml").open("a") as target:
         _ = target.write(f"retire:\n  address_groups: [{GROUP.name}]\n")
 
