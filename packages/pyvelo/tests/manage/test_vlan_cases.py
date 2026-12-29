@@ -81,15 +81,17 @@ READS: Final = (
     ),
     ReadCase("DNS proxy", {"dnsProxy": True}, {"dns_proxy": True}),
     ReadCase("DNS proxy", {"dnsProxy": False}, {"dns_proxy": False}),
-    ReadCase("DNS proxy", {"dnsProxy": ABSENT}, ": dnsProxy: Field required"),
+    ReadCase("DNS proxy", {"dnsProxy": None}, {"dns_proxy": True}),
+    ReadCase("DNS proxy", {"dnsProxy": ABSENT}, {"dns_proxy": True}),
     ReadCase(
         "DNS proxy", {"dnsProxy": 1}, ": dnsProxy: Input should be a valid boolean"
     ),
     ReadCase("advertise", {"advertise": True}, {"advertise": True}),
     ReadCase("advertise", {"advertise": False}, {"advertise": False}),
-    ReadCase("advertise", {"advertise": ABSENT}, ": advertise: Field required"),
+    ReadCase("advertise", {"advertise": ABSENT}, {"advertise": False}),
+    ReadCase("advertise", {"advertise": None}, {"advertise": False}),
     ReadCase(
-        "advertise", {"advertise": None}, ": advertise: Input should be a valid boolean"
+        "advertise", {"advertise": "no"}, ": advertise: Input should be a valid boolean"
     ),
     ReadCase("DHCP server", dhcp_table(), {"dhcp": DhcpServer(mode="server")}),
     ReadCase(

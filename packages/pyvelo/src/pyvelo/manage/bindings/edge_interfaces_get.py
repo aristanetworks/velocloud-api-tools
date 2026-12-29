@@ -1,7 +1,7 @@
 """Reads of an edge's own addresses on its ports, and of the ports it takes over."""
 
 from collections.abc import Collection, Mapping
-from typing import TypedDict
+from typing import Final, TypedDict
 
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import (
@@ -11,12 +11,14 @@ from pyvelo.manage.bindings.base import (
 )
 from pyvelo.manage.bindings.helpers import (
     NOT_YET,
+    as_object,
     expect,
     module_data,
     overrides,
     rows_at,
     segment_ids,
     typed,
+    unread_key,
 )
 from pyvelo.manage.bindings.interface_rows import (
     TYPICAL_ADDRESSING,
@@ -43,7 +45,11 @@ from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import EdgeInterface, PortOverride
 from pyvelo.manage.model.profile import Interface, Routed
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.wire.routed_rows import IF_PRESENT_ADDRESSING
+from pyvelo.wire.row_tables import ROUTED_ROW, meanings
+
+_ADDRESSING_KEYS: Final = tuple(
+    key for key in ROUTED_ROW if key.path[0] == "addressing"
+)
 
 
 class _EdgeRouted(TypedDict):
@@ -60,11 +66,12 @@ def read_port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInt
     row = typed(label, raw, _EdgeRouted)
     if isinstance(row, Unrepresentable):
         return row
-    addressing = overrides(label, row["override"]) or row["addressing"]
-    if isinstance(addressing, Unrepresentable):
-        return addressing
-    if problem := expect(label, addressing, {}, IF_PRESENT_ADDRESSING):
+    meant = meanings(raw, ROUTED_ROW)
+    if problem := overrides(label, row["override"]) or unread_key(
+        label, meant, _ADDRESSING_KEYS
+    ):
         return problem
+    addressing = as_object(meant["addressing"])
     if isinstance(made, Routed) and made.addressing == "static":
         return read_address(label, addressing)
     return expect(label, addressing, TYPICAL_ADDRESSING) or EdgeInterface()

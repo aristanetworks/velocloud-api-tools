@@ -5,17 +5,19 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edited, profile_at
-from pyvelo.core.json import Json
-from pyvelo.manage.bindings import interface_rows, vlan_dhcp_get, vlans_get
+from pyvelo.core.json import ABSENT, Json
+from pyvelo.manage.bindings import interface_rows, vlan_dhcp_get
 from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import unread_key
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.vlans_get import VLANS
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.profile import Access, Interface, ModelSettings, Routed, Trunk
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.wire import routed_rows
 from pyvelo.wire.families import FAMILIES
+from pyvelo.wire.row_tables import ROUTED_ROW, VLAN_ROW, meanings
+from row_values import Changes, with_values
 
 WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp")
 DAY: Final = DhcpServer(mode="server", lease=timedelta(hours=24))
@@ -66,16 +68,9 @@ def rows_of(stage: str, name: str, *path: str) -> Any:
     return found
 
 
-def assert_tables_from(
-    rows: list[dict[str, Json]],
-    typical: Mapping[str, Json],
-    if_present: Mapping[str, Json] | None = None,
-) -> None:
+def assert_rows_hold(rows: list[dict[str, Json]], typical: Mapping[str, Json]) -> None:
     for found in rows:
         assert {k: found.get(k) for k in typical} == typical
-        assert all(found[k] == v for k, v in (if_present or {}).items() if k in found)
-    for key in if_present or {}:
-        assert any(key in found for found in rows), key
 
 
 def test_stage_10_vlans_read() -> None:
@@ -166,15 +161,17 @@ def test_a_vlan_row_of_another_shape_is_unrepresentable(
     assert found == Unrepresentable(f"vlan 'corp': {reason}")
 
 
-def test_vlan_tables_are_the_stage_10_rows() -> None:
+def test_every_stage_10_vlan_row_holds_only_values_pyvelo_reads() -> None:
     found = rows_of("10-vlans", "ut1-spoke", "lan", "networks")
-    assert_tables_from(found, vlans_get.TYPICAL, vlans_get.IF_PRESENT)
+    assert [unread_key("", meanings(r, VLAN_ROW), VLAN_ROW) for r in found] == (
+        [None] * len(STAGE_10_VLANS)
+    )
     server: dict[str, Json] = {
         "enabled": True,
         "dhcpRelay": dict(vlan_dhcp_get.NO_RELAY),
         "options": [],
     }
-    assert_tables_from([r["dhcp"] for r in found], server)
+    assert_rows_hold([r["dhcp"] for r in found], server)
 
 
 def test_stage_12_ge2_is_a_trunk() -> None:
@@ -336,8 +333,8 @@ def test_switched_tables_are_the_stage_12_rows() -> None:
     found = rows_of("12-ge2-trunk", "ut1-spoke", "models", "edge6X0", "lan")
     wired = [r for r in found["interfaces"] if r["type"] == "wired"]
     assert [r["name"] for r in wired] == ["GE1", "GE2"]
-    assert_tables_from(wired, interface_rows.TYPICAL_SWITCHED)
-    assert_tables_from([r["l2"] for r in wired], interface_rows.TYPICAL_L2)
+    assert_rows_hold(wired, interface_rows.TYPICAL_SWITCHED)
+    assert_rows_hold([r["l2"] for r in wired], interface_rows.TYPICAL_L2)
 
 
 def test_routed_port_with_a_static_wan_reads_static() -> None:
@@ -378,24 +375,111 @@ def test_routed_port_with_an_unknown_overlay_is_unrepresentable() -> None:
     )
 
 
-def test_routed_tables_are_the_stage_03_rows() -> None:
-    found = rows_of("03-hub-ge4-routed", "ut1-hub", "models", "edge6X0")
-    routed = found["routedInterfaces"]
-    lan = [r for r in routed if r["wanOverlay"] == "DISABLED"]
-    wan = [r for r in routed if r["wanOverlay"] == "AUTO_DISCOVERED"]
-    assert [r["name"] for r in lan] == ["GE4"]
-    assert_tables_from(
-        routed, interface_rows.TYPICAL_ROUTED, routed_rows.IF_PRESENT_ROUTED
+def test_every_stage_03_routed_row_holds_only_values_pyvelo_reads() -> None:
+    routed = rows_of("03-hub-ge4-routed", "ut1-hub", "models", "edge6X0")[
+        "routedInterfaces"
+    ]
+    assert routed
+    assert [unread_key("", meanings(r, ROUTED_ROW), ROUTED_ROW) for r in routed] == (
+        [None] * len(routed)
     )
-    assert_tables_from([r["l2"] for r in routed], interface_rows.TYPICAL_L2)
-    assert_tables_from([r["ospf"] for r in routed], interface_rows.TYPICAL_OSPF)
-    assert_tables_from(
-        [r["addressing"] for r in routed],
-        interface_rows.TYPICAL_ADDRESSING,
-        routed_rows.IF_PRESENT_ADDRESSING,
-    )
-    assert_tables_from(wan, interface_rows.TYPICAL_WAN, routed_rows.IF_PRESENT_WAN)
-    assert_tables_from(lan, interface_rows.TYPICAL_LAN, routed_rows.IF_PRESENT_LAN)
+
+
+def port_read(port: str, changes: Changes) -> Interface | str:
+    def change(data: Any) -> None:
+        rows = data["models"]["edge6X0"]["routedInterfaces"]
+        rows[rows.index(row(rows, port))] = with_values(row(rows, port), changes)
+
+    found = INTERFACES.get(*changed("03-hub-ge4-routed", "ut1-hub", change))
+    if isinstance(found, Unrepresentable):
+        return found.reason
+    return found["edge6X0"].interfaces[port]
+
+
+LAN: Final = Routed(
+    mode="routed", role="lan", addressing="static", segment="Global Segment"
+)
+PORT_READS: Final[Mapping[str, tuple[str, Changes, Interface]]] = {
+    "keys absent with their usual meaning": (
+        "GE3",
+        {
+            ("advertise",): ABSENT,
+            ("underlayAccounting",): ABSENT,
+            ("edgeToEdgeEncryption",): ABSENT,
+            ("encryptOverlay",): ABSENT,
+            ("l2", "lldp"): None,
+            ("ospf",): ABSENT,
+        },
+        WAN,
+    ),
+    "VNF insertion": ("GE4", {("vnfInsertion",): True}, LAN),
+}
+PORT_HOLDS: Final[Mapping[str, tuple[str, Changes, str]]] = {
+    "LAN without advertise": (
+        "GE4",
+        {("advertise",): ABSENT},
+        ": advertise is false, not true",
+    ),
+    "LAN without accounting": (
+        "GE4",
+        {("underlayAccounting",): ABSENT},
+        ": underlayAccounting is true, not false",
+    ),
+    "WAN that advertises": (
+        "GE3",
+        {("advertise",): True},
+        ": advertise is true, not false",
+    ),
+    "no NAT Direct": (
+        "GE3",
+        {("natDirect",): ABSENT},
+        ": natDirect is absent, not true",
+    ),
+    "no overlay preference": (
+        "GE3",
+        {("overlayPreference",): ABSENT},
+        ': overlayPreference is absent, not "IPv4"',
+    ),
+    "WAN segment": ("GE3", {("segmentId",): 0}, ": segmentId is 0, not -1"),
+    "address": (
+        "GE4",
+        {("addressing", "cidrIp"): "192.0.2.1"},
+        ' addressing: cidrIp is "192.0.2.1", not null',
+    ),
+    "prefix": (
+        "GE4",
+        {("addressing", "cidrPrefix"): 24},
+        " addressing: cidrPrefix is 24, not null",
+    ),
+    "netmask": (
+        "GE4",
+        {("addressing", "netmask"): "255.255.255.0"},
+        ' addressing: netmask is "255.255.255.0", not null',
+    ),
+    "gateway": (
+        "GE4",
+        {("addressing", "gateway"): "192.0.2.2"},
+        ' addressing: gateway is "192.0.2.2", not null',
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("port", "changes", "reads"), PORT_READS.values(), ids=PORT_READS
+)
+def test_a_routed_port_reads_by_what_its_keys_mean(
+    port: str, changes: Changes, reads: Interface
+) -> None:
+    assert port_read(port, changes) == reads
+
+
+@pytest.mark.parametrize(
+    ("port", "changes", "reason"), PORT_HOLDS.values(), ids=PORT_HOLDS
+)
+def test_a_routed_port_the_model_cannot_state_is_held(
+    port: str, changes: Changes, reason: str
+) -> None:
+    assert port_read(port, changes) == f"models.edge6X0 port {port}{reason}"
 
 
 def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:

@@ -29,8 +29,9 @@ from pyvelo.manage.bindings.helpers import (
     typed,
 )
 from pyvelo.manage.bindings.interface_rows import (
+    ROLE_VALUES,
     TYPICAL_ADDRESSING,
-    TYPICAL_BY_ROLE,
+    WAN_SEGMENT_ID,
     WIRE_ADDRESSING,
     role_and_addressing,
 )
@@ -42,7 +43,6 @@ from pyvelo.manage.model.edge_overrides import EdgeInterface, RoutedOverride
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.wire.routed_rows import (
     EDGE_DHCP,
-    IF_PRESENT_BY_ROLE,
     IGNORED,
     OVERLAYS,
     SFP_TYPE,
@@ -53,6 +53,7 @@ from pyvelo.wire.routed_rows import (
     PortOverlay,
     is_lag,
 )
+from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
 
 class _Addressing(TypedDict):
@@ -168,13 +169,11 @@ def override_row(
     if not own_dhcp and port.address is not None:
         fill_absent(row, stamped("edge_routed_first_address"))
     row |= {
-        **TYPICAL_BY_ROLE[port.role],
-        **IF_PRESENT_BY_ROLE[port.role],
+        **ROLE_VALUES[port.role],
         "override": True,
+        "segmentId": segment_id if port.role == "lan" else WAN_SEGMENT_ID,
         "wanOverlay": WAN_OVERLAYS[PortOverlay(port.role, port.overlay)],
     }
-    if port.role == "lan":
-        row["segmentId"] = segment_id
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[port.role]
     addressing = row["addressing"]
@@ -255,7 +254,7 @@ def read_override(
         return Unrepresentable(f"{label}: the profile has no routed row for this port")
     if reason := take_over_refusal(row):
         return Unrepresentable(f"{label}: {reason}")
-    stated = _stated(label, row, segments)
+    stated = _stated(label, meanings(row, ROUTED_ROW), segments)
     if isinstance(stated, Unrepresentable):
         return stated
     port = built(
@@ -275,4 +274,6 @@ def read_override(
     expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
     as_stored = copy_json(dict(row))
     _options_listed(as_stored)
-    return override_change(label, as_stored, expected, ignored=IGNORED) or port
+    return (
+        override_change(label, as_stored, expected, ROUTED_ROW, ignored=IGNORED) or port
+    )

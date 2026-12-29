@@ -59,12 +59,22 @@ NOT_COVERED: Final[tuple[Gap, ...]] = (
         ),
     ),
     Gap("OSPF on ports", "interfaces"),
+    Gap(
+        "RPF on untrusted ports",
+        "interfaces",
+        keys=("routedInterfaces[].rpf",),
+    ),
     Gap("loopbacks", "interfaces", keys=("loopbackInterfaces",)),
     Gap("LLDP and ARP timers", "interfaces", keys=("lldp", "l2Settings")),
     Gap(
         "the port list each edge VLAN stores",
         "vlans",
         keys=("lan.networks[].interfaces",),
+    ),
+    Gap(
+        "IPv6 settings of VLANs with IPv6 off",
+        "vlans",
+        keys=("lan.networks[].v6Detail",),
     ),
     Gap(
         "management address and traffic",

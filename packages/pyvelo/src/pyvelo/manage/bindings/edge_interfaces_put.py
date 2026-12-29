@@ -8,6 +8,7 @@ from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_interfaces_get import read_port
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.helpers import as_object, named_row, rows_at
+from pyvelo.manage.bindings.interface_rows import WAN_SEGMENT_ID
 from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.bindings.override_rows import (
     address_row,
@@ -127,7 +128,7 @@ def put_override_port(
     made = profile_row(wire, family, port)
     if made is None:
         raise PutError(f"the profile has no routed row for port {port}")
-    segment = -1 if want.segment is None else segment_id(wire, want.segment)
+    segment = WAN_SEGMENT_ID if want.segment is None else segment_id(wire, want.segment)
 
     _ = given_back_switched(module, port)
     stored = _routed_row(module, port)

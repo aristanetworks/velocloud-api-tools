@@ -195,7 +195,7 @@ def read_switched_override(
     if isinstance(mode, Unrepresentable):
         return mode
     expected = switched_override_row(made, mode, vlan_ids(at.vlans))
-    return override_change(label, row, expected) or mode
+    return override_change(label, row, expected, ()) or mode
 
 
 def _effective(

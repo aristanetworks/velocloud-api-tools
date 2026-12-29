@@ -180,6 +180,23 @@ def test_hub_edge_reads_a_ge4_gateway() -> None:
     }
 
 
+def ge4_without(key: str) -> PerKey[EdgeInterface]:
+    def without(data: Any) -> None:
+        del row(data["routedInterfaces"], "name", "GE4")["addressing"][key]
+
+    return EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", without)).interfaces
+
+
+def test_an_addressed_port_without_a_gateway_key_has_none() -> None:
+    assert ge4_without("gateway") == {**NO_ADDRESSES, "GE4": HUB_GE4}
+
+
+def test_an_addressed_port_without_a_netmask_is_held() -> None:
+    assert ge4_without("netmask") == Unrepresentable(
+        "port GE4: netmask is None, not 255.255.255.252"
+    )
+
+
 def test_an_edge_reads_its_profile_ports_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -279,7 +296,7 @@ def test_an_edge_port_address_with_a_set_key_is_unrepresentable(key: str) -> Non
         row(data["routedInterfaces"], "name", "GE4")["addressing"][key] = "x"
 
     found = EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", set_key)).interfaces
-    assert found == Unrepresentable(f'port GE4: {key} is "x", not null')
+    assert found == Unrepresentable(f'port GE4 addressing: {key} is "x", not null')
 
 
 def test_a_row_whose_override_is_not_a_flag_is_unrepresentable() -> None:

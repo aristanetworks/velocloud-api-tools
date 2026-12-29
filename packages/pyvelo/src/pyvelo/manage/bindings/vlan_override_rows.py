@@ -27,7 +27,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.put_helpers import stamped
 from pyvelo.manage.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
 from pyvelo.manage.bindings.vlan_dhcp_put import dhcp_table
-from pyvelo.manage.bindings.vlans_get import IF_PRESENT, read_vlan
+from pyvelo.manage.bindings.vlans_get import read_vlan
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.model.common import SegmentName
 from pyvelo.manage.model.edge_vlans import (
@@ -38,10 +38,14 @@ from pyvelo.manage.model.edge_vlans import (
     default_pool,
 )
 from pyvelo.manage.model.vlan import Dhcp, DhcpServer, Vlan, VlanSettings
+from pyvelo.wire.row_tables import BLOCK_OFF, VLAN_ROW, meanings
 
 OWN_KEYS: Final = ("cidrIp", "cidrPrefix", *DhcpPool.WIRE_KEYS)
 _EDGE_KEYS: Final = (*OWN_KEYS, "fixedIp", "interfaces")
-_FLAGGED: Final = ("dhcp", "ospf")
+_FLAGGED: Final[Mapping[str, Json]] = {"dhcp": {}, "ospf": BLOCK_OFF}
+"""Each block with an override flag of its own, and what a row without it gets."""
+_SAVE_MARKER: Final = "angularUpdate"
+"""The key a VCO UI save sets to true on a row; it has no effect."""
 _LOCAL_V6_PREFIX: Final = ("v6Detail", "addressing", "cidrPrefix")
 _UI_LOCAL_V6_PREFIX: Final = 64
 """The IPv6 prefix length the VCO UI stores on a new edge-only VLAN row."""
@@ -69,9 +73,8 @@ def fixed_ip_rows(fixed: tuple[FixedIp, ...]) -> list[Json]:
 
 def _flagged(row: dict[str, Json], *, on: bool) -> None:
     row["override"] = on
-    for key in _FLAGGED:
-        block = row.get(key, IF_PRESENT.get(key))
-        row[key] = as_object(copy_json(block)) | {"override": on}
+    for key, lacking in _FLAGGED.items():
+        row[key] = as_object(copy_json(row.get(key, lacking))) | {"override": on}
 
 
 def _settings(row: dict[str, Json], vlan: VlanSettings, segment_id: int) -> None:
@@ -104,16 +107,16 @@ def taken_over_row(
     if "interfaces" in stored:
         row["interfaces"] = copy_json(stored["interfaces"])
     _flagged(row, on=True)
-    row["angularUpdate"] = True
+    row[_SAVE_MARKER] = True
     return row
 
 
 def local_base(name: str, vlan_id: int, stored: Mapping[str, Json]) -> dict[str, Json]:
     """The row a local VLAN is built on: a new per-edge row, named, with its ID."""
     row = stamped("per_edge_vlan_row") | {"name": name, "vlanId": vlan_id}
-    v6 = dig(dict(stored), *_LOCAL_V6_PREFIX) if stored else _UI_LOCAL_V6_PREFIX
-    addressing = as_object(dig(row, *_LOCAL_V6_PREFIX[:-1]))
-    addressing[_LOCAL_V6_PREFIX[-1]] = copy_json(v6)
+    *parents, prefix = _LOCAL_V6_PREFIX
+    own = as_object(dig(dict(stored), *parents))
+    as_object(dig(row, *parents))[prefix] = own.get(prefix, _UI_LOCAL_V6_PREFIX)
     return row
 
 
@@ -270,10 +273,10 @@ def unchanged(
 
     A row with `override` true and a child flag false is still an override.
     """
-    as_stored = copy_json(dict(raw))
+    as_stored = meanings(raw, VLAN_ROW)
     for key in _FLAGGED:
         if is_dict(inner := as_stored.get(key)) and inner.get("override") is False:
             inner["override"] = True
     if "interfaces" not in raw:
         expected.pop("interfaces", None)
-    return override_change(label, as_stored, expected)
+    return override_change(label, as_stored, expected, VLAN_ROW, ignored={_SAVE_MARKER})

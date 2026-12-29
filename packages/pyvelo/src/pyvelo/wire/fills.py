@@ -22,16 +22,13 @@ from dataclasses import dataclass
 from datetime import date
 from functools import cache
 from importlib.resources import files
+from types import MappingProxyType
 from typing import Final, Literal, NamedTuple, TypeIs, get_args
 
 from pyvelo.core.json import Json, copy_json, dig, is_dict, is_list, same_json, whole
 from pyvelo.wire import resource_json
-from pyvelo.wire.routed_rows import (
-    IF_PRESENT_BY_ROLE,
-    LAG_ONLY,
-    ROLES,
-    ROUTED_COMMON,
-)
+from pyvelo.wire.routed_rows import LAG_ONLY, ROUTED_COMMON
+from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
 type FilledModule = Literal["deviceSettings", "QOS", "firewall"]
 type EdgeModule = Literal["deviceSettings"]
@@ -78,9 +75,13 @@ _ROUTED_KEY: Final = "routed_rows"
 _ROUTED_MODULE: Final = "deviceSettings"
 # GE and SFP rows store a null clientPrefixDelegation where newer rows hold the object.
 _NULL_IS_ABSENT: Final = frozenset({"clientPrefixDelegation"})
-_ROUTED_TABLE_KEYS: Final[frozenset[str]] = frozenset(
-    ROUTED_COMMON.keys() | {key for keys in IF_PRESENT_BY_ROLE.values() for key in keys}
-)
+_ROUTED_ABSENT: Final = meanings({}, ROUTED_ROW)
+_ROUTED_KEYS: Final[Mapping[str, Json]] = {
+    key: _ROUTED_ABSENT[key]
+    for key in (*ROUTED_COMMON, "advertise", "underlayAccounting")
+}
+"""The keys a UI save adds to a routed row of any role, at what their absence means."""
+_NO_KEYS: Final[Mapping[str, Json]] = MappingProxyType({})
 
 
 class _Place(NamedTuple):
@@ -98,8 +99,8 @@ class _Place(NamedTuple):
     """Rows with `override: true` get nothing."""
     takes_profile_row: bool = False
     """Rows take values from the profile row at the same path with the same row ID."""
-    by_role: bool = False
-    """Rows also get the common routed keys and those of their role (`wanOverlay`)."""
+    table_keys: Mapping[str, Json] = _NO_KEYS
+    """The keys rows also get, which the row table declares and no fill file states."""
     row_id: WirePath = ()
     """The path in a row to the value that names it across writes; () for none."""
 
@@ -135,7 +136,9 @@ _PLACES: Final[Mapping[Level, _Place]] = {
     "vlan.ospf": _Place(
         _VLAN_ROWS, under=("ospf",), skips_overrides=True, row_id=_VLAN_ID
     ),
-    "routed": _Place(_ROUTED_ROWS, by_role=True, skips_overrides=True, row_id=_NAME),
+    "routed": _Place(
+        _ROUTED_ROWS, table_keys=_ROUTED_KEYS, skips_overrides=True, row_id=_NAME
+    ),
     "routed.l2": _Place(
         _ROUTED_ROWS, under=("l2",), skips_overrides=True, row_id=_NAME
     ),
@@ -248,12 +251,10 @@ def _levels(source: str, name: str, side: Side, raw: Json) -> Blocks:
             raise ValueError(f"fill {source}: {name} {level} is not an object")
         if lag_only := sorted(LAG_ONLY & blocks.keys()):
             raise ValueError(f"fill {source}: {name} {level} fills LAG-only {lag_only}")
-        if _PLACES[level].by_role and (
-            declared := sorted(_ROUTED_TABLE_KEYS & blocks.keys())
-        ):
+        if declared := sorted(_PLACES[level].table_keys.keys() & blocks.keys()):
             raise ValueError(
                 f"fill {source}: {name} {level} states {declared}, which the"
-                " routed row tables declare"
+                " routed row table declares"
             )
         found[level] = blocks
     return found
@@ -468,11 +469,7 @@ def _gaps(
     profile_rows = _profile_rows(rows, place, source)
     taken = source.from_profile_row & blocks.keys() if source is not None else ()
     for path, row_named, entry, parent in _parents(data, rows, place):
-        found = dict(blocks)
-        if place.by_role:
-            found.update(ROUTED_COMMON)
-            if (role := ROLES.get(parent.get("wanOverlay"))) is not None:
-                found.update(IF_PRESENT_BY_ROLE[role])
+        found = {**blocks, **place.table_keys}
         if place.takes_profile_row:
             number = whole(_row_id(entry, place))
             row = profile_rows.get(number, {}) if number is not None else {}

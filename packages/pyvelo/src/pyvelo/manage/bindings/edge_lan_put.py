@@ -17,7 +17,11 @@ from pyvelo.manage.bindings.switched_rows import (
     vlan_ids,
 )
 from pyvelo.manage.flatten import FieldPath
-from pyvelo.manage.model.edge_overrides import EdgeInterface, EdgeOverrides
+from pyvelo.manage.model.edge_overrides import (
+    EdgeInterface,
+    EdgeOverrides,
+    SwitchedOverride,
+)
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan
 from pyvelo.manage.snapshot import EdgeWire
 
@@ -26,8 +30,8 @@ from pyvelo.manage.snapshot import EdgeWire
 class LanEdit:
     """Read each field from the edge as fetched; write into one copy of its settings.
 
-    Every key is written, even one the edit leaves unchanged, so a stale row is
-    rebuilt; a key the reading holds is left unless the write releases it.
+    A taken-over or local row the edit leaves unchanged stays as stored, except a
+    switched port's, whose VLAN IDs may be stale. A held key is left unless released.
     """
 
     original: EdgeLan
@@ -61,6 +65,17 @@ class LanEdit:
                 continue
             yield key, wanted.get(key, ABSENT)
 
+    def _changed[T](
+        self, path: FieldPath, before: PerKey[T], wanted: Mapping[str, T]
+    ) -> Iterator[tuple[str, T | Absent]]:
+        """The entries whose reading is not the value wanted, or that are switched."""
+        for key, want in self._entries(path, before, wanted):
+            unchanged = (
+                not isinstance(before, Unrepresentable) and before.get(key) == want
+            )
+            if not unchanged or isinstance(want, SwitchedOverride):
+                yield key, want
+
     def addresses(self, value: dict[str, EdgeVlan]) -> None:
         """Write addresses on inherited VLANs."""
         self.rows.addresses(value)
@@ -77,7 +92,7 @@ class LanEdit:
     def local(self, value: dict[str, LocalVlan]) -> None:
         """Add and remove local VLANs before resolving switched port names."""
         self.rows.local(
-            self._entries(("local_vlans",), self.original.networks.local, value)
+            self._changed(("local_vlans",), self.original.networks.local, value)
         )
 
     def overrides(self, value: EdgeOverrides | None) -> None:
@@ -86,7 +101,7 @@ class LanEdit:
         wire = self.original.wire
         current = replace(wire, modules={**wire.modules, "deviceSettings": self.module})
         ids = vlan_ids(port_vlan_names(current))
-        for port, mode in self._entries(
+        for port, mode in self._changed(
             ("overrides", "interfaces"), self.original.ports, wanted.interfaces
         ):
             if isinstance(mode, Absent):
@@ -97,7 +112,7 @@ class LanEdit:
                     )
             else:
                 put_override_port(wire, self.module, port, mode, ids)
-        for name, vlan in self._entries(
+        for name, vlan in self._changed(
             ("overrides", "vlans"), self.original.networks.taken, wanted.vlans
         ):
             self.rows.override(name, vlan)

@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Final, Literal
 
-from pyvelo.core.json import Json, dig, is_dict, is_list
+from pyvelo.core.json import Json, dig, is_dict, is_list, same_json
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import (
@@ -12,7 +12,11 @@ from pyvelo.manage.bindings.helpers import (
     with_named,
     without_named,
 )
-from pyvelo.manage.bindings.interface_rows import TYPICAL_BY_ROLE, WIRE_ADDRESSING
+from pyvelo.manage.bindings.interface_rows import (
+    ROLE_VALUES,
+    WAN_SEGMENT_ID,
+    WIRE_ADDRESSING,
+)
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.put_helpers import (
     rebuilt,
@@ -33,12 +37,12 @@ from pyvelo.manage.model.profile import (
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire import TemplateName
 from pyvelo.wire.routed_rows import (
-    IF_PRESENT_BY_ROLE,
     OVERLAYS,
     ROLES,
     WAN_OVERLAYS,
     PortOverlay,
 )
+from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
 SWITCHED: Final = ("lan", "interfaces")
 ROUTED: Final = ("routedInterfaces",)
@@ -123,11 +127,18 @@ def set_switched(
 
 def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
     overlay = WAN_OVERLAYS[PortOverlay(mode.role, mode.overlay)]
-    row |= {"disabled": False, "wanOverlay": overlay, **TYPICAL_BY_ROLE[mode.role]}
-    if mode.role == "lan":
-        row["segmentId"] = segment_id(wire, mode.segment or GLOBAL_SEGMENT)
-    if_present = IF_PRESENT_BY_ROLE[mode.role]
-    row |= {key: value for key, value in if_present.items() if key in row}
+    row |= {"disabled": False, "wanOverlay": overlay}
+    row["segmentId"] = (
+        segment_id(wire, mode.segment or GLOBAL_SEGMENT)
+        if mode.role == "lan"
+        else WAN_SEGMENT_ID
+    )
+    meant = meanings(row, ROUTED_ROW)
+    row |= {
+        key: value
+        for key, value in ROLE_VALUES[mode.role].items()
+        if key not in meant or not same_json(meant[key], value)
+    }
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[mode.role]
     if is_dict(addressing := row.get("addressing")):
