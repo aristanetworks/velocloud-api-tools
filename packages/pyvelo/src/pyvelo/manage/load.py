@@ -22,6 +22,7 @@ from pyvelo.manage.model import (
     Target,
 )
 from pyvelo.manage.model.common import PROBLEMS, FieldProblem, is_union_tag
+from pyvelo.manage.model_path import without_tags
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.problems import DocumentError, Problem
 from pyvelo.manage.yaml import load_yaml
@@ -160,40 +161,34 @@ def _yaml_files(root: Path) -> Iterator[PurePosixPath]:
                 yield PurePosixPath(*path.parts)
 
 
-def _missing(loc: FieldPath, stated: Json, message: str) -> FieldProblem:
-    """The problem of a field missing from *stated*.
+def field_problems(
+    error: ValidationError, annotation: object
+) -> Iterator[FieldProblem]:
+    """Each message in *error*, with the field path it is about.
 
-    Its own wording if it has one, else *message*.
+    *annotation* is that of the value refused, or object where it is not known.
     """
-    if (told := _NOT_STATED.get(loc[-1])) is None:
-        return loc, message
-    # Pydantic puts the mode of a port between its name and the field.
-    tagged = is_dict(stated) and loc[-2:-1] == (stated.get("mode"),)
-    return ((*loc[:-2], loc[-1]) if tagged else loc), told
-
-
-def field_problems(error: ValidationError) -> Iterator[FieldProblem]:
-    """Each message in *error*, with the field path it is about."""
     for item in error.errors(include_url=False):
-        loc = tuple(str(part) for part in item["loc"] if not is_union_tag(part))
+        parts = tuple(str(part) for part in item["loc"] if not is_union_tag(part))
+        loc = without_tags(annotation, parts)
         if item["type"] == PROBLEMS:
             pairs: tuple[FieldProblem, ...] = item.get("ctx", {})["problems"]
             yield from (((*loc, *path), message) for path, message in pairs)
         elif item["type"] == "value_error":
             yield loc, item["msg"].removeprefix("Value error, ")
         elif item["type"] == "missing":
-            yield _missing(loc, item["input"], item["msg"])
+            yield loc, _NOT_STATED.get(loc[-1], item["msg"])
         else:
             yield loc, item["msg"]
 
 
 def validation_problems(
-    error: ValidationError, file: PurePosixPath | None
+    error: ValidationError, file: PurePosixPath | None, annotation: object
 ) -> list[Problem]:
-    """One problem per message in *error*, at its field path."""
+    """One problem per message in *error*, on a value annotated *annotation*."""
     return [
         Problem(file, render_path(path), message)
-        for path, message in field_problems(error)
+        for path, message in field_problems(error, annotation)
     ]
 
 
@@ -274,7 +269,7 @@ def _read(
     try:
         return model.model_validate(data)
     except ValidationError as error:
-        problems.extend(validation_problems(error, file))
+        problems.extend(validation_problems(error, file, model))
         return None
 
 

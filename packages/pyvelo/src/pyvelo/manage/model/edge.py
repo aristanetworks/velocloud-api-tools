@@ -27,6 +27,7 @@ from pyvelo.manage.model.edge_overrides import (
     LAGS,
     OWN_PORTS,
     PORT_OVERRIDES,
+    VLAN_OVERRIDES,
     EdgeInterface,
     EdgeOverrides,
     Lag,
@@ -200,7 +201,7 @@ class Edge(UserModel):
         """The Edge's addresses, overrides and local VLANs, each map with its path."""
         return (
             VlanMap(("vlans",), self.vlans),
-            VlanMap(("overrides", "vlans"), self.vlan_overrides),
+            VlanMap(VLAN_OVERRIDES, self.vlan_overrides),
             VlanMap(("local_vlans",), self.local_vlans),
         )
 
@@ -217,7 +218,7 @@ class Edge(UserModel):
                 (LAGS, f"unknown {', '.join(unknown)}; name one of: {known}")
             )
         for port, interface in self.interfaces.items():
-            problems += gateway_problems(("interfaces", port), interface)
+            problems += gateway_problems((*OWN_PORTS, port), interface)
         problems += self._vlan_problems()
         for name, segment in self.segments.items():
             if segment.bgp is not None:
@@ -249,7 +250,7 @@ class Edge(UserModel):
     def _vlan_problems(self) -> list[FieldProblem]:
         advice = "in vlans to inherit the profile's VLAN or here to take it over"
         inherited = _Place(("vlans",), self.vlans)
-        taken = _Place(("overrides", "vlans"), self.vlan_overrides, advice)
+        taken = _Place(VLAN_OVERRIDES, self.vlan_overrides, advice)
         problems = [*_placed_twice((inherited, taken))]
         for vlan_id in sorted(repeated(v.vlan_id for v in self.local_vlans.values())):
             users = [n for n, v in self.local_vlans.items() if v.vlan_id == vlan_id]

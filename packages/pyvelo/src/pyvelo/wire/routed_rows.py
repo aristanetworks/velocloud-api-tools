@@ -1,14 +1,9 @@
-"""The overlays of a VCO routed port row, and the keys the UI adds to one.
-
-Take-over: the keys the UI adds to a profile's routed row, where the row lacks
-them, when an edge overrides that port; the same on every device family.
-"""
+"""The roles and overlays of a VCO routed port row, and its blocks turned off."""
 
 from collections.abc import Mapping
 from typing import Final, Literal, NamedTuple, get_args
 
 from pyvelo.core.json import Json
-from pyvelo.wire.families import PortType
 
 type PortRole = Literal["wan", "lan"]
 type WanOverlay = Literal["auto_detected", "user_defined"]
@@ -59,37 +54,3 @@ DEFAULT_LACP: Final[Json] = {
     "lacpRate": 0,
 }
 """The LACP settings of a LAG that nobody has changed, the only ones pyvelo reads."""
-_UNSET_ADDRESSING: Final[Json] = {"interfaceAddress": None, "tagLogicalId": None}
-ROUTED_COMMON: Final[Mapping[str, Json]] = {
-    "multicast": MULTICAST_OFF,
-    "trusted": False,
-    "rpf": "SPECIFIC",
-    "evdslModemAttached": False,
-    "radiusAuthentication": RADIUS_OFF,
-}
-"""The keys a UI save adds to every routed row, of either role."""
-TAKE_OVER: Final[Mapping[str, Json]] = {
-    **ROUTED_COMMON,
-    "dnsProxy": False,
-    "addressing": _UNSET_ADDRESSING,
-    "v6Detail": {
-        "addressing": _UNSET_ADDRESSING,
-        "advertise": False,
-        "clientPrefixDelegation": {"enabled": False, "tagLogicalId": None},
-        "dhcpServer": {
-            "enabled": False,
-            "leaseTimeSeconds": 3600,
-            "baseDhcpAddr": 2,
-            "staticReserved": 10,
-            "numDhcpAddr": 10,
-        },
-    },
-}
-"""The keys the take-over adds where the profile's row lacks them."""
-TAKE_OVER_DROPS: Final = ("v6Detail", "clientPrefixDelegation", "tag")
-"""The key the take-over removes from the profile's row."""
-TAKE_OVER_OF: Final[Mapping[PortType, Mapping[str, Json]]] = {
-    "sfp": {"sfpType": "standard"},
-    "lag": {"lacp": DEFAULT_LACP},
-}
-"""The keys the take-over adds to a port of one type where the row lacks them."""

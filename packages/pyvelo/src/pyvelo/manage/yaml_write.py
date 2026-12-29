@@ -213,6 +213,6 @@ def _validated(
     try:
         return model.model_validate(document)
     except ValidationError as error:
-        problems = validation_problems(error, PurePosixPath(file.name))
+        problems = validation_problems(error, PurePosixPath(file.name), model)
         reason = "; ".join(f"{p.location}: {p.message}" for p in problems)
         raise WriteRefused(file, paths, f"invalid {when}: {reason}") from error

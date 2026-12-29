@@ -56,7 +56,7 @@ class Key(NamedTuple):
     """The conditions that together leave the key without effect; none, never."""
 
 
-BLOCK_OFF: Final[Json] = {"enabled": False}
+BLOCK_OFF: Final[dict[str, Json]] = {"enabled": False}
 """A block of settings with a switch of its own, off."""
 _OSPF: Final = (
     Key(

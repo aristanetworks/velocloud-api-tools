@@ -18,7 +18,13 @@ from pyvelo.manage.model.common import (
     names_of,
     repeated_problem,
 )
-from pyvelo.manage.model.edge_overrides import Lag, PortOverride, effective_routed
+from pyvelo.manage.model.edge_overrides import (
+    OWN_PORTS,
+    PORT_OVERRIDES,
+    Lag,
+    PortOverride,
+    effective_routed,
+)
 from pyvelo.manage.model.edge_vlans import VlanOverride
 from pyvelo.manage.model.high_availability import (
     HIGH_AVAILABILITY_FIELD,
@@ -173,7 +179,7 @@ def _port_vlan_problems(
     known = [*profile.vlans, *edge.local_vlans]
     whose = f"profile {profile.name}'s vlans or local_vlans"
     for port, override in edge.port_overrides.items():
-        at = ("overrides", "interfaces", port)
+        at = (*PORT_OVERRIDES, port)
         for path, message in unknown_vlans(at, override, known, whose):
             yield Problem(file, render_path(path), message)
 
@@ -198,13 +204,13 @@ def _interface_problems(
         if static and interface.address is None:
             yield Problem(
                 file,
-                render_path(("interfaces", port)),
+                render_path((*OWN_PORTS, port)),
                 f"{port} is static on profile {profile.name}; state its address",
             )
         elif not static and interface.address is not None:
             yield Problem(
                 file,
-                render_path(("interfaces", port, "address")),
+                render_path((*OWN_PORTS, port, "address")),
                 f"{port} is not static on profile {profile.name}; remove its address",
             )
 

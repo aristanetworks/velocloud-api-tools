@@ -10,13 +10,12 @@ from pydantic import BaseModel, ValidationError
 
 from pyvelo.manage.draft.fields import (
     DraftError,
-    check_value,
+    check_field,
     code_text,
 )
 from pyvelo.manage.draft.nodes import Node, Section, section_at
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import field_problems
-from pyvelo.manage.read import field_adapter
 
 
 def object_node(
@@ -72,7 +71,10 @@ def _by_name(node: Node, path: FieldPath) -> FieldPath:
 
 def _texts(node: Section, error: ValidationError) -> list[str]:
     """Each problem in *error*, naming its setting as a draft's code writes it."""
-    problems = ((_by_name(node, p), message) for p, message in field_problems(error))
+    problems = (
+        (_by_name(node, path), message)
+        for path, message in field_problems(error, node.model)
+    )
     return [
         f"{code_text(node.model, path)}: {message}" if path else message
         for path, message in problems
@@ -137,9 +139,7 @@ def _parts(section: Section) -> dict[str, object]:
         parts[name] = (
             _partly_built(node)
             if node.on and node.partly_read
-            else check_value(
-                field_adapter(section.model, name), node.plain(), node.where
-            )
+            else check_field(section.model, name, node.plain(), node.where)
         )
     return parts
 

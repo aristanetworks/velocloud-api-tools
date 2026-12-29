@@ -19,17 +19,16 @@ from pyvelo.manage.draft.fields import (
     FieldKind,
     ItemsKind,
     annotated_kind,
-    check_value,
+    check_field,
+    check_part,
     code_text,
     kind_of,
     only_choices,
-    part_adapter,
     some_of,
 )
 from pyvelo.manage.flatten import FieldPath, item_type, unwrap
 from pyvelo.manage.model.common import NumberRange, names_of
 from pyvelo.manage.model.service_group import IcmpMatch
-from pyvelo.manage.read import field_adapter
 
 type Node = Section | Items
 type Settings = Mapping[str, object | Settings]
@@ -205,7 +204,7 @@ class Section(_Node):
         self.turn_on()
 
     def _checked(self, name: str, value: object) -> object:
-        return check_value(field_adapter(self.model, name), value, self.where_of(name))
+        return check_field(self.model, name, value, self.where_of(name))
 
     def _held_entries(self, name: str) -> dict[object, object]:
         held = self.read(name)
@@ -217,11 +216,9 @@ class Section(_Node):
         if not (is_list(value) or _is_entries(value)):
             _ = self._checked(name, value)
             raise DraftError(f"{self.where_of(name)} takes a list, not {value!r}")
-        adapter = part_adapter(
-            item_type(unwrap(self.model.model_fields[name].annotation)[0])
-        )
+        entry = item_type(unwrap(self.model.model_fields[name].annotation)[0])
         where = self.where_of(name)
-        found = (check_value(adapter, each, f"{where}: {each!r}") for each in value)
+        found = (check_part(entry, each, f"{where}: {each!r}") for each in value)
         return {_same(entry): entry for entry in found}
 
     def add_entries(self, given: Mapping[str, object]) -> None:
@@ -425,7 +422,7 @@ class Items(_Node):
     def _key(self, name: object) -> object:
         if self.kind.key is None:
             return name
-        return check_value(part_adapter(self.kind.key), name, self.where)
+        return check_part(self.kind.key, name, self.where)
 
     def _free(self, name: str) -> None:
         if name in self.names:

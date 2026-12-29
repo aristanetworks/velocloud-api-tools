@@ -19,7 +19,10 @@ from pyvelo.manage.bindings.switched_rows import (
 )
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.edge_overrides import (
+    LAGS,
     OWN_PORTS,
+    PORT_OVERRIDES,
+    VLAN_OVERRIDES,
     EdgeInterface,
     EdgeOverrides,
     Lag,
@@ -98,7 +101,7 @@ class LanEdit:
 
     def lags(self, value: dict[str, Lag]) -> None:
         """Take over and give back LAGs, before a port that leaves one is overridden."""
-        for name, lag in self._changed(("lags",), self.original.lags, value):
+        for name, lag in self._changed(LAGS, self.original.lags, value):
             if isinstance(lag, Absent):
                 give_back_lag(self.original.wire, self.module, name)
                 continue
@@ -118,7 +121,7 @@ class LanEdit:
         current = replace(wire, modules={**wire.modules, "deviceSettings": self.module})
         ids = vlan_ids(port_vlan_names(current))
         for port, mode in self._changed(
-            ("overrides", "interfaces"),
+            PORT_OVERRIDES,
             self.original.ports,
             wanted.interfaces,
             switched_too=True,
@@ -132,7 +135,7 @@ class LanEdit:
             else:
                 put_override_port(wire, self.module, port, mode, ids)
         for name, vlan in self._changed(
-            ("overrides", "vlans"), self.original.networks.taken, wanted.vlans
+            VLAN_OVERRIDES, self.original.networks.taken, wanted.vlans
         ):
             self.rows.override(name, vlan)
 

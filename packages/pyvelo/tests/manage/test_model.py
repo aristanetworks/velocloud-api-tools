@@ -207,7 +207,7 @@ def test_a_problem_under_a_quoted_key_is_located_by_its_path() -> None:
     rules.append(dict(rules[0]))
     with pytest.raises(ValidationError) as caught:
         Profile.model_validate(data)
-    [problem] = validation_problems(caught.value, None)
+    [problem] = validation_problems(caught.value, None, Profile)
     assert problem.location == 'segments["Global Segment"].firewall'
     assert problem.message.endswith("is used more than once; give each its own")
 
@@ -814,7 +814,7 @@ class _Probe(UserModel):
 def test_a_message_that_reads_like_a_path_stays_in_the_message() -> None:
     with pytest.raises(ValidationError) as caught:
         _Probe(a=1)
-    assert validation_problems(caught.value, None) == [
+    assert validation_problems(caught.value, None, _Probe) == [
         Problem(None, "a", "vlans.corp: not a path")
     ]
 

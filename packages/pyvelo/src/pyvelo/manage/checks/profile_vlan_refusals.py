@@ -25,6 +25,7 @@ from pyvelo.manage.flatten import render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge import Edge
+from pyvelo.manage.model.edge_overrides import PORT_OVERRIDES
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import (
     EdgeWire,
@@ -241,7 +242,7 @@ def _own_ports(
         if disabled:
             access, untagged_after = None, after.profile(profile).untagged(family, name)
         else:
-            path = ("overrides", "interfaces", name)
+            path = (*PORT_OVERRIDES, name)
             is_access = on_edge.get((*path, "mode")) == "access"
             access = on_edge.get((*path, "vlan")) if is_access else None
             untagged_after = on_edge.get((*path, "untagged"))

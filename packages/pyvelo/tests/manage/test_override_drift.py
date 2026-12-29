@@ -198,7 +198,7 @@ async def test_adopting_an_overlay_does_not_undo_the_files_change_of_side(
     edit(folder, SPOKE_2_FILE, "mode: wan", "mode: lan")
     before = (folder / SPOKE_2_FILE).read_text()
     named = Named(SPOKE_2, (*OVERRIDE_GE3, "overlay"))
-    with pytest.raises(WriteRefused, match=r"\.lan\.overlay: Extra inputs"):
+    with pytest.raises(WriteRefused, match=r"GE3\.overlay: Extra inputs"):
         _ = await adopted(fake, load(folder), folder, state, named)
     assert (folder / SPOKE_2_FILE).read_text() == before
 

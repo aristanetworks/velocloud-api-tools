@@ -1,13 +1,15 @@
 """Reading a field path against the user model: what each segment names."""
 
 import contextlib
+import functools
 import json
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, get_args
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Tag
 
+from pyvelo.core.fields import is_union
 from pyvelo.core.json import Absent, Json, Value, is_dict
 from pyvelo.manage.flatten import (
     FieldPath,
@@ -17,6 +19,8 @@ from pyvelo.manage.flatten import (
     render_path,
     shape_of,
     tagged_field,
+    tagged_member,
+    unwrap,
 )
 from pyvelo.manage.model.common import SortedEntries
 from pyvelo.manage.ownership import (
@@ -91,13 +95,52 @@ def known_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
     return tuple(steps)
 
 
-def without_tags(model: type[BaseModel], path: FieldPath) -> FieldPath:
-    """*path* less the tag Pydantic adds after each union value it validates."""
-    for end, step in enumerate(known_steps(model, path), 1):
-        tagged = isinstance(step.shape, Tagged) and end < len(path)
-        if tagged and tagged_field(step.core, path[end]) is None:
-            return without_tags(model, (*path[:end], *path[end + 1 :]))
-    return path
+def _below(annotation: object, part: str) -> object:
+    """What *part* of a value annotated *annotation* is annotated as, else object."""
+    core, _ = unwrap(annotation)
+    if is_model(core):
+        info = core.model_fields.get(part)
+    elif is_union(core):
+        info = tagged_field(core, part)
+    else:
+        return item_type(core)
+    return object if info is None else info.annotation
+
+
+def annotation_at(annotation: object, path: FieldPath) -> object:
+    """What the value at *path* of one annotated *annotation* is annotated as."""
+    return functools.reduce(_below, path, annotation)
+
+
+def _member_tagged(annotation: object, tag: str) -> object | None:
+    """The member of a union annotated *annotation* that *tag* names, if one does."""
+    core, _ = unwrap(annotation)
+    if not is_union(core):
+        return None
+    members = [unwrap(member) for member in get_args(core)]
+    if named := [kind for kind, marks in members if Tag(tag) in marks]:
+        return named[0]
+    # The field that tells the members apart is one that all of them have.
+    fields = [
+        set(kind.model_fields) if is_model(kind) else set() for kind, _ in members
+    ]
+    found = (tagged_member(core, key, tag) for key in sorted(set.intersection(*fields)))
+    return next((member for member in found if member is not None), None)
+
+
+def without_tags(annotation: object, path: FieldPath) -> FieldPath:
+    """*path*, a Pydantic error's in a value annotated *annotation*, as a file has it.
+
+    Pydantic adds the tag of a union's member after each union value.
+    """
+    kept: list[str] = []
+    for part in path:
+        if (member := _member_tagged(annotation, part)) is not None:
+            annotation = member
+            continue
+        kept.append(part)
+        annotation = _below(annotation, part)
+    return tuple(kept)
 
 
 def item_model(steps: Sequence[PathStep]) -> type[BaseModel] | None:
