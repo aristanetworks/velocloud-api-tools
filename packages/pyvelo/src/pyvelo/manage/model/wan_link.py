@@ -11,6 +11,7 @@ from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
     FieldProblem,
     Name,
+    Number,
     RenamedFrom,
     SortedSet,
     UserModel,
@@ -40,7 +41,7 @@ type DscpTag = Literal[
     "AF43",
     "EF",
 ]
-type Mbps = Annotated[int | float, Field(gt=0)]
+type Mbps = Annotated[Number, Field(gt=0)]
 type LinkMode = Literal["active", "backup", "hot_standby"]
 
 _MOST_CLASSES: Final = 8
@@ -53,7 +54,7 @@ class StaticSla(UserModel):
     """Latency in milliseconds."""
     jitter_ms: Annotated[int, Field(ge=0)]
     """Jitter in milliseconds."""
-    loss_pct: Annotated[int | float, Field(ge=0, le=100)]
+    loss_pct: Annotated[Number, Field(ge=0, le=100)]
     """Packet loss in percent, 0 to 100."""
 
 

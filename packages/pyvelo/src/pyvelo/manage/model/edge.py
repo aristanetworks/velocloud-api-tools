@@ -25,8 +25,10 @@ from pyvelo.manage.model.common import (
 )
 from pyvelo.manage.model.edge_overrides import (
     LAGS,
+    LOCAL_VLANS,
     OWN_PORTS,
     PORT_OVERRIDES,
+    VLAN_ADDRESSES,
     VLAN_OVERRIDES,
     EdgeInterface,
     EdgeOverrides,
@@ -200,9 +202,9 @@ class Edge(UserModel):
     def vlan_maps(self) -> tuple[VlanMap, ...]:
         """The Edge's addresses, overrides and local VLANs, each map with its path."""
         return (
-            VlanMap(("vlans",), self.vlans),
+            VlanMap(VLAN_ADDRESSES, self.vlans),
             VlanMap(VLAN_OVERRIDES, self.vlan_overrides),
-            VlanMap(("local_vlans",), self.local_vlans),
+            VlanMap(LOCAL_VLANS, self.local_vlans),
         )
 
     @model_validator(mode="after")
@@ -249,14 +251,14 @@ class Edge(UserModel):
 
     def _vlan_problems(self) -> list[FieldProblem]:
         advice = "in vlans to inherit the profile's VLAN or here to take it over"
-        inherited = _Place(("vlans",), self.vlans)
+        inherited = _Place(VLAN_ADDRESSES, self.vlans)
         taken = _Place(VLAN_OVERRIDES, self.vlan_overrides, advice)
         problems = [*_placed_twice((inherited, taken))]
         for vlan_id in sorted(repeated(v.vlan_id for v in self.local_vlans.values())):
             users = [n for n, v in self.local_vlans.items() if v.vlan_id == vlan_id]
             problems.append(
                 (
-                    ("local_vlans",),
+                    LOCAL_VLANS,
                     (
                         f"VLAN ID {vlan_id} is used by {', '.join(users)};"
                         " give each local VLAN its own ID"

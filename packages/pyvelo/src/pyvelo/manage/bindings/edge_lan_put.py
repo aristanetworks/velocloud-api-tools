@@ -20,6 +20,7 @@ from pyvelo.manage.bindings.switched_rows import (
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.edge_overrides import (
     LAGS,
+    LOCAL_VLANS,
     OWN_PORTS,
     PORT_OVERRIDES,
     VLAN_OVERRIDES,
@@ -110,9 +111,7 @@ class LanEdit:
 
     def local(self, value: dict[str, LocalVlan]) -> None:
         """Add and remove local VLANs before resolving switched port names."""
-        self.rows.local(
-            self._changed(("local_vlans",), self.original.networks.local, value)
-        )
+        self.rows.local(self._changed(LOCAL_VLANS, self.original.networks.local, value))
 
     def overrides(self, value: EdgeOverrides | None) -> None:
         """Resolve trunks against updated VLANs, preserving original holds."""

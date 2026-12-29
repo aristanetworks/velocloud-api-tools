@@ -134,7 +134,7 @@ EDGE_INTERFACES: Final = EdgeReadingField[dict[str, EdgeInterface]](
 EDGE_LAGS: Final = EdgeReadingField[dict[str, Lag]](
     "lags", lambda lan: keyed_field(lan.lags)
 )
-LOCAL_VLANS: Final = EdgeReadingField[dict[str, LocalVlan]](
+EDGE_LOCAL_VLANS: Final = EdgeReadingField[dict[str, LocalVlan]](
     "local_vlans", lambda lan: keyed_field(lan.networks.local)
 )
 EDGE_OVERRIDES: Final = EdgeReadingField[EdgeOverrides | None](

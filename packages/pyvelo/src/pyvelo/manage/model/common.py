@@ -50,6 +50,7 @@ _DOMAIN_LENGTH: Final = 253
 _RANGE_TEXT: Final = re.compile(r"\s*([0-9]+)\s*-\s*([0-9]+)\s*")
 _NUMBER_TAG: Final = "<number>"
 _RANGE_TAG: Final = "<range>"
+_WHOLE_TAG: Final = "<whole>"
 
 GLOBAL_SEGMENT: Final = "Global Segment"
 PROBLEMS: Final = "config_problems"
@@ -240,6 +241,20 @@ def tag_by_shape[M: str, O: str](
         return mapping if isinstance(value, (Mapping, model)) else other
 
     return tag
+
+
+def _number_tag(value: object) -> Literal["<whole>", "<number>"]:
+    if isinstance(value, str):
+        return _WHOLE_TAG if value.strip().isdecimal() else _NUMBER_TAG
+    return _WHOLE_TAG if isinstance(value, int) else _NUMBER_TAG
+
+
+type Number = Annotated[
+    Annotated[int, Tag(_WHOLE_TAG)] | Annotated[float, Tag(_NUMBER_TAG)],
+    Discriminator(_number_tag),
+    WithJsonSchema({"type": "number"}),
+]
+"""A whole number or a fraction, kept as it is stated: 10 stays 10, not 10.0."""
 
 
 def _not_range_text(value: object) -> object:

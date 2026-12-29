@@ -46,9 +46,9 @@ from pyvelo.manage.bindings.desired import Desired
 from pyvelo.manage.bindings.edge_lan import (
     EDGE_INTERFACES,
     EDGE_LAGS,
+    EDGE_LOCAL_VLANS,
     EDGE_OVERRIDES,
     EDGE_VLANS,
-    LOCAL_VLANS,
     EdgeLan,
     EdgeReadingField,
 )
@@ -145,7 +145,7 @@ INTERFACES_PUT: Final = Put(INTERFACES, put_models)
 EDGE_VLANS_PUT: Final = LanPut(EDGE_VLANS, LanEdit.addresses)
 EDGE_INTERFACES_PUT: Final = LanPut(EDGE_INTERFACES, LanEdit.interfaces)
 EDGE_LAGS_PUT: Final = LanPut(EDGE_LAGS, LanEdit.lags)
-LOCAL_VLANS_PUT: Final = LanPut(LOCAL_VLANS, LanEdit.local)
+EDGE_LOCAL_VLANS_PUT: Final = LanPut(EDGE_LOCAL_VLANS, LanEdit.local)
 EDGE_OVERRIDES_PUT: Final = LanPut(EDGE_OVERRIDES, LanEdit.overrides)
 WAN_LINKS_PUT: Final = Put(WAN_LINKS, put_wan_links)
 HIGH_AVAILABILITY_PUT: Final = Put(HIGH_AVAILABILITY, put_high_availability)
@@ -178,7 +178,7 @@ EDGE_PUTS: Final[tuple[ResourcePut[EdgeWire], ...]] = checked_puts(
         EDGE_VLANS_PUT,
         EDGE_INTERFACES_PUT,
         EDGE_LAGS_PUT,
-        LOCAL_VLANS_PUT,
+        EDGE_LOCAL_VLANS_PUT,
         EDGE_OVERRIDES_PUT,
         WAN_LINKS_PUT,
         HIGH_AVAILABILITY_PUT,

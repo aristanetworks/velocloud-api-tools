@@ -15,9 +15,9 @@ from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.manage.bindings.base import FieldRead, Names, Unrepresentable
 from pyvelo.manage.bindings.edge_lan import EDGE_OVERRIDES, EdgeLan
 from pyvelo.manage.bindings.puts import (
+    EDGE_LOCAL_VLANS_PUT,
     EDGE_OVERRIDES_PUT,
     EDGE_VLANS_PUT,
-    LOCAL_VLANS_PUT,
 )
 from pyvelo.manage.bindings.vlans_get import networks
 from pyvelo.manage.model.edge_overrides import EdgeOverrides
@@ -103,7 +103,7 @@ def put_all(
     ctx = desired_at(STAGE)
     wire = EDGE_VLANS_PUT.put(wire, vlans, ctx)
     wire = EDGE_OVERRIDES_PUT.put(wire, EdgeOverrides(vlans=taken_over), ctx)
-    return LOCAL_VLANS_PUT.put(wire, local, ctx)
+    return EDGE_LOCAL_VLANS_PUT.put(wire, local, ctx)
 
 
 def dns_turned[V: VlanOverride](vlans: Mapping[str, V]) -> dict[str, V]:
