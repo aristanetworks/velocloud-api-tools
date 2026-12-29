@@ -99,6 +99,10 @@ class ProfileAfter:
         block = {} if self.wire is None else stored_models(self.wire).get(family)
         return is_access_row(named_row(rows_at(block, *SWITCHED), port))
 
+    def untagged(self, family: str, port: str) -> Json:
+        """The untagged VLAN that the run's settings give a trunk *port*, or None."""
+        return self._written(family, port).get("untagged")
+
     def vlans(self) -> dict[str, int] | None:
         """Each VLAN's ID by name after the run; None if it leaves them as stored."""
         if self.device_settings_held:
@@ -114,8 +118,11 @@ class ProfileAfter:
 
     def _written_mode(self, family: str, port: str) -> Json:
         """The mode the run's settings give *port*, or None without the port."""
-        leaf = self.after.get(("models", family, "interfaces", port))
-        return as_object(leaf).get("mode")
+        return self._written(family, port).get("mode")
+
+    def _written(self, family: str, port: str) -> dict[str, Json]:
+        """What the run's settings state for *port*; empty without the port."""
+        return as_object(self.after.get(("models", family, "interfaces", port)))
 
     def _changes_ports(self, family: str) -> bool:
         """Whether the ports of *family* are read and written, not left as stored."""
