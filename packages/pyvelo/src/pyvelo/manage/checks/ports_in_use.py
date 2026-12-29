@@ -11,7 +11,11 @@ from pyvelo.core.json import json_strings
 from pyvelo.manage.bindings.helpers import as_object, module_data
 from pyvelo.manage.bindings.interfaces_put import ROUTED, SWITCHED
 from pyvelo.manage.bindings.lag_rows import stored_members
-from pyvelo.manage.bindings.wan_links_get import link_ports, wan_link_rows
+from pyvelo.manage.bindings.wan_links_get import (
+    carries_no_link,
+    link_ports,
+    wan_link_rows,
+)
 from pyvelo.manage.checks.after_run import members_in, ports_overridden
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import FieldPath, Leaves, entry_of, render_path, starts_with
@@ -26,6 +30,7 @@ _PORT_LISTS: Final = frozenset({ROUTED[0], SWITCHED[0]})
 _PAIR: Final = "ha"
 """Names a port even while there is no pair; a check of its own covers it."""
 _LINKS: Final[FieldPath] = ("wan_links",)
+_PORT_PATHS: Final[tuple[FieldPath, ...]] = (LAGS, PORT_OVERRIDES, ("interfaces",))
 
 
 class _Loss(NamedTuple):
@@ -141,7 +146,17 @@ def _links_on_no_wan_port(
                             " back, or make the files state it, then add the link"
                         ),
                     )
-                elif (reason := held.get((*LAGS, port))) is not None:
+                elif port not in after.is_wan and (
+                    (*LAGS, port) in held or carries_no_link(edge, port)
+                ):
+                    reason = next(
+                        (
+                            held[(*at, port)]
+                            for at in _PORT_PATHS
+                            if (*at, port) in held
+                        ),
+                        "it is no routed wan port there",
+                    )
                     yield (
                         path[:-1],
                         (
@@ -161,26 +176,15 @@ def _half_read(
     changed = [change.path for change in run.after.changes(key)]
     moved = {entry_of(path, ("interfaces",)) for path in changed}
     moved |= ports_overridden(changed).keys()
-    joins = run.documents.edges[key.name].lag_of
-    for port, lag in stored_members(edge).items():
-        reason = held.get((*LAGS, lag))
+    stated = run.documents.edges[key.name].lag_of
+    for port, lag in sorted({*stored_members(edge).items(), *stated.items()}):
+        reason = held.get((*LAGS, lag)) or held.get((*PORT_OVERRIDES, port))
         if port in moved and reason is not None:
             yield (
                 (*members_at(lag), port),
                 (
-                    f"{port} is a member of {lag} in the VCO, which cannot be read:"
-                    f" {reason}; change {lag} in the VCO first"
-                ),
-            )
-    for port, lag in joins.items():
-        lag_held = held.get((*LAGS, lag))
-        port_held = held.get((*PORT_OVERRIDES, port))
-        if port in moved and (lag_held is None) != (port_held is None):
-            yield (
-                (*members_at(lag), port),
-                (
-                    f"{port} cannot join {lag} while one of them cannot be read:"
-                    f" {lag_held or port_held}; change that in the VCO first"
+                    f"{port} cannot join or leave {lag} while one of them cannot be"
+                    f" read: {reason}; change that in the VCO first"
                 ),
             )
 

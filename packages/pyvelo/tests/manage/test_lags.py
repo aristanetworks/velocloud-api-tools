@@ -222,9 +222,9 @@ async def test_a_member_and_its_lag_are_changed_together_or_not_at_all(
     ui_joins(fake, state, "GE3")
     fast_rate(fake, state)
     held_lag = await refusal(fake, with_lags(tmp_path, {"LAG1": lag("GE4")}), state)
-    assert "lags.LAG1.members.GE4: GE4 cannot join LAG1 while" in held_lag
+    assert "lags.LAG1.members.GE4: GE4 cannot join or leave LAG1 while" in held_lag
     held_port = await refusal(fake, with_lags(tmp_path, {"LAG2": lag("GE3")}), state)
-    assert "lags.LAG2.members.GE3: GE3 cannot join LAG2 while" in held_port
+    assert "lags.LAG2.members.GE3: GE3 cannot join or leave LAG2 while" in held_port
 
 
 async def test_a_port_with_a_link_joins_in_a_second_run(tmp_path: Path) -> None:
@@ -466,9 +466,9 @@ async def test_a_member_of_a_lag_that_cannot_be_read_is_not_rolled_back(
     docs = load(copy_hub_and_spokes(tmp_path))
     report = await rolled(fake, docs, state, Named(SPOKE_2, ("interfaces", "GE3")))
     assert (
-        "lags.LAG1.members.GE3: GE3 is a member of LAG1 in the VCO, which cannot be"
-        " read: port LAG1: a LAG with LACP settings of its own is not supported yet;"
-        " change LAG1 in the VCO first" in (report.refused or "")
+        "lags.LAG1.members.GE3: GE3 cannot join or leave LAG1 while one of them"
+        " cannot be read: port LAG1: a LAG with LACP settings of its own is not"
+        " supported yet; change that in the VCO first" in (report.refused or "")
     )
     assert len(writes(fake)) == since
 

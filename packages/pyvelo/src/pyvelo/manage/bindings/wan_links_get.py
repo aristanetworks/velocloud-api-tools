@@ -19,10 +19,12 @@ from pyvelo.manage.bindings.helpers import (
     built,
     expect,
     module_data,
+    named_row,
     read_keyed,
     rows_at,
     typed,
 )
+from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.flatten import render_path, render_value
 from pyvelo.manage.model.common import Name, UserModel
 from pyvelo.manage.model.edge_overrides import effective_routed
@@ -277,6 +279,14 @@ def _wan_ports(lan: EdgeLan) -> Read[_Ports]:
 def wan_link_rows(wire: EdgeWire) -> list[dict[str, Json]]:
     """The link rows of the edge's WAN module; none when it has no WAN module."""
     return rows_at(wire.modules.get("WAN", {}), "data", "links")
+
+
+def carries_no_link(wire: EdgeWire, port: str) -> bool:
+    """Whether the edge takes *port* over as a LAG member or a LAN port."""
+    row = named_row(rows_at(module_data(wire, "deviceSettings"), *ROUTED), port) or {}
+    overlay = PORT_OVERLAYS.get(row.get("wanOverlay"))
+    is_lan = overlay is not None and overlay.role == "lan"
+    return row.get("slave") is True or (row.get("override") is True and is_lan)
 
 
 def link_ports(
