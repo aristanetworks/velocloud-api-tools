@@ -1,6 +1,7 @@
-"""Folders whose entries survive a power loss."""
+"""Folders and files that survive a power loss."""
 
 import os
+import tempfile
 from contextlib import suppress
 from pathlib import Path
 
@@ -27,3 +28,19 @@ def make_folder(path: Path) -> None:
     for folder in missing:
         folder.mkdir(exist_ok=True)
         sync_folder(folder.parent)
+
+
+def write_file(path: Path, text: str) -> None:
+    """Put *text* in *path* whole or not at all, making the folders it needs."""
+    make_folder(path.parent)
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)  # noqa: PTH105  # atomic swap, patched in tests
+        sync_folder(path.parent)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise

@@ -6,11 +6,12 @@ save lock = held alone for one save, and shared by those who read the files.
 
 import os
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Final
 
 from pyvelo.manage.durable_folders import make_folder, sync_folder
+from pyvelo.manage.file_lock import LocksUnsupportedError, locked
 from pyvelo.manage.state import StateError
 
 _RUN_LOCK: Final = "run.lock"
@@ -27,15 +28,16 @@ def run_lock(home: Path) -> Generator[None]:
         # Never deleted: a run could lock the deleted file while another locks a new.
         return os.open(home / _RUN_LOCK, os.O_RDONLY | os.O_CREAT, 0o666)
 
-    try:
-        descriptor = _locked(opened, shared=False, wait=False)
-    except BlockingIOError as error:
-        raise StateError(
-            f"another run is using the state of {home.name}; wait for it to finish"
-        ) from error
-    except OSError as error:
-        raise StateError(f"{home.name}: {error.strerror}") from error
-    with _closing(descriptor):
+    with ExitStack() as held:
+        # Only taking the lock is translated, not an error of the run that holds it.
+        try:
+            held.enter_context(_state_locked(opened, shared=False, wait=False))
+        except BlockingIOError as error:
+            raise StateError(
+                f"another run is using the state of {home.name}; wait for it to finish"
+            ) from error
+        except OSError as error:
+            raise StateError(f"{home.name}: {error.strerror}") from error
         yield
 
 
@@ -45,38 +47,18 @@ def save_lock(home: Path, *, shared: bool) -> Generator[None]:
 
     Raises `OSError` when *home* is missing or cannot be locked.
     """
-    descriptor = _locked(
+    with _state_locked(
         lambda: os.open(home, os.O_RDONLY | os.O_DIRECTORY), shared=shared, wait=True
-    )
-    with _closing(descriptor):
+    ):
         yield
 
 
 @contextmanager
-def _closing(descriptor: int) -> Generator[None]:
+def _state_locked(
+    opened: Callable[[], int], *, shared: bool, wait: bool
+) -> Generator[None]:
     try:
-        yield
-    finally:
-        os.close(descriptor)
-
-
-def _locked(opened: Callable[[], int], *, shared: bool, wait: bool) -> int:
-    """The descriptor *opened* returns, locked until it is closed."""
-    try:
-        import fcntl  # noqa: PLC0415  # absent on Windows, where drafts still work
-    except ImportError as error:
+        with locked(opened, shared=shared, wait=wait):
+            yield
+    except LocksUnsupportedError as error:
         raise StateError("state folders need Linux or macOS") from error
-    operation = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
-    descriptor = opened()
-    try:
-        try:
-            fcntl.flock(descriptor, operation if wait else operation | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise
-        except OSError as error:
-            reason = f"the file system cannot lock it: {error.strerror}"
-            raise OSError(error.errno, reason) from error
-    except BaseException:
-        os.close(descriptor)
-        raise
-    return descriptor
