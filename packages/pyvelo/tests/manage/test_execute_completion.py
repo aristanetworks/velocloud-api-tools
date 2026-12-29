@@ -276,7 +276,13 @@ async def test_a_routed_row_of_a_module_recorded_complete_is_listed_not_filled(
 
 def with_ge1_routed(profile: Profile) -> Profile:
     settings = profile.models["edge6X0"]
-    lan = Routed(mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT)
+    lan = Routed(
+        mode="routed",
+        role="lan",
+        addressing="dhcp",
+        advertise=True,
+        segment=GLOBAL_SEGMENT,
+    )
     interfaces = {**settings.interfaces, "GE1": lan}
     models = {"edge6X0": settings.model_copy(update={"interfaces": interfaces})}
     return profile.model_copy(update={"models": models})

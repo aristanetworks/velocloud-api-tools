@@ -39,13 +39,11 @@ TYPICAL_ADDRESSING: Final[dict[str, Json]] = {
 }
 ROLE_VALUES: Final[Mapping[PortRole, Mapping[str, Json]]] = {
     "wan": {
-        "advertise": False,
         "natDirect": True,
         "edgeToEdgeEncryption": True,
         "underlayAccounting": True,
     },
     "lan": {
-        "advertise": True,
         "natDirect": False,
         "edgeToEdgeEncryption": False,
         "underlayAccounting": False,
@@ -76,6 +74,7 @@ class _Routed(TypedDict):
     disabled: Json
     wanOverlay: str
     segmentId: int
+    advertise: bool
     addressing: dict[str, Json]
     l2: dict[str, Json]
     ospf: dict[str, Json]
@@ -199,13 +198,23 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     ):
         return problem
     if role == "wan":
-        return Routed(mode="routed", role="wan", addressing=addressing, overlay=overlay)
+        return Routed(
+            mode="routed",
+            role="wan",
+            addressing=addressing,
+            advertise=row["advertise"],
+            overlay=overlay,
+        )
     segment = at.segments.get(row["segmentId"])
     if segment is None:
         return Unrepresentable(f"{label}: segmentId {row['segmentId']} is no segment")
     return built(
         label,
         lambda: Routed(
-            mode="routed", role="lan", addressing=addressing, segment=segment
+            mode="routed",
+            role="lan",
+            addressing=addressing,
+            advertise=row["advertise"],
+            segment=segment,
         ),
     )

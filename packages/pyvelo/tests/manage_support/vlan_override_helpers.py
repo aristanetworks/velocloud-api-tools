@@ -12,6 +12,7 @@ from schedule_helpers import SPOKE, SPOKE_2, edit, load
 GUEST: Final = "  guest: {address: 10.2.20.1/24}\n"
 GUEST_OVERRIDE: Final = (
     "overrides:\n  vlans:\n    guest:\n      address: 10.2.20.1/25\n"
+    "      advertise: true\n"
     "      dhcp: {mode: server, lease: 4h}\n"
 )
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")

@@ -134,9 +134,10 @@ def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
         else WAN_SEGMENT_ID
     )
     meant = meanings(row, ROUTED_ROW)
+    stated = {**ROLE_VALUES[mode.role], "advertise": mode.advertise}
     row |= {
         key: value
-        for key, value in ROLE_VALUES[mode.role].items()
+        for key, value in stated.items()
         if key not in meant or not same_json(meant[key], value)
     }
     if is_dict(v6 := row.get("v6Detail")):

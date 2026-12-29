@@ -19,16 +19,17 @@ from pyvelo.wire.families import FAMILIES
 from pyvelo.wire.row_tables import ROUTED_ROW, VLAN_ROW, meanings
 from row_values import Changes, with_values
 
-WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp")
+WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp", advertise=False)
 DAY: Final = DhcpServer(mode="server", lease=timedelta(hours=24))
 PER_EDGE: Final = PerEdge(mode="per_edge", prefix_length=24)
 STAGE_10_VLANS: Final = {
-    "Corporate": Vlan(vlan_id=1, addressing=PER_EDGE, dhcp=DAY),
-    "corp": Vlan(vlan_id=10, addressing=PER_EDGE, dhcp=DAY),
+    "Corporate": Vlan(vlan_id=1, addressing=PER_EDGE, dhcp=DAY, advertise=True),
+    "corp": Vlan(vlan_id=10, addressing=PER_EDGE, dhcp=DAY, advertise=True),
     "guest": Vlan(
         vlan_id=20,
         addressing=PER_EDGE,
         dhcp=DhcpServer(mode="server", lease=timedelta(hours=4)),
+        advertise=True,
     ),
     "voice": Vlan(
         vlan_id=30,
@@ -251,7 +252,11 @@ def test_a_trunk_untagged_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> N
 def test_stage_03_hub_ge4_is_a_routed_lan_port() -> None:
     assert read_models("03-hub-ge4-routed", "ut1-hub") == edge6x0(
         GE4=Routed(
-            mode="routed", role="lan", addressing="static", segment="Global Segment"
+            mode="routed",
+            role="lan",
+            addressing="static",
+            advertise=True,
+            segment="Global Segment",
         )
     )
 
@@ -344,9 +349,13 @@ def test_routed_port_with_a_static_wan_reads_static() -> None:
 
     wire, names = changed("03-hub-ge4-routed", "ut1-hub", static)
     assert INTERFACES.get(wire, names) == edge6x0(
-        GE1=Routed(mode="routed", role="wan", addressing="static"),
+        GE1=Routed(mode="routed", role="wan", addressing="static", advertise=False),
         GE4=Routed(
-            mode="routed", role="lan", addressing="static", segment="Global Segment"
+            mode="routed",
+            role="lan",
+            addressing="static",
+            advertise=True,
+            segment="Global Segment",
         ),
     )
 
@@ -360,7 +369,11 @@ def test_routed_port_with_a_user_defined_overlay_reads_it() -> None:
     found = INTERFACES.get(wire, names)
     assert isinstance(found, dict)
     assert found["edge6X0"].interfaces["GE1"] == Routed(
-        mode="routed", role="wan", addressing="dhcp", overlay="user_defined"
+        mode="routed",
+        role="wan",
+        addressing="dhcp",
+        advertise=False,
+        overlay="user_defined",
     )
 
 
@@ -397,7 +410,11 @@ def port_read(port: str, changes: Changes) -> Interface | str:
 
 
 LAN: Final = Routed(
-    mode="routed", role="lan", addressing="static", segment="Global Segment"
+    mode="routed",
+    role="lan",
+    addressing="static",
+    advertise=True,
+    segment="Global Segment",
 )
 PORT_READS: Final[Mapping[str, tuple[str, Changes, Interface]]] = {
     "keys absent with their usual meaning": (
@@ -412,23 +429,28 @@ PORT_READS: Final[Mapping[str, tuple[str, Changes, Interface]]] = {
         },
         WAN,
     ),
-    "VNF insertion": ("GE4", {("vnfInsertion",): True}, LAN),
-}
-PORT_HOLDS: Final[Mapping[str, tuple[str, Changes, str]]] = {
     "LAN without advertise": (
         "GE4",
         {("advertise",): ABSENT},
-        ": advertise is false, not true",
+        LAN.model_copy(update={"advertise": False}),
     ),
+    "WAN that advertises": (
+        "GE3",
+        {("advertise",): True},
+        WAN.model_copy(update={"advertise": True}),
+    ),
+    "VNF insertion": ("GE4", {("vnfInsertion",): True}, LAN),
+}
+PORT_HOLDS: Final[Mapping[str, tuple[str, Changes, str]]] = {
     "LAN without accounting": (
         "GE4",
         {("underlayAccounting",): ABSENT},
         ": underlayAccounting is true, not false",
     ),
-    "WAN that advertises": (
+    "advertise that is no boolean": (
         "GE3",
-        {("advertise",): True},
-        ": advertise is true, not false",
+        {("advertise",): "no"},
+        ": advertise: Input should be a valid boolean",
     ),
     "no NAT Direct": (
         "GE3",

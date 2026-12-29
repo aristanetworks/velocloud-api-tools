@@ -27,7 +27,9 @@ from pyvelo.manage.validate import validate
 from schedule_documents import DOCS, SEEN, with_edge
 from schedule_helpers import HUB_AND_SPOKES, refusal
 
-GE4_DHCP: Final = RoutedOverride(mode="routed", role="wan", addressing="dhcp")
+GE4_DHCP: Final = RoutedOverride(
+    mode="routed", role="wan", addressing="dhcp", advertise=False
+)
 
 
 def profile_at(stage: str, name: str) -> Profile:
@@ -143,7 +145,9 @@ def test_a_port_changing_kind_outside_edge6x0_is_refused() -> None:
     observed = profile_at("10-vlans", "ut1-spoke")
     section = observed.models["edge840"]
     port = next(p for p, m in section.interfaces.items() if isinstance(m, Access))
-    routed = Routed(mode="routed", role="lan", addressing="dhcp", segment="global")
+    routed = Routed(
+        mode="routed", role="lan", addressing="dhcp", advertise=True, segment="global"
+    )
     changed = section.model_copy(
         update={"interfaces": {**section.interfaces, port: routed}}
     )
@@ -176,9 +180,11 @@ def test_a_role_change_outside_the_changeable_families_is_refused(
     observed = profile_at("10-vlans", "ut1-spoke")
     section = observed.models[family]
     assert section.interfaces["GE3"] == Routed(
-        mode="routed", role="wan", addressing="dhcp"
+        mode="routed", role="wan", addressing="dhcp", advertise=False
     )
-    lan = Routed(mode="routed", role="lan", addressing="dhcp", segment="global")
+    lan = Routed(
+        mode="routed", role="lan", addressing="dhcp", advertise=True, segment="global"
+    )
     changed = section.model_copy(
         update={"interfaces": {**section.interfaces, "GE3": lan}}
     )
@@ -236,7 +242,7 @@ def test_moving_an_address_into_an_override_is_not_removing_it() -> None:
     observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
     address = observed.interfaces["GE4"].address
     static = RoutedOverride(
-        mode="routed", role="lan", addressing="static", address=address
+        mode="routed", role="lan", addressing="static", advertise=True, address=address
     )
     desired = overriding(observed, "GE4", static)
     assert list(unsupported_changes(desired, observed, held=())) == []
@@ -333,7 +339,9 @@ def spoke_2_with(**update: object) -> Documents:
     return replace(base, edges={**base.edges, "ut1-spoke-2": edge})
 
 
-CAMS: Final = LocalVlan(vlan_id=40, address=IPv4Interface("10.2.40.1/26"))
+CAMS: Final = LocalVlan(
+    vlan_id=40, address=IPv4Interface("10.2.40.1/26"), advertise=True
+)
 
 
 def test_an_edge_vlan_address_outside_the_checked_range_is_refused() -> None:
@@ -346,14 +354,14 @@ def test_an_edge_vlan_address_outside_the_checked_range_is_refused() -> None:
 
 @pytest.mark.parametrize("model", ["edge6X0", "edge510"])
 def test_overriding_a_shared_vlan_is_refused(model: str) -> None:
-    voice = VlanOverride(address=IPv4Interface("172.16.30.1/24"))
+    voice = VlanOverride(address=IPv4Interface("172.16.30.1/24"), advertise=True)
     docs = spoke_2_with(model=model, overrides=EdgeOverrides(vlans={"voice": voice}))
     shared = "VLAN voice is shared on profile ut1-spoke; overriding a shared VLAN"
     assert messages(list(unsupported(docs))) == [f"{shared} is not supported yet"]
 
 
 GUEST_TAKEN: Final = EdgeOverrides(
-    vlans={"guest": VlanOverride(address=IPv4Interface("10.2.20.1/24"))}
+    vlans={"guest": VlanOverride(address=IPv4Interface("10.2.20.1/24"), advertise=True)}
 )
 
 

@@ -36,16 +36,19 @@ vlans:
     vlan_id: 10
     segment: Global Segment
     addressing: {mode: per_edge}
+    advertise: true
     dhcp: {mode: server, lease: 24h}
   guest:
     vlan_id: 20
     segment: Global Segment
     addressing: {mode: per_edge}
+    advertise: true
     dhcp: {mode: server, lease: 4h}
   lab:
     vlan_id: 40
     segment: Global Segment
     addressing: {mode: per_edge}
+    advertise: true
     dhcp: {mode: server, lease: 24h}
   voice:
     vlan_id: 30
@@ -58,11 +61,11 @@ models:
     interfaces:
       GE1: {mode: access, vlan: corp}
       GE2: {mode: trunk, vlans: [corp, guest, voice, lab], untagged: drop}
-      GE3: {mode: routed, role: wan, addressing: dhcp}
-      GE4: {mode: routed, role: wan, addressing: dhcp}
-      GE5: {mode: routed, role: wan, addressing: dhcp}
-      GE6: {mode: routed, role: wan, addressing: dhcp}
-      LAG1: {mode: routed, role: wan, addressing: dhcp}
-      LAG2: {mode: routed, role: wan, addressing: dhcp}
-      SFP1: {mode: routed, role: wan, addressing: dhcp}
-      SFP2: {mode: routed, role: wan, addressing: dhcp}
+      GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      GE5: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      GE6: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      LAG1: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      LAG2: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      SFP1: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      SFP2: {mode: routed, role: wan, addressing: dhcp, advertise: false}

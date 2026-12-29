@@ -138,6 +138,7 @@ def test_vlan_put_writes_the_pool_its_prefix_takes(length: int) -> None:
             vlan_id=100,
             addressing=PerEdge(mode="per_edge", prefix_length=length),
             dhcp=DAY,
+            advertise=True,
         ),
         "sh": Vlan(
             vlan_id=101,
@@ -145,6 +146,7 @@ def test_vlan_put_writes_the_pool_its_prefix_takes(length: int) -> None:
                 mode="shared", address=IPv4Interface(f"10.1.0.1/{length}")
             ),
             dhcp=DAY,
+            advertise=True,
         ),
     }
     written = put_vlans(wire, value, desired_at("10-vlans"))
@@ -204,7 +206,9 @@ HUB_STAGE: Final = "03-hub-ge4-routed"
 
 
 def wan_dhcp(overlay: WanOverlay) -> Routed:
-    return Routed(mode="routed", role="wan", addressing="dhcp", overlay=overlay)
+    return Routed(
+        mode="routed", role="wan", addressing="dhcp", advertise=False, overlay=overlay
+    )
 
 
 def overlay_written(wire: ProfileWire, overlay: WanOverlay) -> ProfileWire:
@@ -230,7 +234,7 @@ def test_an_overlay_set_back_to_auto_detected_restores_the_row() -> None:
 
 
 LAN_DHCP: Final = Routed(
-    mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT
+    mode="routed", role="lan", addressing="dhcp", advertise=True, segment=GLOBAL_SEGMENT
 )
 ROLE_KEYS: Final = (
     "advertise",
@@ -285,9 +289,25 @@ def test_a_port_write_states_the_keys_whose_absence_means_another_value(
 def test_a_port_write_sets_only_the_key_whose_absence_has_no_meaning(
     lacking: Value, kept: dict[str, Json]
 ) -> None:
-    static = Routed(mode="routed", role="wan", addressing="static")
+    static = Routed(mode="routed", role="wan", addressing="static", advertise=False)
     written = role_keys_written_over(lacking, "GE3", static)
     assert written == kept | {"natDirect": True}
+
+
+@pytest.mark.parametrize(
+    "port", [LAN_DHCP, wan_dhcp("auto_detected")], ids=["lan", "wan"]
+)
+@pytest.mark.parametrize("advertise", [True, False])
+def test_a_port_reads_back_the_advertise_it_was_written_with(
+    port: Routed, *, advertise: bool
+) -> None:
+    stated = port.model_copy(update={"advertise": advertise})
+    value = with_port(HUB_STAGE, "GE3", stated, "ut1-hub")
+    written = put_models(spoke(HUB_STAGE, "ut1-hub"), value, desired_at(HUB_STAGE))
+    row = ports(written, "routedInterfaces")["GE3"]
+    assert row.get("advertise", False) is advertise
+    found = readable(INTERFACES.get(written, desired_at(HUB_STAGE).names))
+    assert found["edge6X0"].interfaces["GE3"] == stated
 
 
 def with_edge510_port(
@@ -314,7 +334,13 @@ def test_enabling_a_disabled_port_as_the_other_kind_needs_a_template() -> None:
 def test_a_routed_role_change_without_a_template_is_refused() -> None:
     wire = spoke("10-vlans")
     before = copy.deepcopy(wire)
-    lan = Routed(mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT)
+    lan = Routed(
+        mode="routed",
+        role="lan",
+        addressing="dhcp",
+        advertise=True,
+        segment=GLOBAL_SEGMENT,
+    )
     value = with_edge510_port(wire, "GE3", lan)
     message = "models.edge510 GE3: changing a routed port between LAN and WAN"
     with pytest.raises(PutError, match=f"^{message} is not supported yet$"):
@@ -354,7 +380,10 @@ def test_new_vlan_on_trunk_in_one_write() -> None:
     vlans = {
         **vlans_at(stage),
         "data": Vlan(
-            vlan_id=50, addressing=PerEdge(mode="per_edge", prefix_length=24), dhcp=DAY
+            vlan_id=50,
+            addressing=PerEdge(mode="per_edge", prefix_length=24),
+            dhcp=DAY,
+            advertise=True,
         ),
     }
     trunk = Trunk(

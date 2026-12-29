@@ -1,8 +1,11 @@
+import functools
+import operator
 import shutil
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 import pytest
+import yaml
 from pyvelo.manage.flatten import flatten, under, within
 from pyvelo.manage.load import load_documents
 from pyvelo.manage.model import ResourceKey
@@ -14,6 +17,7 @@ from schedule_documents import DOCS
 from schedule_helpers import copy_hub_and_spokes, edit
 
 SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
+SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")
 
 
 @pytest.fixture
@@ -54,6 +58,54 @@ def test_dot_folders_are_skipped(root: Path) -> None:
     load_documents(root)
 
 
+TAKEN_OVER = """\
+overrides:
+  interfaces:
+    GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+  vlans:
+    guest: {address: 10.1.20.1/24, advertise: true}
+local_vlans:
+  cams: {vlan_id: 40, address: 10.1.40.1/24, advertise: true}
+"""
+
+
+@pytest.mark.parametrize(
+    ("file", "path"),
+    [
+        (SPOKE, "models.edge6X0.interfaces.GE3"),
+        (SPOKE, "models.edge6X0.interfaces.LAG1"),
+        (SPOKE, "vlans.corp"),
+        (SPOKE_1, "overrides.interfaces.GE3"),
+        (SPOKE_1, "overrides.vlans.guest"),
+        (SPOKE_1, "local_vlans.cams"),
+    ],
+)
+def test_a_port_or_vlan_that_does_not_state_advertise_is_refused(
+    root: Path, file: PurePosixPath, path: str
+) -> None:
+    edit(root, SPOKE_1, "  GE3: {}\n", "")
+    edit(root, SPOKE_1, "  guest: {address: 10.1.20.1/24}\n", "")
+    with (root / SPOKE_1).open("a") as edge:
+        edge.write(TAKEN_OVER)
+    load_documents(root)
+    document = yaml.safe_load((root / file).read_text())
+    del functools.reduce(operator.getitem, path.split("."), document)["advertise"]
+    (root / file).write_text(yaml.safe_dump(document))
+    told = "not stated; write advertise: true or advertise: false"
+    assert problems_of(root) == (Problem(file, f"{path}.advertise", told),)
+
+
+def test_another_field_that_is_missing_is_said_to_be_required(root: Path) -> None:
+    edit(
+        root,
+        str(SPOKE),
+        "GE3: {mode: routed, role: wan, addressing: dhcp,",
+        "GE3: {mode: routed, role: wan,",
+    )
+    location = "models.edge6X0.interfaces.GE3.routed.addressing"
+    assert problems_of(root)[0] == Problem(SPOKE, location, "Field required")
+
+
 def test_untagged_off_is_a_string_not_a_boolean() -> None:
     assert load_yaml("untagged: off\n", SPOKE) == {"untagged": "off"}
 
@@ -71,7 +123,8 @@ def test_vlan_named_no_is_a_string(root: Path) -> None:
         root,
         str(SPOKE),
         "  voice:\n",
-        "  no:\n    vlan_id: 40\n    addressing: {mode: per_edge}\n  voice:\n",
+        "  no:\n    vlan_id: 40\n    addressing: {mode: per_edge}\n"
+        "    advertise: true\n  voice:\n",
     )
     assert "no" in load_documents(root).profiles["ut1-spoke"].vlans
 

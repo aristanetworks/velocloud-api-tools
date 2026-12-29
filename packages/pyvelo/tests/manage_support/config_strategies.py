@@ -528,6 +528,7 @@ def _port_settings(
                 mode=st.just("routed"),
                 role=st.just("lan"),
                 addressing=PORT_ADDRESSING,
+                advertise=BOOLEANS,
                 segment=_one_of(segments),
             )
         )
@@ -538,6 +539,7 @@ def _port_settings(
                 mode=st.just("routed"),
                 role=st.just("wan"),
                 addressing=PORT_ADDRESSING,
+                advertise=BOOLEANS,
                 overlay=st.sampled_from(overlays),
             )
         )
@@ -674,6 +676,7 @@ def routed_override(draw: st.DrawFn, segments: Sequence[str]) -> RoutedOverride:
         role=role,
         overlay=draw(st.sampled_from(OVERLAYS)) if role == "wan" else "auto_detected",
         addressing=addressing,
+        advertise=draw(BOOLEANS),
         segment=draw(st.sampled_from(segments)) if role == "lan" else None,
         address=own.address,
         gateway=own.gateway,

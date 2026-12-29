@@ -48,7 +48,7 @@ from vlan_override_helpers import (
 )
 
 CAMS: Final = (
-    "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26,"
+    "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true,"
     " pool: {start: 10, size: 20}}\n"
 )
 

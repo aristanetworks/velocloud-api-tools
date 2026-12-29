@@ -33,7 +33,9 @@ from vlan_override_helpers import edge_device_settings, spoke_profile_family
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
 GE3: Final = ("interfaces", "GE3")
 OVERRIDE_GE3: Final = ("overrides", "interfaces", "GE3")
-UI_WAN_DHCP: Final = RoutedOverride(mode="routed", role="wan", addressing="dhcp")
+UI_WAN_DHCP: Final = RoutedOverride(
+    mode="routed", role="wan", addressing="dhcp", advertise=False
+)
 TAKEN_OVER: Final = (
     "edges/ut1-spoke-2.yaml interfaces.GE3 (device settings): last applied and files"
     " inherited from the profile, VCO overridden"
@@ -43,7 +45,8 @@ GIVEN_BACK: Final = (
     " overridden, VCO inherited from the profile"
 )
 OVERRIDES_YAML: Final = (
-    "overrides:\n  interfaces:\n    GE3: {mode: routed, role: wan, addressing: dhcp}\n"
+    "overrides:\n  interfaces:\n"
+    "    GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
 )
 
 
@@ -237,7 +240,8 @@ async def test_a_wanted_change_under_a_held_port_is_stuck(tmp_path: Path) -> Non
     edit(folder, SPOKE_2_FILE, "  GE3: {}\n  GE4: {}\n", "")
     with (folder / SPOKE_2_FILE).open("a") as file:
         _ = file.write(
-            OVERRIDES_YAML + "    GE4: {mode: routed, role: wan, addressing: dhcp}\n"
+            OVERRIDES_YAML
+            + "    GE4: {mode: routed, role: wan, addressing: dhcp, advertise: false}\n"
         )
     stuck = (Stuck(SPOKE_2, (GE3, OVERRIDE_GE3)),)
     assert (await run(fake, load(folder), state)).stuck == stuck

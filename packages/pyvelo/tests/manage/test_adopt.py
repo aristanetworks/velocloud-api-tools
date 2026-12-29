@@ -119,6 +119,7 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
     data: Json = {
         "vlan_id": 40,
         "addressing": {"mode": "shared", "address": "172.16.40.1/24"},
+        "advertise": True,
     }
     changed = with_guest_lease(spoke, 1)
     segment = changed.segments[GLOBAL_SEGMENT]

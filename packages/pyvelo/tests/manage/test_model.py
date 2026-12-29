@@ -221,6 +221,7 @@ def test_lan_routed_port_without_a_segment_dumps_global_segment() -> None:
         "mode": "routed",
         "role": "lan",
         "addressing": "static",
+        "advertise": True,
         "segment": "Global Segment",
     }
 

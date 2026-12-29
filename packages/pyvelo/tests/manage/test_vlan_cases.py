@@ -47,7 +47,9 @@ EDGE_ROWS: Final = (
     "edge prefix after a UI save",
 )
 SHARED: Final = Vlan(
-    vlan_id=30, addressing=Shared(mode="shared", address=IPv4Interface("10.9.30.1/24"))
+    vlan_id=30,
+    addressing=Shared(mode="shared", address=IPv4Interface("10.9.30.1/24")),
+    advertise=True,
 )
 
 OFF: Final = DhcpOff(mode="off")

@@ -73,7 +73,9 @@ CASES: Final = [
     for line in (LAB / "overrides" / "switched_rows.jsonl").read_text().splitlines()
 ]
 MODES: Final = TypeAdapter[PortOverride](PortOverride)
-CAMS: Final = LocalVlan.model_validate({"vlan_id": 40, "address": "10.1.40.1/26"})
+CAMS: Final = LocalVlan.model_validate(
+    {"vlan_id": 40, "address": "10.1.40.1/26", "advertise": True}
+)
 TRUNK: Final = Trunk(mode="trunk", vlans=("corp", "guest"), untagged="corp")
 
 
@@ -246,7 +248,7 @@ def test_a_write_that_releases_a_held_port_rewrites_it() -> None:
 TAKE_OVER_GE2: Final = (
     "overrides:\n  interfaces:\n"
     "    GE2: {mode: trunk, vlans: [cams, corp], untagged: corp}\n"
-    "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26}\n"
+    "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true}\n"
 )
 GE2_INHERITED: Final = "  GE2: {}\n"
 
@@ -319,7 +321,7 @@ async def test_switching_a_disabled_routed_port_is_refused_before_any_call(
     edit(
         folder,
         SPOKE_FILE,
-        "GE3: {mode: routed, role: wan, addressing: dhcp}",
+        "GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}",
         "GE3: {mode: disabled}",
     )
     docs = stated(
@@ -339,7 +341,9 @@ async def test_switching_a_disabled_routed_port_is_refused_before_any_call(
 GE2_GUEST: Final = (
     "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [corp, guest]}\n"
 )
-GUEST_OVERRIDE: Final = "  vlans:\n    guest: {address: 10.2.20.1/24}\n"
+GUEST_OVERRIDE: Final = (
+    "  vlans:\n    guest: {address: 10.2.20.1/24, advertise: true}\n"
+)
 PORT_REFUSAL: Final = (
     "profiles/ut1-spoke.yaml:vlans.guest: removing VLAN guest (VLAN ID 20) is"
     " refused while port GE2 of edge ut1-spoke-2 carries it in the VCO, which"

@@ -56,6 +56,10 @@ from pyvelo.wire.routed_rows import (
 from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
 
+class _Settings(TypedDict):
+    advertise: bool
+
+
 class _Addressing(TypedDict):
     type: str
     cidrIp: str | None
@@ -170,6 +174,7 @@ def override_row(
         fill_absent(row, stamped("edge_routed_first_address"))
     row |= {
         **ROLE_VALUES[port.role],
+        "advertise": port.advertise,
         "override": True,
         "segmentId": segment_id if port.role == "lan" else WAN_SEGMENT_ID,
         "wanOverlay": WAN_OVERLAYS[PortOverlay(port.role, port.overlay)],
@@ -217,6 +222,7 @@ class _Stated(NamedTuple):
     segment_id: int
     segment: str | None
     own: EdgeInterface
+    advertise: bool
 
 
 def _stated(
@@ -238,7 +244,10 @@ def _stated(
     own = read_address(label, addressing) if kind == "static" else EdgeInterface()
     if isinstance(own, Unrepresentable):
         return own
-    return _Stated(overlay, kind, segment_id, segment, own)
+    settings = typed(label, row, _Settings)
+    if isinstance(settings, Unrepresentable):
+        return settings
+    return _Stated(overlay, kind, segment_id, segment, own, settings["advertise"])
 
 
 def read_override(
@@ -264,6 +273,7 @@ def read_override(
             role=stated.overlay.role,
             overlay=stated.overlay.overlay,
             addressing=stated.addressing,
+            advertise=stated.advertise,
             segment=stated.segment,
             address=stated.own.address,
             gateway=stated.own.gateway,

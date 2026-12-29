@@ -56,12 +56,15 @@ UI_ADDRESSED: Final = json.loads(
 UI_USER_OVERLAY: Final = json.loads(
     (LAB / "overrides" / "ui_user_overlay.jsonl").read_text()
 )
-UI_WAN_DHCP: Final = RoutedOverride(mode="routed", role="wan", addressing="dhcp")
+UI_WAN_DHCP: Final = RoutedOverride(
+    mode="routed", role="wan", addressing="dhcp", advertise=False
+)
 USER_DEFINED: Final = UI_WAN_DHCP.model_copy(update={"overlay": "user_defined"})
 LAN_STATIC: Final = RoutedOverride(
     mode="routed",
     role="lan",
     addressing="static",
+    advertise=True,
     segment="Global Segment",
     address=IPv4Interface("10.141.3.1/24"),
 )
@@ -133,6 +136,7 @@ def test_an_addressed_ui_take_over_reads_and_is_rebuilt() -> None:
         mode="routed",
         role="lan",
         addressing="static",
+        advertise=True,
         segment="Global Segment",
         address=IPv4Interface("192.0.2.6/30"),
         gateway=IPv4Address("192.0.2.5"),
@@ -403,10 +407,28 @@ def test_an_override_with_loss_detection_on_is_held() -> None:
     assert "l2.losDetection is true, not false" in found.reason
 
 
-def test_a_lan_override_without_advertise_is_held_as_off() -> None:
+def test_a_lan_override_without_advertise_reads_as_not_advertised() -> None:
     found = ge3_taken_over({("advertise",): ABSENT})
+    assert found == LAN_STATIC.model_copy(update={"advertise": False})
+
+
+def test_an_override_whose_advertise_is_no_boolean_is_held() -> None:
+    found = ge3_taken_over({("advertise",): "no"})
     assert isinstance(found, Unrepresentable)
-    assert "advertise is false, not true" in found.reason
+    assert "advertise: Input should be a valid boolean" in found.reason
+
+
+@pytest.mark.parametrize("port", [LAN_STATIC, UI_WAN_DHCP], ids=["lan", "wan"])
+@pytest.mark.parametrize("advertise", [True, False])
+def test_an_override_reads_back_the_advertise_it_was_written_with(
+    port: RoutedOverride, *, advertise: bool
+) -> None:
+    wire, edge = hub()
+    stated = port.model_copy(update={"advertise": advertise})
+    after = written_at(STAGE, wire, taking_over(edge, GE3=stated))
+    assert routed(after, "GE3")["advertise"] is advertise
+    found = readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)
+    assert found["GE3"] == stated
 
 
 UNTAKEABLE: Final[dict[str, tuple[str, dict[str, Json], str]]] = {

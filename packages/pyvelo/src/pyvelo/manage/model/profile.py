@@ -135,6 +135,8 @@ class Routed(UserModel):
     """lan for a routed LAN port, wan for an internet or private WAN link."""
     addressing: PortAddressing
     """dhcp to take an address from the link, static to set it on each Edge."""
+    advertise: bool
+    """Whether the Edge advertises the port's network to the overlay; always stated."""
     segment: SegmentName | None = None
     """The segment a lan port belongs to, by name; a wan port belongs to none."""
     overlay: WanOverlay = "auto_detected"

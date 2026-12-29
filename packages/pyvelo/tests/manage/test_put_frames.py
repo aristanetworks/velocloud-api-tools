@@ -60,7 +60,7 @@ def test_frame_sees_an_unmapped_key_changed_on_a_written_port_row() -> None:
     stage = "02-hub-profile-created"
     wire, names = profile_at(stage, "ut1-hub")
     value = readable(INTERFACES.get(wire, names))
-    static = Routed(mode="routed", role="wan", addressing="static")
+    static = Routed(mode="routed", role="wan", addressing="static", advertise=False)
     assert value["edge6X0"].interfaces["GE3"] != static
     value["edge6X0"] = ModelSettings(
         interfaces={**value["edge6X0"].interfaces, "GE3": static}

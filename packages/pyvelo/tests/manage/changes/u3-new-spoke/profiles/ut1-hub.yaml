@@ -6,13 +6,13 @@ segments:
 models:
   edge6X0:
     interfaces:
-      GE1: {mode: routed, role: wan, addressing: dhcp}
-      GE2: {mode: routed, role: wan, addressing: dhcp}
-      GE3: {mode: routed, role: wan, addressing: dhcp}
-      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}
-      GE5: {mode: routed, role: wan, addressing: dhcp}
-      GE6: {mode: routed, role: wan, addressing: dhcp}
-      LAG1: {mode: routed, role: wan, addressing: dhcp}
-      LAG2: {mode: routed, role: wan, addressing: dhcp}
-      SFP1: {mode: routed, role: wan, addressing: dhcp}
-      SFP2: {mode: routed, role: wan, addressing: dhcp}
+      GE1: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      GE2: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      GE3: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      GE4: {mode: routed, role: lan, addressing: static, advertise: true, segment: Global Segment}
+      GE5: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      GE6: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      LAG1: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      LAG2: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      SFP1: {mode: routed, role: wan, addressing: dhcp, advertise: false}
+      SFP2: {mode: routed, role: wan, addressing: dhcp, advertise: false}
