@@ -11,7 +11,7 @@ from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited, readable
 from put_context import desired_at, taking_over, written_at
 from put_frames import data_of
-from pyvelo.core.json import Json
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
@@ -27,12 +27,14 @@ from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
+    PortOverride,
     RoutedOverride,
 )
 from pyvelo.manage.model.wan_link import WanLink
 from pyvelo.manage.read import Observation, read_edge
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.wire.fills import completed, completed_edge, newest_fill
+from row_values import Changes, with_values
 
 STAGE: Final = "05-hub-edge-ge4-bgp"
 
@@ -314,6 +316,53 @@ def test_a_take_over_the_model_cannot_state_holds_its_port(
     found = readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)
     assert isinstance(held := found["GE3"], Unrepresentable)
     assert reason in held.reason
+
+
+FILLER_ROWS: Final[dict[str, Changes]] = {
+    "stated": {("l2", "losDetection"): False, ("l2", "probeInterval"): "3"},
+    "idle": {("l2", "speed"): "1G", ("rpf",): "LOOSE", ("ospf", "area"): 7},
+    "absent": {("pingResponse",): ABSENT, ("trusted",): None, ("multicast",): ABSENT},
+}
+
+
+def ge3_taken_over(changes: Changes) -> Read[PortOverride]:
+    wire, edge = hub()
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
+    row = routed(after, "GE3")
+    stored = with_values(row, changes)
+    assert stored != row
+    row.clear()
+    row.update(stored)
+    return readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)["GE3"]
+
+
+@pytest.mark.parametrize("changes", FILLER_ROWS.values(), ids=FILLER_ROWS)
+def test_an_override_that_differs_only_in_keys_without_effect_reads(
+    changes: Changes,
+) -> None:
+    assert ge3_taken_over(changes) == LAN_STATIC
+
+
+def test_an_override_without_the_unused_keys_its_profile_row_holds_reads() -> None:
+    wire, edge = hub()
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
+    assert "losDetection" not in routed(after, "GE3")["l2"]
+    filler: Row = {"losDetection": False, "probeInterval": "3"}
+    after = in_profile(after, "GE3", lambda row: row["l2"].update(filler))
+    found = readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)
+    assert found["GE3"] == LAN_STATIC
+
+
+def test_an_override_with_loss_detection_on_is_held() -> None:
+    found = ge3_taken_over({("l2", "losDetection"): True})
+    assert isinstance(found, Unrepresentable)
+    assert "l2.losDetection is true, not false" in found.reason
+
+
+def test_a_lan_override_without_advertise_is_held_as_off() -> None:
+    found = ge3_taken_over({("advertise",): ABSENT})
+    assert isinstance(found, Unrepresentable)
+    assert "advertise is false, not true" in found.reason
 
 
 UNTAKEABLE: Final[dict[str, tuple[str, dict[str, Json], str]]] = {

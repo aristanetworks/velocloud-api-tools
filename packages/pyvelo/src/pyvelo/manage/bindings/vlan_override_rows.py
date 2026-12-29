@@ -27,7 +27,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.put_helpers import stamped
 from pyvelo.manage.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
 from pyvelo.manage.bindings.vlan_dhcp_put import dhcp_table
-from pyvelo.manage.bindings.vlans_get import IF_PRESENT, read_vlan
+from pyvelo.manage.bindings.vlans_get import read_vlan
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.model.common import SegmentName
 from pyvelo.manage.model.edge_vlans import (
@@ -38,10 +38,12 @@ from pyvelo.manage.model.edge_vlans import (
     default_pool,
 )
 from pyvelo.manage.model.vlan import Dhcp, DhcpServer, Vlan, VlanSettings
+from pyvelo.wire.row_tables import BLOCK_OFF, VLAN_ROW
 
 OWN_KEYS: Final = ("cidrIp", "cidrPrefix", *DhcpPool.WIRE_KEYS)
 _EDGE_KEYS: Final = (*OWN_KEYS, "fixedIp", "interfaces")
-_FLAGGED: Final = ("dhcp", "ospf")
+_FLAGGED: Final[Mapping[str, Json]] = {"dhcp": {}, "ospf": BLOCK_OFF}
+"""Each block with an override flag of its own, and what a row without it gets."""
 _LOCAL_V6_PREFIX: Final = ("v6Detail", "addressing", "cidrPrefix")
 _UI_LOCAL_V6_PREFIX: Final = 64
 """The IPv6 prefix length the VCO UI stores on a new edge-only VLAN row."""
@@ -69,9 +71,8 @@ def fixed_ip_rows(fixed: tuple[FixedIp, ...]) -> list[Json]:
 
 def _flagged(row: dict[str, Json], *, on: bool) -> None:
     row["override"] = on
-    for key in _FLAGGED:
-        block = row.get(key, IF_PRESENT.get(key))
-        row[key] = as_object(copy_json(block)) | {"override": on}
+    for key, lacking in _FLAGGED.items():
+        row[key] = as_object(copy_json(row.get(key, lacking))) | {"override": on}
 
 
 def _settings(row: dict[str, Json], vlan: VlanSettings, segment_id: int) -> None:
@@ -276,4 +277,4 @@ def unchanged(
             inner["override"] = True
     if "interfaces" not in raw:
         expected.pop("interfaces", None)
-    return override_change(label, as_stored, expected)
+    return override_change(label, as_stored, expected, VLAN_ROW)

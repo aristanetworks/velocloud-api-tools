@@ -6,18 +6,23 @@ from typing import Final, TypedDict
 
 from pyvelo.core.json import ABSENT, Json, is_list, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
-from pyvelo.manage.bindings.helpers import NOT_YET, as_object, built, expect, typed
+from pyvelo.manage.bindings.helpers import (
+    NOT_YET,
+    as_object,
+    built,
+    expect,
+    typed,
+    unread_key,
+)
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.model.profile import Access, Interface, Routed, Trunk
 from pyvelo.wire.routed_rows import (
-    IF_PRESENT_ADDRESSING,
-    IF_PRESENT_BY_ROLE,
-    IF_PRESENT_ROUTED,
     PORT_OVERLAYS,
     PortAddressing,
     PortOverlay,
     PortRole,
 )
+from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
 UNMODELLED_TYPES: Final = frozenset({"wireless", "usb"})
 TYPICAL_L2: Final[dict[str, Json]] = {
@@ -26,33 +31,29 @@ TYPICAL_L2: Final[dict[str, Json]] = {
     "lldp": {"enabled": False},
 }
 TYPICAL_SWITCHED: Final[dict[str, Json]] = {"cwp": False}
-TYPICAL_ROUTED: Final[dict[str, Json]] = {
-    "disableV4": False,
-    "disableV6": True,
-    "encryptOverlay": True,
-    "overlayPreference": "IPv4",
-    "vlanId": None,
-}
 TYPICAL_ADDRESSING: Final[dict[str, Json]] = {
     "cidrIp": None,
     "cidrPrefix": None,
     "gateway": None,
     "netmask": None,
 }
-TYPICAL_OSPF: Final[dict[str, Json]] = {"enabled": False}
-TYPICAL_WAN: Final[dict[str, Json]] = {
-    "natDirect": True,
-    "edgeToEdgeEncryption": True,
-    "segmentId": -1,
+ROLE_VALUES: Final[Mapping[PortRole, Mapping[str, Json]]] = {
+    "wan": {
+        "advertise": False,
+        "natDirect": True,
+        "edgeToEdgeEncryption": True,
+        "underlayAccounting": True,
+    },
+    "lan": {
+        "advertise": True,
+        "natDirect": False,
+        "edgeToEdgeEncryption": False,
+        "underlayAccounting": False,
+    },
 }
-TYPICAL_LAN: Final[dict[str, Json]] = {
-    "natDirect": False,
-    "edgeToEdgeEncryption": False,
-}
-TYPICAL_BY_ROLE: Final[Mapping[PortRole, Mapping[str, Json]]] = {
-    "wan": TYPICAL_WAN,
-    "lan": TYPICAL_LAN,
-}
+"""What pyvelo writes on a routed port of each role for the settings no field states."""
+WAN_SEGMENT_ID: Final = -1
+"""The `segmentId` of every WAN port, which is in no segment."""
 ADDRESSING: Final[dict[Json, PortAddressing]] = {
     "DHCP": "dhcp",
     "STATIC": "static",
@@ -182,28 +183,19 @@ def role_and_addressing(
 
 def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interface]:
     """A routed port row as a LAN or WAN routed port, or why not."""
-    row = typed(label, raw, _Routed)
+    meant = meanings(raw, ROUTED_ROW)
+    row = typed(label, meant, _Routed)
     if isinstance(row, Unrepresentable):
         return row
-    kind = role_and_addressing(label, raw)
+    kind = role_and_addressing(label, meant)
     if isinstance(kind, Unrepresentable):
         return kind
     (role, overlay), addressing = kind
     if problem := (
-        expect(
-            label,
-            raw,
-            {**TYPICAL_ROUTED, **TYPICAL_BY_ROLE[role]},
-            {**IF_PRESENT_ROUTED, **IF_PRESENT_BY_ROLE[role]},
-        )
-        or expect(f"{label} l2", row["l2"], TYPICAL_L2)
-        or expect(f"{label} ospf", row["ospf"], TYPICAL_OSPF)
-        or expect(
-            f"{label} addressing",
-            row["addressing"],
-            TYPICAL_ADDRESSING,
-            IF_PRESENT_ADDRESSING,
-        )
+        unread_key(label, meant, ROUTED_ROW)
+        or expect(label, meant, ROLE_VALUES[role])
+        or (role == "wan" and expect(label, meant, {"segmentId": WAN_SEGMENT_ID}))
+        or expect(f"{label} addressing", row["addressing"], TYPICAL_ADDRESSING)
     ):
         return problem
     if role == "wan":

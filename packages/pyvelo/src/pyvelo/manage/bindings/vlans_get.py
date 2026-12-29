@@ -2,42 +2,26 @@
 
 from collections.abc import Container, Mapping
 from ipaddress import IPv4Address, IPv4Network
-from typing import Final, NotRequired, TypedDict
+from typing import Final, TypedDict
 
 from pyvelo.core.json import Json, whole
 from pyvelo.manage.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import (
     built,
     cidr,
-    expect,
     module_data,
     read_keyed,
     rows_at,
     segment_ids,
     typed,
+    unread_key,
 )
 from pyvelo.manage.bindings.vlan_dhcp_get import DhcpWire, pool_problem, read_dhcp
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.model.vlan import PerEdge, Shared, Vlan, prefix_length
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.wire.routed_rows import MULTICAST_OFF, RADIUS_OFF
-
-TYPICAL: Final[dict[str, Json]] = {
-    "cost": 10,
-    "disableV4": False,
-    "disableV6": True,
-    "vnfInsertion": None,
-    "radiusAuthentication": RADIUS_OFF,
-    "multicast": MULTICAST_OFF,
-}
-IF_PRESENT: Final[dict[str, Json]] = {
-    "disabled": False,
-    "ospf": {"enabled": False},
-    "override": False,
-    "interfaceAddress": None,
-    "tagLogicalId": None,
-}
+from pyvelo.wire.row_tables import VLAN_ROW, meanings
 
 
 class _Network(TypedDict):
@@ -49,7 +33,7 @@ class _Network(TypedDict):
     cidrPrefix: int | str | None
     netmask: str | None
     dhcp: DhcpWire
-    pingResponse: NotRequired[bool | None]
+    pingResponse: bool
     dnsProxy: bool
     advertise: bool
 
@@ -135,8 +119,8 @@ def _fitted(label: str, raw: dict[str, Json], row: _Network) -> Read[PerEdge | S
     return pool_problem(label, raw, prefix_length(addressing)) or addressing
 
 
-def _profile_fixed_ips(label: str, raw: dict[str, Json]) -> Unrepresentable | None:
-    if (stored := raw.get("fixedIp")) in (None, []):
+def _profile_fixed_ips(label: str, meant: dict[str, Json]) -> Unrepresentable | None:
+    if (stored := meant["fixedIp"]) == []:
         return None
     return Unrepresentable(
         f"{label}: fixedIp is {render_value(stored)}; fixed IPs are set per edge"
@@ -148,17 +132,18 @@ def read_vlan(
 ) -> Read[tuple[str, Vlan]]:
     """One VLAN row's name and VLAN, given segment names by ID, or why not."""
     label = f"vlan {raw.get('name')!r}"
-    row = typed(label, raw, _Network)
+    meant = meanings(raw, VLAN_ROW)
+    row = typed(label, meant, _Network)
     if isinstance(row, Unrepresentable):
         return row
-    if problem := expect(label, raw, TYPICAL, IF_PRESENT) or _profile_fixed_ips(
-        label, raw
+    if problem := unread_key(label, meant, VLAN_ROW) or _profile_fixed_ips(
+        label, meant
     ):
         return problem
     segment = segments.get(row["segmentId"])
     if segment is None:
         return Unrepresentable(f"{label}: segmentId {row['segmentId']} is no segment")
-    addressing = _fitted(label, raw, row)
+    addressing = _fitted(label, meant, row)
     if isinstance(addressing, Unrepresentable):
         return addressing
     dhcp = read_dhcp(label, row["dhcp"])
@@ -171,13 +156,12 @@ def read_vlan(
             segment=segment,
             addressing=addressing,
             dhcp=dhcp,
-            # The VCO UI shows an absent or null pingResponse as off.
-            ping_response=row.get("pingResponse") is True,
+            ping_response=row["pingResponse"],
             dns_proxy=row["dnsProxy"],
             advertise=row["advertise"],
         ),
     )
-    return vlan if isinstance(vlan, Unrepresentable) else (str(raw["name"]), vlan)
+    return vlan if isinstance(vlan, Unrepresentable) else (str(row["name"]), vlan)
 
 
 def vlan_id_of(row: Mapping[str, Json]) -> int | None:

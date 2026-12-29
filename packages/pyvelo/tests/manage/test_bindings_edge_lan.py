@@ -279,7 +279,7 @@ def test_an_edge_port_address_with_a_set_key_is_unrepresentable(key: str) -> Non
         row(data["routedInterfaces"], "name", "GE4")["addressing"][key] = "x"
 
     found = EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", set_key)).interfaces
-    assert found == Unrepresentable(f'port GE4: {key} is "x", not null')
+    assert found == Unrepresentable(f'port GE4 addressing: {key} is "x", not null')
 
 
 def test_a_row_whose_override_is_not_a_flag_is_unrepresentable() -> None:

@@ -1,14 +1,24 @@
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Final
+from typing import Final, NamedTuple
 
 import pytest
 from fill_helpers import row_named
 from lab_stages import ROOTS, profile_at, snapshot
 from pyvelo.core.json import ABSENT, Json, Value, copy_json, dig, is_dict
-from pyvelo.manage.bindings.helpers import module_data, rows_at
-from pyvelo.manage.bindings.vlans_get import networks
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import module_data, rows_at, unread_key
+from pyvelo.manage.bindings.interface_rows import RowContext, read_routed
+from pyvelo.manage.bindings.vlans_get import networks, read_vlan
+from pyvelo.manage.flatten import render_value
 from pyvelo.wire.routed_rows import IGNORED, MULTICAST_OFF, RADIUS_OFF
-from pyvelo.wire.row_tables import ROUTED_ROW, VLAN_ROW, Key, meanings
+from pyvelo.wire.row_tables import (
+    ROUTED_ROW,
+    VLAN_ROW,
+    Key,
+    Modeled,
+    Unchecked,
+    meanings,
+)
 from row_values import Changes, Path, with_values
 
 
@@ -17,6 +27,13 @@ def stored_ports(data: dict[str, Json]) -> Iterator[dict[str, Json]]:
     models = data.get("models")
     for family in models if is_dict(models) else ():
         yield from rows_at(models, family, "routedInterfaces")
+
+
+class HeldValue(NamedTuple):
+    path: Path
+    value: Json
+    reads: Json
+    under: Mapping[Path, Value] = {}
 
 
 HUB: Final = profile_at("03-hub-ge4-routed", "ut1-hub")[0]
@@ -163,6 +180,81 @@ def test_ospf_that_is_off_keeps_only_its_switch_and_override() -> None:
     ospf: Json = {"enabled": False, "override": True, "area": 5}
     stored = with_values(VLAN, {("ospf",): ospf})
     assert meanings(stored, VLAN_ROW)["ospf"] == {"enabled": False, "override": True}
+
+
+HELD_PORT_VALUES: Final[Sequence[HeldValue]] = (
+    HeldValue(("addressing", "interfaceAddress"), value="192.0.2.1", reads=None),
+    HeldValue(("addressing", "tagLogicalId"), value="tag", reads=None),
+    HeldValue(("dnsProxy",), value=True, reads=False),
+    HeldValue(("pingResponse",), value=False, reads=True),
+    HeldValue(("trusted",), value=True, reads=False),
+    HeldValue(("rpf",), value="LOOSE", reads="SPECIFIC", under={("trusted",): True}),
+    HeldValue(("evdslModemAttached",), value=True, reads=False),
+    HeldValue(("encryptOverlay",), value=False, reads=True),
+    HeldValue(("overlayPreference",), value="IPv6", reads="IPv4"),
+    HeldValue(("disableV4",), value=True, reads=False),
+    HeldValue(("disableV6",), value=False, reads=True),
+    HeldValue(("vlanId",), value=10, reads=None),
+    HeldValue(AUTO, value=False, reads=True),
+    HeldValue(("l2", "MTU"), value=1400, reads=1500),
+    HeldValue(("l2", "lldp"), value={"enabled": True}, reads={"enabled": False}),
+    HeldValue(OSPF_ON, value=True, reads=False),
+    HeldValue(("radiusAuthentication",), value={"enabled": True}, reads=RADIUS_OFF),
+    HeldValue(("slave",), value=True, reads=False),
+    HeldValue(("slaveInterfaces",), value=["GE5"], reads=[]),
+)
+HELD_VLAN_VALUES: Final[Sequence[HeldValue]] = (
+    HeldValue(("override",), value=True, reads=False),
+    HeldValue(("interfaceAddress",), value="192.0.2.1", reads=None),
+    HeldValue(("tagLogicalId",), value="tag", reads=None),
+    HeldValue(("cost",), value=20, reads=10),
+    HeldValue(("disabled",), value=True, reads=False),
+    HeldValue(("disableV4",), value=True, reads=False),
+    HeldValue(("disableV6",), value=False, reads=True),
+    HeldValue(("vnfInsertion",), value=True, reads=None),
+    HeldValue(("multicast",), value={"igmp": {"enabled": True}}, reads=MULTICAST_OFF),
+    HeldValue(("radiusAuthentication",), value={"enabled": True}, reads=RADIUS_OFF),
+    HeldValue(OSPF_ON, value=True, reads=False),
+    HeldValue(("ospf", "override"), value=True, reads=False),
+)
+SEGMENTS: Final = {0: "Global Segment"}
+
+
+def read_row(row: dict[str, Json], table: Sequence[Key]) -> Read[object]:
+    if table is VLAN_ROW:
+        return read_vlan(row, SEGMENTS)
+    return read_routed("port", row, RowContext(vlans={}, segments=SEGMENTS))
+
+
+@pytest.mark.parametrize(
+    ("row", "table", "case"),
+    [
+        *((PORT, ROUTED_ROW, case) for case in HELD_PORT_VALUES),
+        *((VLAN, VLAN_ROW, case) for case in HELD_VLAN_VALUES),
+    ],
+    ids=lambda value: ".".join(value.path) if isinstance(value, HeldValue) else "",
+)
+def test_a_value_pyvelo_does_not_read_holds_the_row(
+    row: dict[str, Json], table: Sequence[Key], case: HeldValue
+) -> None:
+    assert not isinstance(read_row(row, table), Unrepresentable)
+    stored = with_values(row, {**case.under, case.path: case.value})
+    key = next(key for key in table if key.path == case.path)
+    assert unread_key("row", meanings(stored, table), [key]) == Unrepresentable(
+        f"{' '.join(['row', *case.path[:-1]])}: {case.path[-1]} is"
+        f" {render_value(case.value)}, not {render_value(case.reads)}"
+    )
+    assert isinstance(read_row(stored, table), Unrepresentable)
+
+
+@pytest.mark.parametrize(
+    ("table", "cases"), [(ROUTED_ROW, HELD_PORT_VALUES), (VLAN_ROW, HELD_VLAN_VALUES)]
+)
+def test_every_checked_key_has_a_held_value(
+    table: Sequence[Key], cases: Sequence[HeldValue]
+) -> None:
+    checked = [k.path for k in table if not isinstance(k.reads, Modeled | Unchecked)]
+    assert sorted(checked) == sorted(case.path for case in cases)
 
 
 def test_an_unknown_key_is_kept() -> None:

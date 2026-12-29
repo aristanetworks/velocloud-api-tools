@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from typing import Any, Final
 
-import pytest
 from lab_stages import edited, profile_at
 from put_context import desired_at
 from pyvelo.manage.bindings.base import Unrepresentable
@@ -23,11 +22,11 @@ def _ping_response_absent(modules: Any) -> None:
         del row["pingResponse"]
 
 
-def _virtual_ge3(value: object) -> Callable[[Any], None]:
+def _virtual_ge3(*, ping_response: bool | None) -> Callable[[Any], None]:
     def change(modules: Any) -> None:
         block = modules["deviceSettings"]["data"]["models"]["virtual"]
         port = next(r for r in block["routedInterfaces"] if r["name"] == "GE3")
-        port["pingResponse"] = value
+        port["pingResponse"] = ping_response
 
     return change
 
@@ -61,11 +60,15 @@ def test_writing_the_ports_leaves_an_absent_ping_response_absent() -> None:
     assert INTERFACES.get(written, names) == value
 
 
-@pytest.mark.parametrize(("value", "shown"), [(None, "null"), (False, "false")])
-def test_a_routed_port_not_answering_pings_is_unrepresentable(
-    value: object, shown: str
-) -> None:
+def test_a_null_ping_response_reads_as_answering_pings() -> None:
     wire, names = profile_at(CREATED, "ut1-hub")
-    assert INTERFACES.get(edited(wire, _virtual_ge3(value)), names) == (
-        Unrepresentable(f"models.virtual port GE3: pingResponse is {shown}, not true")
+    nulled = edited(wire, _virtual_ge3(ping_response=None))
+    assert INTERFACES.get(nulled, names) == INTERFACES.get(wire, names)
+
+
+def test_a_routed_port_not_answering_pings_is_unrepresentable() -> None:
+    wire, names = profile_at(CREATED, "ut1-hub")
+    silent = edited(wire, _virtual_ge3(ping_response=False))
+    assert INTERFACES.get(silent, names) == Unrepresentable(
+        "models.virtual port GE3: pingResponse is false, not true"
     )

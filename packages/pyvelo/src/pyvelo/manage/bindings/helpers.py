@@ -1,7 +1,7 @@
 """Small reads over module JSON that bindings share."""
 
 import functools
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Final, NamedTuple, cast
 
@@ -16,6 +16,7 @@ from pyvelo.manage.model import kind_noun
 from pyvelo.manage.ownership import ObjectGroupKind
 from pyvelo.manage.snapshot import MODULE_NAMES, EdgeWire, Module
 from pyvelo.wire.fills import EdgeModule
+from pyvelo.wire.row_tables import Key, Modeled, Unchecked, meanings
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
 NOT_YET: Final = "is not supported yet"
@@ -231,6 +232,20 @@ def expect(
     return None
 
 
+def unread_key(
+    label: str, row: Mapping[str, Json], table: Sequence[Key]
+) -> Unrepresentable | None:
+    """Why *row*, a row's `meanings`, is unreadable: its first key of another value."""
+    for key in table:
+        if isinstance(key.reads, Modeled | Unchecked):
+            continue
+        *parents, last = key.path
+        holder = as_object(dig(dict(row), *parents))
+        if problem := expect(" ".join([label, *parents]), holder, {last: key.reads}):
+            return problem
+    return None
+
+
 def cidr(ip: str, prefix: int | str) -> IPv4Interface:
     """An address with its prefix length, or with a dotted mask."""
     return IPv4Interface(f"{ip}/{prefix}")
@@ -385,10 +400,18 @@ def first_difference(
 
 
 def override_change(
-    label: str, found: Value, wanted: Value, *, ignored: Collection[str] = ()
+    label: str,
+    found: Mapping[str, Json],
+    wanted: Mapping[str, Json],
+    table: Sequence[Key],
+    *,
+    ignored: Collection[str] = (),
 ) -> Unrepresentable | None:
-    """Why stored *found* is not the override row *wanted*: its first difference."""
-    if (difference := first_difference(found, wanted, ignored=ignored)) is None:
+    """Why stored *found* means another row than *wanted*: its first difference."""
+    difference = first_difference(
+        meanings(found, table), meanings(wanted, table), ignored=ignored
+    )
+    if difference is None:
         return None
     return Unrepresentable(
         f"{label}: {render_path(difference.path)} is"
