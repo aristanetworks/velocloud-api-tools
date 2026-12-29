@@ -5,6 +5,7 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edited, profile_at
+from port_settings import SETTING_CASES, SETTING_IDS, SettingCase, stating, with_case
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings import interface_rows, vlan_dhcp_get
 from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
@@ -439,23 +440,55 @@ PORT_READS: Final[Mapping[str, tuple[str, Changes, Interface]]] = {
         {("advertise",): True},
         WAN.model_copy(update={"advertise": True}),
     ),
+    "LAN whose absent encryption and accounting mean on": (
+        "GE4",
+        {("edgeToEdgeEncryption",): ABSENT, ("underlayAccounting",): ABSENT},
+        stating(LAN, edge_to_edge_encryption=True, underlay_accounting=True),
+    ),
+    "reverse path forwarding of an untrusted port": ("GE3", {("rpf",): "LOOSE"}, WAN),
+    "unknown reverse path forwarding of an untrusted port": (
+        "GE3",
+        {("rpf",): "STRICT"},
+        WAN,
+    ),
+    "null description": ("GE3", {("description",): None}, WAN),
     "VNF insertion": ("GE4", {("vnfInsertion",): True}, LAN),
 }
 PORT_HOLDS: Final[Mapping[str, tuple[str, Changes, str]]] = {
-    "LAN without accounting": (
-        "GE4",
-        {("underlayAccounting",): ABSENT},
-        ": underlayAccounting is true, not false",
-    ),
     "advertise that is no boolean": (
         "GE3",
         {("advertise",): "no"},
-        ": advertise: Input should be a valid boolean",
+        ': advertise is "no", not true or false',
     ),
     "no NAT Direct": (
         "GE3",
         {("natDirect",): ABSENT},
-        ": natDirect is absent, not true",
+        ": natDirect is absent, not true or false",
+    ),
+    "null NAT Direct": (
+        "GE3",
+        {("natDirect",): None},
+        ": natDirect is null, not true or false",
+    ),
+    "a number for a flag": (
+        "GE3",
+        {("dnsProxy",): 1},
+        ": dnsProxy is 1, not true or false",
+    ),
+    "LLDP that is no boolean": (
+        "GE3",
+        {("l2", "lldp"): {"enabled": "yes"}},
+        ' l2 lldp: enabled is "yes", not true or false',
+    ),
+    "unknown reverse path forwarding": (
+        "GE3",
+        {("trusted",): True, ("rpf",): "STRICT"},
+        ': rpf is "STRICT", not "SPECIFIC", "LOOSE" or "DISABLED"',
+    ),
+    "description that is no text": (
+        "GE3",
+        {("description",): 5},
+        ": description: Input should be a valid string",
     ),
     "no overlay preference": (
         "GE3",
@@ -502,6 +535,16 @@ def test_a_routed_port_the_model_cannot_state_is_held(
     port: str, changes: Changes, reason: str
 ) -> None:
     assert port_read(port, changes) == f"models.edge6X0 port {port}{reason}"
+
+
+@pytest.mark.parametrize(("port", "usual"), [("GE3", WAN), ("GE4", LAN)])
+@pytest.mark.parametrize("case", SETTING_CASES, ids=SETTING_IDS)
+def test_a_port_setting_reads_as_stored(
+    port: str, usual: Routed, case: SettingCase
+) -> None:
+    trusted: Changes = {("trusted",): True} if case.path == ("rpf",) else {}
+    stored = {**trusted, case.path: case.wire}
+    assert port_read(port, stored) == with_case(usual, case)
 
 
 def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:

@@ -29,11 +29,14 @@ from pyvelo.manage.bindings.helpers import (
     typed,
 )
 from pyvelo.manage.bindings.interface_rows import (
-    ROLE_VALUES,
     TYPICAL_ADDRESSING,
     WAN_SEGMENT_ID,
     WIRE_ADDRESSING,
+    PortSettings,
+    read_settings,
     role_and_addressing,
+    set_setting,
+    wire_settings,
 )
 from pyvelo.manage.bindings.interfaces_put import ROUTED
 from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
@@ -54,10 +57,6 @@ from pyvelo.wire.routed_rows import (
     is_lag,
 )
 from pyvelo.wire.row_tables import ROUTED_ROW, meanings
-
-
-class _Settings(TypedDict):
-    advertise: bool
 
 
 class _Addressing(TypedDict):
@@ -173,12 +172,14 @@ def override_row(
     if not own_dhcp and port.address is not None:
         fill_absent(row, stamped("edge_routed_first_address"))
     row |= {
-        **ROLE_VALUES[port.role],
-        "advertise": port.advertise,
         "override": True,
         "segmentId": segment_id if port.role == "lan" else WAN_SEGMENT_ID,
         "wanOverlay": WAN_OVERLAYS[PortOverlay(port.role, port.overlay)],
     }
+    for path, setting in wire_settings(port):
+        # A take-over in the VCO UI adds no empty description.
+        if setting != "" or dig(row, *path) is not None:
+            set_setting(row, path, setting)
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[port.role]
     addressing = row["addressing"]
@@ -222,7 +223,7 @@ class _Stated(NamedTuple):
     segment_id: int
     segment: str | None
     own: EdgeInterface
-    advertise: bool
+    settings: PortSettings
 
 
 def _stated(
@@ -244,10 +245,10 @@ def _stated(
     own = read_address(label, addressing) if kind == "static" else EdgeInterface()
     if isinstance(own, Unrepresentable):
         return own
-    settings = typed(label, row, _Settings)
+    settings = read_settings(label, row)
     if isinstance(settings, Unrepresentable):
         return settings
-    return _Stated(overlay, kind, segment_id, segment, own, settings["advertise"])
+    return _Stated(overlay, kind, segment_id, segment, own, settings)
 
 
 def read_override(
@@ -273,10 +274,10 @@ def read_override(
             role=stated.overlay.role,
             overlay=stated.overlay.overlay,
             addressing=stated.addressing,
-            advertise=stated.advertise,
             segment=stated.segment,
             address=stated.own.address,
             gateway=stated.own.gateway,
+            **stated.settings,
         ),
     )
     if isinstance(port, Unrepresentable):

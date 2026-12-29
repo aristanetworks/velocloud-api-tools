@@ -161,7 +161,10 @@ def _yaml_files(root: Path) -> Iterator[PurePosixPath]:
 
 
 def _missing(loc: FieldPath, stated: Json, message: str) -> FieldProblem:
-    """The problem of a field missing from *stated*, or *message* when it has no own."""
+    """The problem of a field missing from *stated*.
+
+    Its own wording if it has one, else *message*.
+    """
     if (told := _NOT_STATED.get(loc[-1])) is None:
         return loc, message
     # Pydantic puts the mode of a port between its name and the field.

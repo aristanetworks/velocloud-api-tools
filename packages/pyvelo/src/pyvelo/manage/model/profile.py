@@ -1,9 +1,19 @@
 """A configuration profile: segments, VLANs, per-model interfaces and rules."""
 
 from collections.abc import Collection, Mapping
-from typing import Annotated, Final, Literal, Self, cast
+from typing import Annotated, ClassVar, Final, Literal, Self, cast
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    model_serializer,
+    model_validator,
+)
+from pydantic.config import JsonDict
 
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
@@ -126,8 +136,34 @@ class Trunk(UserModel):
         return self
 
 
+type ReversePathForwarding = Literal["specific", "loose", "disabled"]
+
+ROLE_DEFAULTS: Final[Mapping[PortRole, Mapping[str, bool]]] = {
+    "lan": {
+        "nat_direct": False,
+        "edge_to_edge_encryption": False,
+        "underlay_accounting": False,
+    },
+    "wan": {
+        "nat_direct": True,
+        "edge_to_edge_encryption": True,
+        "underlay_accounting": True,
+    },
+}
+"""What a routed port of each role takes for the settings its file leaves out."""
+
+
+def _role_settings_optional(schema: JsonDict) -> None:
+    if isinstance(required := schema.get("required"), list):
+        schema["required"] = [n for n in required if n not in ROLE_DEFAULTS["lan"]]
+
+
 class Routed(UserModel):
     """A routed port."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        json_schema_extra=_role_settings_optional
+    )
 
     mode: Literal["routed"]
     """A routed port with its own address."""
@@ -141,23 +177,71 @@ class Routed(UserModel):
     """The segment a lan port belongs to, by name; a wan port belongs to none."""
     overlay: WanOverlay = "auto_detected"
     """A wan port's links: auto_detected, or user_defined by the Edge's wan_links."""
+    # Required once the role has filled them, so that a dump never drops their value.
+    nat_direct: bool = Field(default=...)
+    """Whether direct traffic is NATed; left out, false on lan and true on wan."""
+    edge_to_edge_encryption: bool = Field(default=...)
+    """Whether Edge traffic is encrypted; left out, false on lan and true on wan."""
+    underlay_accounting: bool = Field(default=...)
+    """Whether underlay traffic is counted; left out, false on lan and true on wan."""
+    ping_response: bool = True
+    """Whether the Edge answers pings on the port."""
+    dns_proxy: bool = False
+    """Whether the Edge acts as DNS proxy for clients on the port."""
+    trusted: bool = False
+    """Whether the port is a trusted source."""
+    lldp: bool = False
+    """Whether the port sends and receives LLDP."""
+    reverse_path_forwarding: ReversePathForwarding = "specific"
+    """How a trusted port checks source addresses: specific, loose or disabled."""
+    description: str = ""
+    """A note about the port."""
 
     @model_validator(mode="before")
     @classmethod
-    def _lan_segment(cls, data: object) -> object:
+    def _fill_by_role(cls, data: object) -> object:
         if not isinstance(data, dict):
             return data
         stated = cast("dict[str, object]", data)
-        if stated.get("role") == "lan" and stated.get("segment") is None:
-            return {**stated, "segment": GLOBAL_SEGMENT}
-        return stated
+        role = stated.get("role")
+        filled = {**ROLE_DEFAULTS["wan" if role == "wan" else "lan"], **stated}
+        if role == "lan" and stated.get("segment") is None:
+            filled["segment"] = GLOBAL_SEGMENT
+        return filled
+
+    @model_serializer(mode="wrap")
+    def _without_role_defaults(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> dict[str, object]:
+        fields: dict[str, object] = handler(self)
+        if not info.exclude_defaults:
+            return fields
+        usual = ROLE_DEFAULTS[self.role]
+        return {
+            name: value
+            for name, value in fields.items()
+            if name not in usual or value != usual[name]
+        }
 
     @model_validator(mode="after")
     def _role_fields(self) -> Self:
+        problems: list[FieldProblem] = []
         if self.role == "wan" and self.segment is not None:
-            refuse([(("segment",), "a wan port belongs to no segment; drop segment")])
+            problems.append(
+                (("segment",), "a wan port belongs to no segment; drop segment")
+            )
         if self.role == "lan" and self.overlay != "auto_detected":
-            refuse([(("overlay",), "a lan port carries no WAN links; drop overlay")])
+            problems.append(
+                (("overlay",), "a lan port carries no WAN links; drop overlay")
+            )
+        if self.reverse_path_forwarding != "specific" and not self.trusted:
+            problems.append(
+                (
+                    ("reverse_path_forwarding",),
+                    "applies only to a trusted port; state trusted: true or drop it",
+                )
+            )
+        refuse(problems)
         return self
 
 

@@ -6,8 +6,16 @@ from typing import Any, Final
 import pytest
 from fill_helpers import row_named, rows_by_name
 from lab_stages import edited, profile_at, readable
+from port_settings import (
+    ROLE_KEYS,
+    SETTING_CASES,
+    SETTING_IDS,
+    SettingCase,
+    stating,
+    with_case,
+)
 from put_context import desired_at
-from pyvelo.core.json import ABSENT, Json, Value
+from pyvelo.core.json import ABSENT, Json, Value, dig
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.interfaces_put import put_models
@@ -27,7 +35,8 @@ from pyvelo.manage.model.profile import (
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire.routed_rows import WanOverlay
-from row_values import with_values
+from pyvelo.wire.row_tables import ROUTED_ROW, meanings
+from row_values import Changes, with_values
 from wire_approx import differences
 
 POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr")
@@ -236,18 +245,16 @@ def test_an_overlay_set_back_to_auto_detected_restores_the_row() -> None:
 LAN_DHCP: Final = Routed(
     mode="routed", role="lan", addressing="dhcp", advertise=True, segment=GLOBAL_SEGMENT
 )
-ROLE_KEYS: Final = (
-    "advertise",
-    "natDirect",
-    "edgeToEdgeEncryption",
-    "underlayAccounting",
-)
+UNCHANGED: Final[Changes] = {}
+STATED_KEYS: Final = ("advertise", *ROLE_KEYS)
 
 
-def role_keys_written_over(lacking: Value, port: str, mode: Routed) -> dict[str, Json]:
+def stated_keys_written_over(
+    lacking: Value, port: str, mode: Routed
+) -> dict[str, Json]:
     wire = spoke(HUB_STAGE, "ut1-hub")
     stored = with_values(
-        ports(wire, "routedInterfaces")[port], {(key,): lacking for key in ROLE_KEYS}
+        ports(wire, "routedInterfaces")[port], {(key,): lacking for key in STATED_KEYS}
     )
 
     def change(modules: Any) -> None:
@@ -262,7 +269,7 @@ def role_keys_written_over(lacking: Value, port: str, mode: Routed) -> dict[str,
     return {
         key: value
         for key, value in ports(written, "routedInterfaces")[port].items()
-        if key in ROLE_KEYS
+        if key in STATED_KEYS
     }
 
 
@@ -270,7 +277,7 @@ def role_keys_written_over(lacking: Value, port: str, mode: Routed) -> dict[str,
 def test_a_port_write_states_the_keys_whose_absence_means_another_value(
     lacking: Value,
 ) -> None:
-    assert role_keys_written_over(lacking, "GE4", LAN_DHCP) == {
+    assert stated_keys_written_over(lacking, "GE4", LAN_DHCP) == {
         "advertise": True,
         "natDirect": False,
         "edgeToEdgeEncryption": False,
@@ -282,7 +289,7 @@ def test_a_port_write_states_the_keys_whose_absence_means_another_value(
     ("lacking", "kept"),
     [
         (ABSENT, {}),
-        (None, dict.fromkeys(ROLE_KEYS)),
+        (None, dict.fromkeys(STATED_KEYS)),
     ],
     ids=["absent", "null"],
 )
@@ -290,24 +297,86 @@ def test_a_port_write_sets_only_the_key_whose_absence_has_no_meaning(
     lacking: Value, kept: dict[str, Json]
 ) -> None:
     static = Routed(mode="routed", role="wan", addressing="static", advertise=False)
-    written = role_keys_written_over(lacking, "GE3", static)
+    written = stated_keys_written_over(lacking, "GE3", static)
     assert written == kept | {"natDirect": True}
 
 
 @pytest.mark.parametrize(
     "port", [LAN_DHCP, wan_dhcp("auto_detected")], ids=["lan", "wan"]
 )
-@pytest.mark.parametrize("advertise", [True, False])
-def test_a_port_reads_back_the_advertise_it_was_written_with(
-    port: Routed, *, advertise: bool
-) -> None:
-    stated = port.model_copy(update={"advertise": advertise})
-    value = with_port(HUB_STAGE, "GE3", stated, "ut1-hub")
-    written = put_models(spoke(HUB_STAGE, "ut1-hub"), value, desired_at(HUB_STAGE))
-    row = ports(written, "routedInterfaces")["GE3"]
-    assert row.get("advertise", False) is advertise
+@pytest.mark.parametrize("case", SETTING_CASES, ids=SETTING_IDS)
+def test_a_port_setting_reads_back_as_written(port: Routed, case: SettingCase) -> None:
+    stated = with_case(port, case)
+    row = hub_port_written("GE3", stated)
+    assert dig(meanings(row, ROUTED_ROW), *case.path) == case.wire
+
+
+def hub_port_written(
+    port: str, mode: Routed, stored: Changes = UNCHANGED
+) -> dict[str, Json]:
+    def change(modules: Any) -> None:
+        block = modules["deviceSettings"]["data"]["models"]["edge6X0"]
+        row = row_named(block["routedInterfaces"], port)
+        row |= with_values(row, stored)
+
+    wire = edited(spoke(HUB_STAGE, "ut1-hub"), change)
+    value = with_port(HUB_STAGE, port, mode, "ut1-hub")
+    written = put_models(wire, value, desired_at(HUB_STAGE))
     found = readable(INTERFACES.get(written, desired_at(HUB_STAGE).names))
-    assert found["edge6X0"].interfaces["GE3"] == stated
+    assert found["edge6X0"].interfaces[port] == mode
+    return ports(written, "routedInterfaces")[port]
+
+
+@pytest.mark.parametrize(
+    ("stored", "trusted", "rpf"),
+    [
+        ({("trusted",): False, ("rpf",): "LOOSE"}, False, "LOOSE"),
+        ({("trusted",): False, ("rpf",): "LOOSE"}, True, "SPECIFIC"),
+        ({("trusted",): True, ("rpf",): "LOOSE"}, True, "SPECIFIC"),
+        ({("trusted",): True, ("rpf",): "LOOSE"}, False, "LOOSE"),
+    ],
+    ids=["stays untrusted", "becomes trusted", "stays trusted", "loses trust"],
+)
+def test_a_port_write_sets_reverse_path_forwarding_only_where_it_has_effect(
+    stored: Changes, *, trusted: bool, rpf: str
+) -> None:
+    port = stating(wan_dhcp("auto_detected"), trusted=trusted, addressing="static")
+    row = hub_port_written("GE3", port, stored)
+    assert (row["trusted"], row["rpf"]) == (trusted, rpf)
+
+
+def test_an_untrusted_port_with_another_reverse_path_forwarding_is_not_written() -> (
+    None
+):
+    stored: Changes = {("rpf",): "LOOSE", ("trusted",): False}
+    before = ports(spoke(HUB_STAGE, "ut1-hub"), "routedInterfaces")["GE3"]
+    row = hub_port_written("GE3", wan_dhcp("auto_detected"), stored)
+    assert row == with_values(before, stored)
+
+
+def test_lldp_turned_on_keeps_the_other_layer_2_settings() -> None:
+    before = ports(spoke(HUB_STAGE, "ut1-hub"), "routedInterfaces")["GE3"]
+    row = hub_port_written(
+        "GE3", stating(wan_dhcp("auto_detected"), lldp=True), {("l2", "lldp"): None}
+    )
+    assert row == with_values(before, {("l2", "lldp"): {"enabled": True}})
+
+
+def test_a_role_change_moves_the_settings_the_file_leaves_out() -> None:
+    lan = stating(LAN_DHCP, underlay_accounting=True, description="to the core")
+    row = hub_port_written("GE3", lan)
+    assert [row[key] for key in ROLE_KEYS] == [False, False, True]
+    back = hub_port_written("GE4", stating(wan_dhcp("auto_detected"), nat_direct=False))
+    assert [back[key] for key in ROLE_KEYS] == [False, True, True]
+
+
+def test_a_lag_port_carries_the_same_settings() -> None:
+    stated = stating(
+        wan_dhcp("auto_detected"), trusted=True, reverse_path_forwarding="loose"
+    )
+    row = hub_port_written("LAG1", stated)
+    assert "lacp" in row
+    assert (row["trusted"], row["rpf"]) == (True, "LOOSE")
 
 
 def with_edge510_port(

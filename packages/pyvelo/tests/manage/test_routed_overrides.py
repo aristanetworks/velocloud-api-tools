@@ -9,9 +9,17 @@ import pytest
 from fake_vco_seed import Row
 from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited, readable
+from port_settings import (
+    ROLE_KEYS,
+    SETTING_CASES,
+    SETTING_IDS,
+    SettingCase,
+    stating,
+    with_case,
+)
 from put_context import desired_at, taking_over, written_at
 from put_frames import data_of
-from pyvelo.core.json import ABSENT, Json
+from pyvelo.core.json import ABSENT, Json, dig
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
@@ -327,7 +335,7 @@ UNSUPPORTED_ROWS: Final[dict[str, tuple[dict[str, Json], str]]] = {
         "a port with subinterfaces is not supported yet",
     ),
     "lag": ({"lacp": {}}, "overriding a LAG port is not supported yet"),
-    "flag": ({"natDirect": True}, "natDirect is true, not false"),
+    "flag": ({"disableV6": False}, "disableV6 is false, not true"),
     "overlay": (
         {"wanOverlay": "SOMETHING"},
         'wanOverlay "SOMETHING" is not supported yet',
@@ -415,20 +423,81 @@ def test_a_lan_override_without_advertise_reads_as_not_advertised() -> None:
 def test_an_override_whose_advertise_is_no_boolean_is_held() -> None:
     found = ge3_taken_over({("advertise",): "no"})
     assert isinstance(found, Unrepresentable)
-    assert "advertise: Input should be a valid boolean" in found.reason
+    assert found.reason == 'port GE3: advertise is "no", not true or false'
+
+
+def test_an_override_with_an_unknown_reverse_path_forwarding_is_held() -> None:
+    found = ge3_taken_over({("trusted",): True, ("rpf",): "STRICT"})
+    assert found == Unrepresentable(
+        'port GE3: rpf is "STRICT", not "SPECIFIC", "LOOSE" or "DISABLED"'
+    )
+
+
+def test_an_override_without_nat_direct_is_held() -> None:
+    assert ge3_taken_over({("natDirect",): ABSENT}) == Unrepresentable(
+        "port GE3: natDirect is absent, not true or false"
+    )
+
+
+def ge3_read(wire: EdgeWire) -> Read[PortOverride]:
+    return readable(EdgeLan(wire, edge_at(STAGE, "ut1-hub-1")[1]).ports)["GE3"]
 
 
 @pytest.mark.parametrize("port", [LAN_STATIC, UI_WAN_DHCP], ids=["lan", "wan"])
-@pytest.mark.parametrize("advertise", [True, False])
-def test_an_override_reads_back_the_advertise_it_was_written_with(
-    port: RoutedOverride, *, advertise: bool
+@pytest.mark.parametrize("case", SETTING_CASES, ids=SETTING_IDS)
+def test_an_override_setting_reads_back_as_written(
+    port: RoutedOverride, case: SettingCase
 ) -> None:
     wire, edge = hub()
-    stated = port.model_copy(update={"advertise": advertise})
+    stated = with_case(port, case)
     after = written_at(STAGE, wire, taking_over(edge, GE3=stated))
-    assert routed(after, "GE3")["advertise"] is advertise
-    found = readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)
-    assert found["GE3"] == stated
+    assert dig(routed(after, "GE3"), *case.path) == case.wire
+    assert ge3_read(after) == stated
+
+
+PROFILE_SETTINGS: Final[Changes] = {
+    ("trusted",): True,
+    ("rpf",): "LOOSE",
+    ("dnsProxy",): True,
+    ("pingResponse",): False,
+    ("l2", "lldp"): {"enabled": True},
+    ("description",): "of the profile",
+    ("natDirect",): False,
+    ("edgeToEdgeEncryption",): False,
+    ("underlayAccounting",): False,
+}
+
+
+def test_an_override_does_not_take_the_profiles_settings() -> None:
+    wire, edge = hub()
+    wire = in_profile(
+        wire, "GE3", lambda row: row.update(with_values(row, PROFILE_SETTINGS))
+    )
+    after = written_at(STAGE, wire, taking_over(edge, GE3=UI_WAN_DHCP))
+    row = routed(after, "GE3")
+    assert {path: dig(row, *path) for path in PROFILE_SETTINGS} == {
+        ("trusted",): False,
+        ("rpf",): "SPECIFIC",
+        ("dnsProxy",): False,
+        ("pingResponse",): True,
+        ("l2", "lldp"): {"enabled": False},
+        ("description",): "",
+        ("natDirect",): True,
+        ("edgeToEdgeEncryption",): True,
+        ("underlayAccounting",): True,
+    }
+    assert ge3_read(after) == UI_WAN_DHCP
+
+
+def test_an_overrides_role_change_moves_the_settings_the_file_leaves_out() -> None:
+    wire, edge = hub()
+    lan = stating(LAN_STATIC, edge_to_edge_encryption=True)
+    taken = written_at(STAGE, wire, taking_over(edge, GE3=lan))
+    wan = stating(UI_WAN_DHCP, nat_direct=False)
+    after = written_at(STAGE, taken, taking_over(edge, GE3=wan))
+    row = routed(after, "GE3")
+    assert [row[key] for key in ROLE_KEYS] == [False, True, True]
+    assert ge3_read(after) == wan
 
 
 UNTAKEABLE: Final[dict[str, tuple[str, dict[str, Json], str]]] = {

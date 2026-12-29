@@ -278,7 +278,7 @@ def test_a_row_taken_over_unlike_the_ui_holds_only_its_port() -> None:
     def override_ge4(data: Any) -> None:
         ge4 = row(data["routedInterfaces"], "name", "GE4")
         ge4["override"] = True
-        ge4["trusted"] = True
+        ge4["encryptOverlay"] = False
 
     observed = read_edge(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4))
     assert set(observed.held) == {
@@ -286,7 +286,7 @@ def test_a_row_taken_over_unlike_the_ui_holds_only_its_port() -> None:
         ("overrides", "interfaces", "GE4"),
     }
     assert observed.held["overrides", "interfaces", "GE4"].startswith(
-        "port GE4: trusted is true"
+        "port GE4: encryptOverlay is false"
     )
 
 

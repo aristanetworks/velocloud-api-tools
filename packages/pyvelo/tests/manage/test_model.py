@@ -22,6 +22,7 @@ from pyvelo.manage.model import (
     json_schemas,
 )
 from pyvelo.manage.model.common import Duration, SortedSet, UserModel, refuse
+from pyvelo.manage.model.edge_overrides import RoutedOverride
 from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
     PolicyAction,
@@ -29,6 +30,7 @@ from pyvelo.manage.model.policy import (
     PolicyRoutes,
     Steering,
 )
+from pyvelo.manage.model.profile import ROLE_DEFAULTS, Routed
 from pyvelo.manage.model.target import LIST_FIELDS, NamedObjects
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge
 from pyvelo.manage.ownership import Kind
@@ -224,6 +226,83 @@ def test_lan_routed_port_without_a_segment_dumps_global_segment() -> None:
         "advertise": True,
         "segment": "Global Segment",
     }
+
+
+LAN_PORT: Final[dict[str, Json]] = {
+    "mode": "routed",
+    "role": "lan",
+    "addressing": "static",
+    "segment": "Global Segment",
+    "advertise": True,
+}
+WAN_PORT: Final[dict[str, Json]] = {
+    "mode": "routed",
+    "role": "wan",
+    "addressing": "static",
+    "advertise": True,
+}
+ADDRESSED: Final[dict[str, Json]] = {
+    "address": "192.0.2.2/30",
+    "gateway": "192.0.2.1",
+}
+
+
+@pytest.mark.parametrize(("port", "usual"), [(LAN_PORT, False), (WAN_PORT, True)])
+def test_a_port_takes_its_roles_settings(port: dict[str, Json], *, usual: bool) -> None:
+    found = Routed.model_validate(port)
+    assert found.nat_direct is usual
+    assert found.edge_to_edge_encryption is usual
+    assert found.underlay_accounting is usual
+
+
+@pytest.mark.parametrize(("model", "own"), [(Routed, {}), (RoutedOverride, ADDRESSED)])
+@pytest.mark.parametrize(("port", "usual"), [(LAN_PORT, False), (WAN_PORT, True)])
+@pytest.mark.parametrize("setting", ROLE_DEFAULTS["lan"])
+def test_a_dump_without_defaults_states_only_what_differs_from_the_role(
+    model: type[Routed],
+    own: dict[str, Json],
+    port: dict[str, Json],
+    setting: str,
+    *,
+    usual: bool,
+) -> None:
+    least = port | own
+    for value, dumped in ((usual, least), (not usual, least | {setting: not usual})):
+        found = model.model_validate(least | {setting: value})
+        assert found.model_dump(mode="json", exclude_defaults=True) == dumped
+        assert model.model_validate(dumped) == found
+        assert found.model_dump(mode="json")[setting] is value
+
+
+def test_a_role_that_is_not_known_is_the_only_problem_of_its_port() -> None:
+    assert problems(Routed, WAN_PORT | {"role": "dmz"}) == [
+        "role: Input should be 'lan' or 'wan'"
+    ]
+
+
+@pytest.mark.parametrize("value", ["loose", "disabled"])
+def test_reverse_path_forwarding_needs_a_trusted_port(value: str) -> None:
+    stated = WAN_PORT | {"reverse_path_forwarding": value}
+    assert problems(Routed, stated) == [
+        (
+            "reverse_path_forwarding: applies only to a trusted port;"
+            " state trusted: true or drop it"
+        )
+    ]
+    trusted = Routed.model_validate(stated | {"trusted": True})
+    assert trusted.reverse_path_forwarding == value
+
+
+def test_the_schema_gives_no_default_for_the_settings_a_role_decides() -> None:
+    defs = cast("dict[str, Any]", json_schemas()["Edge"])["$defs"]
+    override = defs["RoutedOverride"]
+    for setting in ROLE_DEFAULTS["lan"]:
+        assert "default" not in override["properties"][setting]
+        assert (
+            "false on lan and true on wan"
+            in (override["properties"][setting]["description"])
+        )
+    assert override["required"] == ["mode", "role", "addressing", "advertise"]
 
 
 def test_neighbor_inbound_naming_no_filter_refused() -> None:

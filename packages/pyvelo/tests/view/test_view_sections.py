@@ -157,7 +157,7 @@ async def test_an_edge_with_its_own_firewall_still_shows_its_vlans_and_ports() -
 async def test_a_port_that_cannot_be_read_is_unseen_and_the_others_print() -> None:
     def odd(modules: Any) -> None:
         rows = settings(modules)["models"]["edge6X0"]["routedInterfaces"]
-        next(r for r in rows if r["name"] == "GE3")["natDirect"] = False
+        next(r for r in rows if r["name"] == "GE3")["natDirect"] = "no"
 
     vco = lab(profile=odd)
     answer = await asked(vco, "interfaces")

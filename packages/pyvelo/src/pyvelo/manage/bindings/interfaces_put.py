@@ -13,9 +13,10 @@ from pyvelo.manage.bindings.helpers import (
     without_named,
 )
 from pyvelo.manage.bindings.interface_rows import (
-    ROLE_VALUES,
     WAN_SEGMENT_ID,
     WIRE_ADDRESSING,
+    set_setting,
+    wire_settings,
 )
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.put_helpers import (
@@ -133,13 +134,10 @@ def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
         if mode.role == "lan"
         else WAN_SEGMENT_ID
     )
-    meant = meanings(row, ROUTED_ROW)
-    stated = {**ROLE_VALUES[mode.role], "advertise": mode.advertise}
-    row |= {
-        key: value
-        for key, value in stated.items()
-        if key not in meant or not same_json(meant[key], value)
-    }
+    # Read again for each setting: a port made trusted puts its stored rpf in effect.
+    for path, setting in wire_settings(mode):
+        if not same_json(dig(meanings(row, ROUTED_ROW), *path), setting):
+            set_setting(row, path, setting)
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[mode.role]
     if is_dict(addressing := row.get("addressing")):
