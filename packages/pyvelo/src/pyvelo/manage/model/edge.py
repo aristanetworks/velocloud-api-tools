@@ -25,6 +25,7 @@ from pyvelo.manage.model.common import (
 )
 from pyvelo.manage.model.edge_overrides import (
     LAGS,
+    OWN_PORTS,
     PORT_OVERRIDES,
     EdgeInterface,
     EdgeOverrides,
@@ -207,7 +208,7 @@ class Edge(UserModel):
     def _consistent(self) -> Self:
         places = self._port_places()
         ports = [port for place in places for port in place.names]
-        problems = port_problems(("interfaces",), self.model, ports)
+        problems = port_problems(OWN_PORTS, self.model, ports)
         problems += _placed_twice(places)
         lags = lag_ports(self.model)
         if unknown := sorted(self.lags.keys() - lags):
@@ -229,7 +230,7 @@ class Edge(UserModel):
     def _port_places(self) -> tuple[_Place, ...]:
         """Each place that states a wired or SFP port."""
         return (
-            _Place(("interfaces",), self.interfaces),
+            _Place(OWN_PORTS, self.interfaces),
             _Place(
                 PORT_OVERRIDES,
                 self.port_overrides,
