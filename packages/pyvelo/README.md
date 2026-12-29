@@ -40,6 +40,73 @@ is empty, or has a line break, a tab, another control character or a non-ASCII
 character in it, raises `VcoCredentialsError` when the client is built; the
 message does not show the token.
 
+## API tokens
+
+`python -m pyvelo.manage token` makes, saves, renews and revokes API tokens of a
+VCO. It keeps one token for the operator and one for each MSP and enterprise of a
+VCO, in `~/.config/pyvelo/tokens.yaml` (or under `$XDG_CONFIG_HOME`). The file holds
+the tokens as plain text and is private: only its owner can read it, and a file
+that others have rights on is refused. The other commands of `pyvelo.manage` do not
+read it; they take `VCO_HOST` and `VCO_TOKEN`.
+
+A token has all the rights of the user it was made for. For a token that may do
+little, make a user that may do little first.
+
+```bash
+# Log in with a password, which is asked for, and make a token for 30 days.
+# Leave out --operator for a user of an MSP or an enterprise.
+python -m pyvelo.manage token create vco.example.net --username pat@example.net --operator
+
+# Save a token that was made in the VCO's web interface.
+python -m pyvelo.manage token add vco.example.net
+
+# Show whose tokens are saved and until when they work, without their values.
+python -m pyvelo.manage token list
+
+# Replace a token by a new one, without a password. The old one is revoked.
+python -m pyvelo.manage token renew vco.example.net operator
+
+# End a token in the VCO and take it out of the file. The name can be left out
+# when only one enterprise has a token.
+python -m pyvelo.manage token revoke vco.example.net enterprise "Example Bakery"
+```
+
+- **Single sign-on.** A user who signs in through an identity provider has no
+  password that `create` could use. Make the token in the VCO's web interface and
+  save it with `add`. `renew` works for it as for any other.
+- **A certificate that is not trusted**, such as a self-signed one, stops a command
+  before it sends a password or a token, and its fingerprint is shown. Compare that
+  with the one from the VCO's administrator, then run the command again with
+  `--trust-certificate FINGERPRINT`. That one certificate is saved with the token and
+  accepted from then on. When it changes, the commands stop again.
+- **A timer.** `renew --expiring` renews every saved token that expires within
+  7 days. Run it once a day, for example from cron:
+
+  ```
+  0 6 * * *  cd /srv/network && .venv/bin/python -m pyvelo.manage token renew --expiring
+  ```
+
+  What was renewed goes to standard output, and what needs a person to standard
+  error. A token that has expired cannot be renewed; the message has the command
+  that makes a new one.
+- **A build server** keeps its token in a secret store, not in the file.
+  `renew --print` renews the token in `VCO_HOST` and `VCO_TOKEN` and writes the new
+  one, and nothing else, to standard output. The old one is revoked right after
+  that, so store the output at once; a pipe that loses it loses the token:
+
+  ```bash
+  new_token=$(python -m pyvelo.manage token renew --print) || echo "see the message above" >&2
+  [ -z "$new_token" ] || printf %s "$new_token" | your-secret-store put VCO_TOKEN
+  ```
+
+  `create --print` makes the first one.
+
+The exit status is 0 when all is done, 1 when something failed, 2 for a wrong
+argument, 3 when the command was refused and nothing changed, and 5 when a token is
+left that you must revoke yourself, or when `--expiring` renewed only some. A command
+that is stopped with Ctrl-C or SIGTERM first revokes a token that it made and did not
+save, and names what is left.
+
 ## Resolvers
 
 A key is an `IdentityKey` of an identity type: `SegmentId`, `SegmentName` and
