@@ -1,10 +1,10 @@
-"""The API token row every ``getApiTokens`` scope returns, and the token owner read."""
+"""The API token calls every scope shares, and the token owner read."""
 
 import uuid
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
-from pydantic import MISSING
+from pydantic import MISSING, PlainSerializer, SecretStr
 
 from pyvelo.client.enums import UserType
 from pyvelo.core import Alias, VcoModel, VcoTimestamp
@@ -23,8 +23,39 @@ class ApiTokenRow(VcoModel):
     network_id: int | None = None
 
 
+class CreateApiToken(VcoModel):
+    name: str
+    lifetime_ms: int
+
+
+class CreateUserApiToken(CreateApiToken):
+    enterprise_user_id: int
+
+
+class CreatedApiToken(VcoModel):
+    id_: Annotated[int, Alias("id")]
+
+
+class ApiTokenId(VcoModel):
+    id_: Annotated[int, Alias("id")]
+
+
+class ApiTokenValue(VcoModel):
+    token: SecretStr
+
+
+class RefreshApiToken(VcoModel):
+    api_token: Annotated[
+        SecretStr, PlainSerializer(SecretStr.get_secret_value, when_used="json")
+    ]
+
+
 class GetUserById(VcoModel):
     id_: Annotated[int, Alias("id")]
+
+
+class GetUserByName(VcoModel):
+    username: str
 
 
 class TokenOwnerRecord(VcoModel):

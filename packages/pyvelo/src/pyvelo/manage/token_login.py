@@ -1,0 +1,287 @@
+"""A login with a user name and password, for the calls that make API tokens."""
+
+import asyncio
+import json
+import logging
+import ssl
+from collections.abc import AsyncGenerator, Coroutine, Generator
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
+from typing import Final, final
+
+import httpx2
+from anyio import CancelScope
+from pydantic import BaseModel, SecretStr, ValidationError
+
+from pyvelo.client.endpoints import Call
+from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
+from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.enterprise_proxy import EnterpriseProxyGroup
+from pyvelo.client.protocol import check_rpc_result, guard_tls_handshake
+from pyvelo.client.schemas.api_token import GetUserByName
+from pyvelo.client.schemas.enterprise import GetEnterprise
+from pyvelo.client.schemas.enterprise_proxy import GetEnterpriseProxy
+from pyvelo.client.token_owner import ENTERPRISE_USER_BY_NAME, MSP_USER_BY_NAME
+from pyvelo.core import JsonRpcRequest, JsonRpcResponse, VcoModel
+
+logger = logging.getLogger(__name__)
+
+_TIMEOUT: Final = 60.0
+_LOGOUT_LIMIT: Final = 5.0
+_PATIENCE: Final = 5.0
+"""How long a cancelled login or logout is still waited for."""
+_SESSION_COOKIE: Final = "velocloud.session"
+
+
+class LoginRefused(Exception):  # noqa: N818 (a refusal, not a failure)
+    """The VCO opened no session, or one that is of no use here."""
+
+
+class UnreadableAnswerError(Exception):
+    """An answer of the VCO is not what its method gives; the call may have worked."""
+
+    def __init__(self, method: str) -> None:
+        """The error for *method*; it quotes nothing, as the answer may hold a token."""
+        self.method: str = method
+        super().__init__(f"the answer to {method} cannot be read")
+
+
+@final
+class LoginSession:
+    """An open login; `logged_in` makes it."""
+
+    def __init__(self, client: httpx2.AsyncClient) -> None:
+        """Send with *client*, which holds the session's cookie."""
+        self._client = client
+
+    async def send[Req: VcoModel, Res: BaseModel](
+        self, call: Call[..., Req, Res], request: Req
+    ) -> Res:
+        """The result of *call*, sent once.
+
+        Raises `VcoOperationError` when the VCO refuses it, `VcoEmptyResultError`,
+        `VcoHttpError`, `UnreadableAnswerError`, and `OSError` when no answer came: the
+        call may have worked all the same.
+        """
+        method = call.method
+        body = JsonRpcRequest(method=method, params=call.adjusted(request))
+        response = await _post(
+            self._client, "/portal/", body.model_dump_json(by_alias=True)
+        )
+        try:
+            answer = JsonRpcResponse[call.result].model_validate_json(response.content)
+        except ValidationError:
+            answer = None
+        # Raised outside the handler: the validation error holds the whole answer.
+        if answer is None:
+            raise UnreadableAnswerError(method)
+        return check_rpc_result(method, answer)
+
+
+@asynccontextmanager
+async def logged_in(
+    host: str,
+    username: str,
+    password: SecretStr,
+    *,
+    operator: bool,
+    verify: bool | ssl.SSLContext,
+) -> AsyncGenerator[LoginSession]:
+    """Log in to *host*, and log out at the end, also after an error or a cancellation.
+
+    The login is sent once. Raises `LoginRefused`, `VcoHttpError`, or `OSError` when no
+    answer came. A malformed *host* or proxy setting raises `httpx2.InvalidURL`,
+    `ValueError` or `ImportError` before anything is sent. A logout that fails is only
+    logged.
+    """
+    with _cookies_unlogged():
+        async with httpx2.AsyncClient(
+            base_url=f"https://{host}",
+            headers={"Content-Type": "application/json"},
+            verify=verify,
+            timeout=_TIMEOUT,
+            follow_redirects=False,
+            event_hooks={"request": [guard_tls_handshake]},
+        ) as client:
+            try:
+                await _seen_through(
+                    _log_in(client, username, password, operator=operator)
+                )
+                yield LoginSession(client)
+            finally:
+                if _has_session(client):
+                    with CancelScope(shield=True):
+                        await _seen_through(_log_out(client))
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorLogin:
+    """An operator's login."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _OwnedLogin:
+    owner_id: int
+    name: str
+    """The name of the MSP or enterprise."""
+    user_id: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MspLogin(_OwnedLogin):
+    """The login of a user of the MSP *owner_id*."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EnterpriseLogin(_OwnedLogin):
+    """The login of a user of the enterprise *owner_id*."""
+
+
+type LoginLevel = OperatorLogin | MspLogin | EnterpriseLogin
+
+
+async def login_level(
+    session: LoginSession, username: str, *, operator: bool
+) -> LoginLevel:
+    """Whose login *session* is, as the VCO tells it; an *operator*'s needs no question.
+
+    Raises `LoginRefused` when it is neither an MSP's nor an enterprise's, and what
+    `LoginSession.send` raises.
+    """
+    if operator:
+        return OperatorLogin()
+    by_name = GetUserByName(username=username)
+    read_msp = EnterpriseProxyGroup.get_enterprise_proxy
+    msp = await _unless_refused(session, read_msp, GetEnterpriseProxy())
+    if not isinstance(msp, VcoOperationError):
+        if not isinstance(msp.name, str):
+            raise UnreadableAnswerError(read_msp.method)
+        user = await session.send(MSP_USER_BY_NAME, by_name)
+        return MspLogin(owner_id=msp.id_, name=msp.name, user_id=user.id_)
+    enterprise = await _unless_refused(
+        session, EnterpriseGroup.get_enterprise, GetEnterprise()
+    )
+    if not isinstance(enterprise, VcoOperationError):
+        user = await session.send(ENTERPRISE_USER_BY_NAME, by_name)
+        return EnterpriseLogin(
+            owner_id=enterprise.id_, name=enterprise.name, user_id=user.id_
+        )
+    raise LoginRefused(
+        f"the VCO names no MSP and no enterprise for this login: {msp}; {enterprise}"
+    )
+
+
+async def _unless_refused[Req: VcoModel, Res: BaseModel](
+    session: LoginSession, call: Call[..., Req, Res], request: Req
+) -> Res | VcoOperationError:
+    """The result of *call*, or the VCO's refusal of it to a user of another level."""
+    try:
+        return await session.send(call, request)
+    except VcoOperationError as error:
+        # Such an error is about the session itself, which has ended.
+        if error.error.startswith("tokenError"):
+            raise
+        return error
+
+
+class _LoginError(BaseModel):
+    message: str = "The VCO refused the login"
+
+
+class _LoginAnswer(BaseModel):
+    error: _LoginError | None = None
+
+
+async def _log_in(
+    client: httpx2.AsyncClient, username: str, password: SecretStr, *, operator: bool
+) -> None:
+    kind = "operator" if operator else "enterprise"
+    response = await _post(
+        client,
+        f"/portal/rest/login/{kind}Login",
+        json.dumps({"username": username, "password": password.get_secret_value()}),
+    )
+    try:
+        error = _LoginAnswer.model_validate_json(response.content).error
+    except ValidationError:
+        error = None
+    if error is not None:
+        advice = (
+            "The user of an MSP or enterprise logs in without --operator."
+            if operator
+            else "An operator's user logs in with --operator."
+        )
+        raise LoginRefused(f"{error.message}. {advice}")
+    if not _has_session(client):
+        raise LoginRefused(
+            "The VCO opened no session for this user name and password, and did not "
+            "say why. Make the token in its web interface, and save it with: token add"
+        )
+
+
+async def _log_out(client: httpx2.AsyncClient) -> None:
+    try:
+        async with asyncio.timeout(_LOGOUT_LIMIT):
+            _ = await _post(client, "/portal/rest/logout", "")
+    except (OSError, VcoHttpError) as error:
+        logger.warning(
+            "The logout was not confirmed: %s", str(error) or "no answer in time"
+        )
+
+
+def _has_session(client: httpx2.AsyncClient) -> bool:
+    return any(cookie.name == _SESSION_COOKIE for cookie in client.cookies.jar)
+
+
+async def _post(client: httpx2.AsyncClient, path: str, body: str) -> httpx2.Response:
+    """The successful answer to *body*; an error tells nothing of what was sent."""
+    try:
+        response = await client.post(path, content=body)
+    except httpx2.RequestError as error:
+        failure = _connection_error(client.base_url.netloc.decode("ascii"), error)
+    else:
+        if response.is_success:
+            return response
+        status = response.status_code
+        # The body could repeat the request.
+        failure = VcoHttpError(status, httpx2.codes.get_reason_phrase(status))
+    # Raised outside the handler: httpx2's error holds the request.
+    raise failure
+
+
+def _connection_error(host: str, error: httpx2.RequestError) -> OSError:
+    if isinstance(error, httpx2.TimeoutException):
+        return TimeoutError(f"{host} did not answer in time")
+    # Any other text can quote a header, and so the cookie.
+    connecting = isinstance(error, httpx2.ConnectError | httpx2.ProxyError)
+    told = str(error) if connecting else ""
+    return OSError(f"{host}: {told or type(error).__name__}")
+
+
+async def _seen_through(work: Coroutine[object, object, None]) -> None:
+    """Run *work*; if cancelled, first give it `_PATIENCE` seconds to end.
+
+    A login cut off halfway would leave a session that nobody can close.
+    """
+    task = asyncio.create_task(work)
+    try:
+        _ = await asyncio.wait({task})
+    except asyncio.CancelledError:
+        with CancelScope(shield=True):
+            _ = await asyncio.wait({task}, timeout=_PATIENCE)
+            _ = task.cancel()
+            _ = await asyncio.gather(task, return_exceptions=True)
+        raise
+    task.result()
+
+
+@contextmanager
+def _cookies_unlogged() -> Generator[None]:
+    """Keep httpcore2 from logging, at DEBUG, the headers that carry the cookie."""
+    wire = logging.getLogger("httpcore2")
+    level = wire.level
+    wire.setLevel(max(wire.getEffectiveLevel(), logging.INFO))
+    try:
+        yield
+    finally:
+        wire.setLevel(level)

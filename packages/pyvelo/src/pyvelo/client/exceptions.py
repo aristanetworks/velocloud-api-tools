@@ -274,6 +274,25 @@ class ConfigConflictError(VcoError):
         )
 
 
+_DEAD_TOKEN_CODE: Final = -32000
+_DEAD_TOKEN_TEXTS: Final = frozenset(
+    {
+        "tokenError [api token invalid]",  # it was refreshed
+        "tokenError [Invalid API Token]",  # it was revoked
+        "tokenError [API Token has expired]",
+    }
+)
+
+
+def is_dead_token(error: VcoOperationError) -> bool:
+    """Whether *error* is the VCO refusing an API token that will never work again.
+
+    That is one that was refreshed or revoked, or has expired. The end of a login's
+    session is another error.
+    """
+    return error.code == _DEAD_TOKEN_CODE and error.error in _DEAD_TOKEN_TEXTS
+
+
 PRECONDITION_FAILED: Final = "UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED"
 """The code of the VCO's refusal of a stale module version, in
 ``error.data.error[]``."""

@@ -1,4 +1,4 @@
-"""The user the client's API token was created for."""
+"""The user the client's API token was created for, and the token's own details."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Final, NamedTuple, final
 from weakref import WeakKeyDictionary
 
@@ -19,6 +20,7 @@ from pyvelo.client.schemas.api_token import (
     ApiTokenRow,
     EnterpriseOwner,
     GetUserById,
+    GetUserByName,
     MspOwner,
     OperatorOwner,
     TokenOwner,
@@ -70,12 +72,43 @@ class _TokenOwnerCalls(Group):
     )
 
 
+def _by_name(
+    by_id: Call[..., GetUserById, TokenOwnerRecord],
+) -> Call[..., GetUserByName, TokenOwnerRecord]:
+    return Call(
+        method=by_id.method,
+        request=GetUserByName,
+        attributes=by_id.attributes,
+        result=by_id.result,
+    )
+
+
+MSP_USER_BY_NAME: Final = _by_name(_TokenOwnerCalls.enterprise_proxy_user)
+"""Reads the user of that name of the caller's own MSP."""
+ENTERPRISE_USER_BY_NAME: Final = _by_name(_TokenOwnerCalls.enterprise_user)
+"""Reads the user of that name of the caller's own enterprise."""
+
+
+class ApiTokenDetails(NamedTuple):
+    """What the VCO tells about the client's own API token."""
+
+    owner: TokenOwner
+    token_id: int
+    created: datetime
+    expires: datetime
+
+
 type _UserRead = Callable[[_TokenOwnerCalls, int], Awaitable[TokenOwnerRecord]]
 
 
 class _Match(NamedTuple):
     owner_id: int
     scope: dict[str, int]
+
+
+class _Found(NamedTuple):
+    owner: TokenOwner
+    row: ApiTokenRow
 
 
 class _Kind(NamedTuple):
@@ -166,7 +199,7 @@ async def _find_row(
     )
 
 
-async def _look_up(client: VcoClientProtocol) -> TokenOwner:
+async def _look_up(client: VcoClientProtocol) -> _Found:
     calls = _TokenOwnerCalls(client)
     token = client._token.get_secret_value()  # pyright: ignore[reportPrivateUsage]  # the client keeps its token private
     row = await _find_row(client, calls, _token_uuid(token))
@@ -184,7 +217,7 @@ async def _look_up(client: VcoClientProtocol) -> TokenOwner:
         )
     if row.network_id is None:
         raise VcoTokenOwnerError("The API token's row has no network.")
-    return kind.owner_type(
+    owner = kind.owner_type(
         user_id=user.id_,
         username=user.username,
         email=user.email,
@@ -195,12 +228,13 @@ async def _look_up(client: VcoClientProtocol) -> TokenOwner:
         network_id=row.network_id,
         **match.scope,
     )
+    return _Found(owner, row)
 
 
 @dataclass(slots=True)
 class _Remembered:
     lock: Lock = field(default_factory=Lock)
-    owner: TokenOwner | None = None
+    found: _Found | None = None
 
 
 _REMEMBERED: Final[WeakKeyDictionary[VcoClientProtocol, _Remembered]] = (
@@ -214,10 +248,35 @@ async def token_owner(client: VcoClientProtocol) -> TokenOwner:
     Raises:
         VcoTokenOwnerError: the owner cannot be found; the next call looks again.
     """
+    return (await _found(client)).owner
+
+
+async def token_details(client: VcoClientProtocol) -> ApiTokenDetails:
+    """The owner, ID and lifetime of *client*'s API token, looked up once per client.
+
+    Raises:
+        VcoTokenOwnerError: the owner cannot be found, or the VCO leaves out the
+            token's ID or lifetime.
+    """
+    owner, row = await _found(client)
+    match row:
+        case ApiTokenRow(
+            id_=int(token_id),
+            created=datetime() as created,
+            expiration=datetime() as expires,
+        ):
+            return ApiTokenDetails(owner, token_id, created, expires)
+        case _:
+            raise VcoTokenOwnerError(
+                "The API token's row has no ID, creation or expiration time."
+            )
+
+
+async def _found(client: VcoClientProtocol) -> _Found:
     remembered = _REMEMBERED.get(client)
     if remembered is None:
         remembered = _REMEMBERED[client] = _Remembered()
     async with remembered.lock:
-        if remembered.owner is None:
-            remembered.owner = await _look_up(client)
-        return remembered.owner
+        if remembered.found is None:
+            remembered.found = await _look_up(client)
+        return remembered.found

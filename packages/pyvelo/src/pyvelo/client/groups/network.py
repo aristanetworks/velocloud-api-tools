@@ -4,8 +4,15 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import read
-from pyvelo.client.endpoints import Group, ListCall
+from pyvelo.client.attributes import OperationAttributes, read
+from pyvelo.client.endpoints import Call, Group, ListCall
+from pyvelo.client.schemas.api_token import (
+    ApiTokenId,
+    ApiTokenValue,
+    CreateApiToken,
+    CreatedApiToken,
+    RefreshApiToken,
+)
 from pyvelo.client.schemas.network import (
     GetEligibleReplacementGateways,
     GetEligibleReplacementGatewaysResultItem,
@@ -24,6 +31,7 @@ from pyvelo.client.schemas.network import (
     GetNetworkOperatorUsers,
     GetNetworkOperatorUsersResultItem,
 )
+from pyvelo.core import RowsModifiedConfirmation
 
 
 @final
@@ -45,6 +53,42 @@ class NetworkGroup(Group):
         item=GetNetworkApiTokensResultItem,
     )
     """List network API token names and lifetimes."""
+
+    create_network_api_token = Call(
+        method="network/createApiToken",
+        request=CreateApiToken,
+        attributes=OperationAttributes(kind="access", effect="create"),
+        result=CreatedApiToken,
+    )
+    """Create an API token for an operator user and return its ID. The VCO refuses a
+    name it has used before at this level, even for a revoked token.
+    """
+
+    download_network_api_token = Call(
+        method="network/downloadApiToken",
+        request=ApiTokenId,
+        attributes=OperationAttributes(kind="access", effect="action"),
+        result=ApiTokenValue,
+    )
+    """Fetch the value of a newly created API token. The VCO gives it only once."""
+
+    revoke_network_api_token = Call(
+        method="network/revokeApiToken",
+        request=ApiTokenId,
+        attributes=OperationAttributes(kind="access", effect="delete"),
+        result=RowsModifiedConfirmation,
+    )
+    """Revoke an API token by ID. It stops working at once."""
+
+    refresh_network_api_token = Call(
+        method="network/refreshApiToken",
+        request=RefreshApiToken,
+        attributes=OperationAttributes(kind="access", effect="action"),
+        result=ApiTokenValue,
+    )
+    """Replace the value of an operator's API token and start its lifetime again. The
+    old value stops working at once.
+    """
 
     get_eligible_replacement_gateways = ListCall(
         method="network/getEligibleReplacementGateways",

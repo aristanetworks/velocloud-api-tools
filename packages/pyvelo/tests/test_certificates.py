@@ -8,6 +8,7 @@ from typing import Final
 
 import httpx2
 import pytest
+import tls_support
 from pyvelo.client import VcoClient
 from pyvelo.client import certificates as certificates_module
 from pyvelo.client.certificates import (
@@ -16,9 +17,7 @@ from pyvelo.client.certificates import (
     untrusted_certificate,
 )
 from pyvelo.testing import make_jsonrpc_response
-
-from . import _tls_support
-from ._tls_support import (
+from tls_support import (
     LIMIT,
     CertificateFiles,
     Certificates,
@@ -236,7 +235,7 @@ async def test_the_server_reports_an_answer_that_never_ends(
             async with httpx2.AsyncClient(verify=verify, timeout=0.5) as client:
                 with pytest.raises(httpx2.ReadTimeout):
                     _ = await client.get(f"https://{host}")
-            monkeypatch.setattr(_tls_support, "LIMIT", 0.1)
+            monkeypatch.setattr(tls_support, "LIMIT", 0.1)
 
     try:
         with pytest.raises(AssertionError, match="1 requests are still being answered"):

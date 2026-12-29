@@ -16,8 +16,8 @@ from pyvelo.testing import (
     make_jsonrpc_response,
     make_transport,
 )
+from tls_support import Certificates, made_certificates
 
-from ._tls_support import Certificates, made_certificates
 from ._type_support import JsonObject
 
 __all__ = [
