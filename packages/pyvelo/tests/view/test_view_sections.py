@@ -563,11 +563,12 @@ async def test_cloud_security_an_edge_does_not_override_is_the_profiles() -> Non
     assert "vpn UNKNOWN" in (await asked(lab(edge=add(override=True)))).text
 
 
-async def test_an_address_left_on_a_dhcp_port_is_not_shown() -> None:
+@pytest.mark.parametrize("kind", ["DHCP", "STATIC"])
+async def test_an_address_left_on_a_dhcp_port_is_not_shown(kind: str) -> None:
     def add(modules: Any) -> None:
         [port] = [
             p for p in settings(modules)["routedInterfaces"] if p["name"] == "GE3"
         ]
-        port["addressing"] = {"type": "DHCP", "cidrIp": "192.0.2.9", "cidrPrefix": 24}
+        port["addressing"] = {"type": kind, "cidrIp": "192.0.2.9", "cidrPrefix": 24}
 
     assert "192.0.2.9" not in (await asked(lab(edge=add), "interfaces")).text

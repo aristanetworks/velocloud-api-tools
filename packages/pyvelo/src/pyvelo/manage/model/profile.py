@@ -219,6 +219,11 @@ _NEEDS: Final[Mapping[str, PortMode]] = {
 }
 
 
+def takes_edge_address(made: Interface) -> bool:
+    """Whether each edge sets its own address on profile port *made*."""
+    return isinstance(made, Routed) and made.addressing == "static"
+
+
 class ModelSettings(UserModel):
     """Settings for one device family."""
 

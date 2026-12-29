@@ -42,7 +42,7 @@ from pyvelo.manage.bindings.switched_rows import (
 )
 from pyvelo.manage.model.common import lag_ports, lan_ports, ports_not_listed
 from pyvelo.manage.model.edge_overrides import EdgeInterface, PortOverride
-from pyvelo.manage.model.profile import Interface, Routed
+from pyvelo.manage.model.profile import Interface, takes_edge_address
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.wire.row_tables import ROUTED_ROW, meanings
 
@@ -60,20 +60,35 @@ class _EdgeRouted(TypedDict):
 def read_port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInterface]:
     """The edge's own address on routed row *raw*, whose profile port is *made*.
 
-    The row's addressing type is not read: the VCO takes the profile's.
+    The profile's addressing type decides, as in the VCO; the row's is not read.
     """
-    row = typed(label, raw, _EdgeRouted)
+    meant = meanings(raw, ROUTED_ROW)
+    row = typed(label, meant, _EdgeRouted)
     if isinstance(row, Unrepresentable):
         return row
-    meant = meanings(raw, ROUTED_ROW)
     if problem := overrides(label, row["override"]) or unread_key(
         label, meant, _ADDRESSING_KEYS
     ):
         return problem
-    addressing = as_object(meant["addressing"])
-    if isinstance(made, Routed) and made.addressing == "static":
-        return read_address(label, addressing)
-    return expect(label, addressing, TYPICAL_ADDRESSING) or EdgeInterface()
+    if takes_edge_address(made):
+        return read_address(label, row["addressing"])
+    return EdgeInterface()
+
+
+def _states_nothing(raw: Mapping[str, Json], *, known: bool, readable: bool) -> bool:
+    """Whether row *raw* can be left out: it inherits, and its address is not used.
+
+    The VCO drops an inherited row of a port its profile lacks, one not *known*.
+    """
+    meant = meanings(raw, ROUTED_ROW)
+    if meant["override"] is not False:
+        return False
+    if not known:
+        return True
+    return not readable and not (
+        unread_key("", meant, _ADDRESSING_KEYS)
+        or expect("", as_object(meant.get("addressing")), TYPICAL_ADDRESSING)
+    )
 
 
 def edge_interfaces(
@@ -115,10 +130,13 @@ def _addresses(
     taken: Collection[str],
 ) -> Read[dict[str, EdgeInterface]]:
     lan, not_listed = lan_ports(family), ports_not_listed(family)
+    readable = not isinstance(profile, Unrepresentable)
     found: dict[str, EdgeInterface] = {}
     for raw in rows_at(module_data(wire, "deviceSettings"), *ROUTED):
         port = raw.get("name")
-        if "override" not in raw or is_not_listed(raw, not_listed) or port in taken:
+        if is_not_listed(raw, not_listed) or port in taken:
+            continue
+        if _states_nothing(raw, known=port in lan, readable=readable):
             continue
         label = f"port {port}"
         if not isinstance(port, str) or port not in lan:

@@ -29,12 +29,12 @@ from pyvelo.manage.model.profile import (
     Access,
     Interface,
     ModelSettings,
-    Routed,
     RoutedLan,
     RoutedWan,
     Segment,
     Trunk,
     Vpn,
+    takes_edge_address,
     unknown_vlans,
 )
 from pyvelo.manage.model.vlan import DhcpServer
@@ -194,7 +194,7 @@ def _interface_problems(
         return
     for port, interface in edge.interfaces.items():
         mode = section.interfaces.get(port)
-        static = isinstance(mode, Routed) and mode.addressing == "static"
+        static = mode is not None and takes_edge_address(mode)
         if static and interface.address is None:
             yield Problem(
                 file,
