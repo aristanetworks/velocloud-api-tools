@@ -18,8 +18,8 @@ from uuid import UUID
 import pytest
 from api_tokens import jwt_with
 from manage_testing import RpcError
-from pyvelo.manage.tokens.commands import create
 from pyvelo.manage.tokens.saved.file import OwnedToken, VcoTokens, changing_tokens
+from pyvelo.manage.tokens.vco import making
 from tls_support import (
     LIMIT,
     CertificateFiles,
@@ -819,7 +819,7 @@ def test_ctrl_c_while_the_old_token_is_revoked_tells_what_was_saved(
 def test_ctrl_c_does_not_wait_for_a_revoke_without_an_answer(
     commands: Commands, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
-    monkeypatch.setattr(create, "_REVOKE_LIMIT", 0.1)
+    monkeypatch.setattr(making, "_REVOKE_LIMIT", 0.1)
     ended = threading.Event()
 
     def held() -> None:

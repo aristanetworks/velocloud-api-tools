@@ -32,6 +32,8 @@ class Progress:
     result: str | None = None
     status: int = 0
     """The exit status when no error ends the command."""
+    old: SavedToken | None = None
+    """The saved token that the one of this command is to replace."""
     replaced: SavedToken | None = None
     """An old token that is out of the file and may still work."""
     ended: SavedToken | None = None
@@ -53,14 +55,14 @@ class Progress:
             lines.append(f"{_old(self.ended)} {how}")
         return lines
 
-    def done(self, result: str, old: SavedToken | None = None) -> None:
-        """Keep that the token is in the user's hands, and *old* left to revoke."""
+    def done(self, result: str) -> None:
+        """Keep that the user has the token, and that the old one is left to revoke."""
         self.result = result
-        self.replaced = old
+        self.replaced = self.old
 
-    def may_be_saved(self, old: SavedToken | None) -> None:
-        """Keep that nobody knows whether the token is saved, in the place of *old*."""
-        self.done(f"{self.new_token} may be saved: see token list", old)
+    def may_be_saved(self) -> None:
+        """Keep that nobody knows whether the token is saved."""
+        self.done(f"{self.new_token} may be saved: see token list")
 
     @property
     def new_token(self) -> str:

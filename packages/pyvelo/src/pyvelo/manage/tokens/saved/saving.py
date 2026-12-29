@@ -40,7 +40,7 @@ def refuse_second(host: str, level: Level, kept: VcoTokens, *, replace: bool) ->
 def described(host: str, level: Level, token: SavedToken) -> str:
     """*token* as the line about it names it, up to its last day."""
     who = who_has(level, token.user)
-    return f"a token for {who} on {host}, valid until {token.expires.date()}"
+    return f"token for {who} on {host}, valid until {token.expires.date()}"
 
 
 class Place(NamedTuple):
@@ -56,23 +56,23 @@ def save_token(
     place: Place,
     level: Level,
     token: SavedToken,
-    old: SavedToken | None,
     progress: Progress,
+    *,
+    result: str,
 ) -> None:
-    """Save *token* at *level*; *old*, which it replaces, is then left to revoke.
+    """Save *token* at *level*; the old one is then left to revoke.
 
-    Raises `CommandEndedError` when that failed: with `NOT_DONE` if the file has *token*
-    all the same.
+    *result* is told once the file has *token*. Raises `CommandEndedError` when the save
+    failed: with `NOT_DONE` if the file has *token* all the same.
     """
     file, host, certificate = place
     kept = with_token(file.tokens.kept_for(host), level, token)
-    result = f"saved {described(host, level, token)}"
     save_kept(
         file,
         host,
         kept.model_copy(update={"certificate": certificate}),
-        done=lambda: progress.done(result, old),
-        unknown=lambda: progress.may_be_saved(old),
+        done=lambda: progress.done(result),
+        unknown=progress.may_be_saved,
     )
 
 
