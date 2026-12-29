@@ -1,9 +1,10 @@
+import asyncio
 import ssl
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager, suppress
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from socket import socket
@@ -90,15 +91,38 @@ def made_certificates(tmp_path: Path) -> Certificates:
     )
 
 
+def _server_context(certificate: CertificateFiles) -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate.certificate, certificate.key)
+    return context
+
+
 @final
 class _Server(ThreadingTCPServer):
     def __init__(
         self, certificate: CertificateFiles, exchange: type[BaseHTTPRequestHandler]
     ) -> None:
-        self._context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self._context.load_cert_chain(certificate.certificate, certificate.key)
+        self._context = _server_context(certificate)
+        self._handlers: list[Thread] = []
         self.faults: list[BaseException] = []
         super().__init__(("127.0.0.1", 0), exchange)
+
+    @override
+    def process_request(
+        self, request: socket | tuple[bytes, socket], client_address: object
+    ) -> None:
+        handler = Thread(
+            target=self.process_request_thread,
+            args=(request, client_address),
+            daemon=True,
+        )
+        self._handlers.append(handler)
+        handler.start()
+
+    def still_running(self) -> int:
+        for handler in self._handlers:
+            handler.join(LIMIT)
+        return sum(handler.is_alive() for handler in self._handlers)
 
     @override
     def finish_request(
@@ -162,5 +186,55 @@ def tls_server(
         finally:
             server.shutdown()
             serving.join(LIMIT)
+            running = server.still_running()
     if server.faults:
         raise server.faults[0]
+    assert not running, f"{running} requests are still being answered"
+
+
+@asynccontextmanager
+async def connect_proxy(
+    to: str, *, asked: list[str], certificate: CertificateFiles | None = None
+) -> AsyncGenerator[str]:
+    async def copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        except OSError:
+            pass  # either side may hang up at any time
+        finally:
+            writer.close()
+            with suppress(OSError):
+                await writer.wait_closed()
+
+    tunnels: list[asyncio.Task[None]] = []
+
+    async def tunnel(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        tunnels.append(task)
+        with suppress(TimeoutError, EOFError):
+            async with asyncio.timeout(LIMIT):
+                head = await reader.readuntil(b"\r\n\r\n")
+                asked.append(head.split()[1].decode())
+                address, _, port = to.partition(":")
+                answers, requests = await asyncio.open_connection(address, port)
+                writer.write(b"HTTP/1.1 200 OK\r\n\r\n")
+                async with asyncio.TaskGroup() as both:
+                    both.create_task(copy(reader, requests))
+                    both.create_task(copy(answers, writer))
+
+    context = None if certificate is None else _server_context(certificate)
+    server = await asyncio.start_server(tunnel, "127.0.0.1", 0, ssl=context)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        yield f"{'http' if context is None else 'https'}://127.0.0.1:{port}"
+    finally:
+        server.close()
+        server.close_clients()
+        async with asyncio.timeout(LIMIT):
+            await server.wait_closed()
+            await asyncio.gather(*tunnels)
