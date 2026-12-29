@@ -25,7 +25,7 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 from pyvelo.core.json import Json, dig
-from pyvelo.manage import token_commands
+from pyvelo.manage import token_create
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.token_file import (
     OwnedToken,
@@ -941,7 +941,7 @@ def test_ctrl_c_while_the_old_token_is_revoked_tells_what_was_saved(
 def test_ctrl_c_does_not_wait_for_a_revoke_without_an_answer(
     commands: Commands, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
-    monkeypatch.setattr(token_commands, "_REVOKE_LIMIT", 0.1, raising=False)
+    monkeypatch.setattr(token_create, "_REVOKE_LIMIT", 0.1, raising=False)
     ended = threading.Event()
 
     def held() -> None:
