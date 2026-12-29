@@ -30,11 +30,13 @@ from tls_support import (
 )
 from token_command_helpers import (
     ALL_LEVELS,
+    CHANGED,
     CLOSED,
     CLOSED_OUTPUT,
     CREATE,
     DEAD,
     FETCH,
+    MISTAKE,
     NO_LONGER_THERE,
     NOT_REVOKED,
     OPERATOR_READ,
@@ -46,17 +48,20 @@ from token_command_helpers import (
     Commands,
     Ran,
     cannot_save,
+    edit_by_hand,
     fail_second_operator_read,
     fingerprint,
     folders_cannot_be_synced,
     interrupt,
     may_be_saved,
     needs_full,
+    not_saved,
     old_revoked,
     old_was_dead,
     one_of_two_saved,
     signers_of_revokes,
     stopped_in_the_save,
+    write_by_hand,
 )
 from token_vco import (
     LEVELS,
@@ -1018,7 +1023,7 @@ def test_print_writes_the_token_alone_and_saves_nothing(commands: Commands) -> N
     assert ran.out == f"{commands.new.value}\n"
     assert ran.err == (
         f"made a token for the operator {USER} on {commands.host}, valid until"
-        " 2027-01-28; it is not saved\n"
+        " 2027-01-28" + not_saved(commands.new.name)
     )
     assert not commands.path.parent.exists()
 
@@ -1208,3 +1213,61 @@ def test_the_host_is_stored_in_lowercase(commands: Commands) -> None:
     commands.host = f"LocalHost:{port}"
     assert commands.create().status == 0
     assert [*commands.saved.vcos] == [f"localhost:{port}"]
+
+
+def test_an_entry_added_by_hand_during_create_is_kept(commands: Commands) -> None:
+    _ = commands.save_old("operator")
+    _ = edit_by_hand(commands, FETCH, lambda: commands.save_old("msp"))
+    assert commands.create("--replace").status == 0
+    assert commands.entry("msp") is not None
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == commands.new.value
+
+
+def test_create_does_not_overwrite_an_entry_changed_by_hand(commands: Commands) -> None:
+    old = commands.save_old("operator")
+    changed = edit_by_hand(commands, FETCH, lambda: commands.save_old("operator"))
+    by_hand = commands.new
+    ran = commands.create("--replace")
+    assert ran == (
+        1,
+        "",
+        CHANGED + f'the new token "{commands.new.name}" was revoked\n',
+    )
+    assert commands.path.read_text(encoding="utf-8") == changed
+    assert commands.live == [old, by_hand]
+
+
+def test_a_mistake_made_by_hand_during_create_ends_it_like_a_failed_save(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("operator")
+    commands.at[FETCH] = lambda: write_by_hand(commands, MISTAKE)
+    ran = commands.create("--replace")
+    assert ran[:2] == (1, "")
+    assert ran.err.startswith(f"{commands.path}: ")
+    assert ran.err.endswith("\n" + f'the new token "{commands.new.name}" was revoked\n')
+    assert commands.path.read_text(encoding="utf-8") == MISTAKE
+    assert commands.live == [old]
+
+
+def test_create_refuses_another_token_than_the_one_it_made(commands: Commands) -> None:
+    old = commands.save_old("operator")
+
+    def another() -> None:
+        values = commands.new.value.encode(), old.value.encode()
+        commands.rewritten[FETCH] = values
+
+    commands.at[FETCH] = another
+    ran = commands.create("--replace")
+    assert ran == (
+        1,
+        "",
+        (
+            "the new token cannot be used: the VCO handed out another one\n"
+            f'the new token "{commands.new.name}" was revoked\n'
+        ),
+    )
+    assert commands.live == [old]
+    assert commands.entry("operator") is not None

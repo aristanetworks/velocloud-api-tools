@@ -2,6 +2,7 @@ import errno
 import os
 import signal
 import threading
+from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,14 +16,17 @@ from pyvelo.manage.tokens.commands import renew
 from pyvelo.manage.tokens.opening import Opening, opened
 from pyvelo.manage.tokens.saved.file import OwnedToken, VcoTokens
 from pyvelo.manage.tokens.vco import calls, making
+from pyvelo.manage.tokens.vco.making import CreationProgress
 from tls_support import LIMIT, Certificates, tls_server
 from token_command_helpers import (
     ALL_LEVELS,
+    CHANGED,
     CLOSED,
     CLOSED_OUTPUT,
     CREATE,
     DEAD,
     FETCH,
+    MISTAKE,
     MSP_ID,
     OPERATOR_READ,
     OTHER_ID,
@@ -33,17 +37,20 @@ from token_command_helpers import (
     Commands,
     Ran,
     cannot_save,
+    edit_by_hand,
     fail_second_operator_read,
     fingerprint,
     folders_cannot_be_synced,
     interrupt,
     kill,
     needs_full,
+    not_saved,
     one_of_two_saved,
     save_other_msp,
     signers_of_revokes,
     stopped_in_the_save,
     when_the_lock_is_waited_for,
+    write_by_hand,
 )
 from token_vco import (
     LEVELS,
@@ -57,6 +64,7 @@ from token_vco import (
 
 type Step = Literal["ask", "create", "fetch", "try", "save", "revoke"]
 
+COPIED: Final = "  python -m pyvelo.manage token"
 DAY_MS: Final = 24 * 60 * 60 * 1000
 STOPPING: Final = "stopping: waiting for the VCO, which can take 10 seconds\n"
 SOON: Final = timedelta(days=6, hours=23)
@@ -82,10 +90,11 @@ def make_anew(commands: Commands, level: LevelName = "operator") -> str:
     return (
         f"refused: the token for {WHO[level]} on {commands.host} does not work any"
         " more; make a new one with:\n"
-        f"  token create {commands.host} --username {LEVELS[level].username}{operator}"
+        f"{COPIED} create {commands.host} --username {LEVELS[level].username}"
+        f"{operator}"
         " --replace\n"
         "or save one made in the VCO's web interface with:\n"
-        f"  token add {commands.host} --replace\n"
+        f"{COPIED} add {commands.host} --replace\n"
     )
 
 
@@ -505,7 +514,7 @@ def test_the_user_in_the_command_to_copy_is_quoted(commands: Commands) -> None:
     commands.keep(commands.tokens.with_operator(odd))
     ran = commands.renew("operator")
     assert (
-        f"\n  token create {commands.host} --username 'o'\"'\"'neill $x\\x1b'"
+        f"\n{COPIED} create {commands.host} --username 'o'\"'\"'neill $x\\x1b'"
         " --operator --replace\n"
     ) in ran.out
 
@@ -523,7 +532,7 @@ def test_a_saved_text_that_is_no_token_is_not_renewed(
     ran = commands.renew("operator")
     assert ran[::2] == (3, "")
     assert ran.out.startswith("refused: what is saved as the token for ")
-    assert f"  token create {commands.host} --username {USER} --operator" in ran.out
+    assert f"{COPIED} create {commands.host} --username {USER} --operator" in ran.out
     assert commands.vco.arrived == []
 
 
@@ -557,7 +566,7 @@ def test_a_token_of_another_owner_than_its_entry_is_refused(
             f"refused: the token saved for the MSP {OWNER_NAMES['msp']} (ID {MSP_ID})"
             f" ({LEVELS['msp'].username}) on {commands.host} is one for {named}"
             f" ({level.username}); save it under its present owner with:\n"
-            f"  token add {commands.host}\n"
+            f"{COPIED} add {commands.host}\n"
         ),
         "",
     )
@@ -833,7 +842,9 @@ def test_print_renews_the_token_of_the_environment(
     old = commands.vco.add_token(level, lifetime=timedelta(days=90))
     ran = commands.print_renewed(old.value)
     new = commands.printed = commands.new.value
-    told = renewed(commands, level, "2027-03-29").replace("\n", "; it is not saved\n")
+    told = renewed(commands, level, "2027-03-29").replace(
+        "\n", not_saved(commands.new.name)
+    )
     assert ran == (0, f"{new}\n", told)
     assert signers_of_revokes(commands) == [(old.value, old.id_)]
     assert commands.live == [commands.new]
@@ -901,7 +912,7 @@ def test_print_refuses_a_token_that_is_saved(
         (
             "refused: this token is in the tokens file too, which would keep one that"
             " does not work; renew it there with:\n"
-            f"  token renew {commands.host} {level}\n"
+            f"{COPIED} renew {commands.host} {level}\n"
         ),
     )
     assert [*commands.vco.tokens.values()] == [old]
@@ -926,7 +937,7 @@ def test_print_names_the_command_for_a_dead_token(commands: Commands) -> None:
         (
             "refused: the VCO does not accept the token in VCO_TOKEN: it has expired,"
             " was revoked, or was made on another VCO; make a new one with:\n"
-            f"  token create {commands.host} --username USER --print\n"
+            f"{COPIED} create {commands.host} --username USER --print\n"
             "and with --operator if the user is an operator's\n"
         ),
     )
@@ -989,7 +1000,7 @@ def test_ctrl_c_during_print(commands: Commands, at: str) -> None:
         assert (ran.out, commands.live) == ("", [old])
     else:
         commands.printed = new.value
-        told = renewed(commands).replace("\n", "; it is not saved\n")
+        told = renewed(commands).replace("\n", not_saved(commands.new.name))
         assert (ran.out, commands.live) == (f"{new.value}\n", [new])
     assert ran.err == f"{STOPPING}stopped: {told}"
 
@@ -1012,14 +1023,12 @@ def test_renew_without_a_host_needs_print_or_expiring(
 ) -> None:
     monkeypatch.setenv("VCO_TOKEN", "hidden-word")
     commands.secrets.append("hidden-word")
-    assert commands.run("renew", *words) == (
-        3,
-        (
-            "refused: say which token to renew: a saved one with HOST and its level,"
-            " those that expire soon with --expiring, or the one in VCO_HOST and"
-            " VCO_TOKEN with --print\n"
-        ),
-        "",
+    ran = commands.run("renew", *words)
+    assert ran[:2] == (2, "")
+    assert ran.err.endswith(
+        "error: say which token to renew: a saved one with HOST and its level, those"
+        " that expire soon with --expiring, or the one in VCO_HOST and VCO_TOKEN with"
+        " --print\n"
     )
 
 
@@ -1048,3 +1057,172 @@ def test_what_does_not_fit_together_is_an_argument_error(
     ran = commands.run("renew", *words)
     assert ran[:2] == (2, "")
     assert told in ran.err
+
+
+def test_an_entry_added_by_hand_during_renew_is_kept(commands: Commands) -> None:
+    _ = commands.save_old("operator")
+    _ = edit_by_hand(commands, FETCH, lambda: commands.save_old("msp"))
+    assert commands.renew("operator").status == 0
+    assert commands.entry("msp") is not None
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == commands.new.value
+
+
+def test_renew_does_not_overwrite_an_entry_changed_by_hand(commands: Commands) -> None:
+    old = commands.save_old("operator")
+    changed = edit_by_hand(commands, FETCH, lambda: commands.save_old("operator"))
+    by_hand = commands.new
+    ran = commands.renew("operator")
+    assert ran == (
+        1,
+        "",
+        CHANGED + f'the new token "{commands.new.name}" was revoked\n',
+    )
+    assert commands.path.read_text(encoding="utf-8") == changed
+    assert commands.live == [old, by_hand]
+
+
+def test_a_mistake_made_by_hand_during_renew_ends_it_like_a_failed_save(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("operator")
+    commands.at[FETCH] = lambda: write_by_hand(commands, MISTAKE)
+    ran = commands.renew("operator")
+    assert ran[:2] == (1, "")
+    assert ran.err.startswith(f"{commands.path}: ")
+    assert ran.err.endswith("\n" + f'the new token "{commands.new.name}" was revoked\n')
+    assert commands.path.read_text(encoding="utf-8") == MISTAKE
+    assert commands.live == [old]
+
+
+def test_renew_refuses_another_token_than_the_one_it_made(commands: Commands) -> None:
+    old = commands.save_old("operator")
+
+    def another() -> None:
+        values = commands.new.value.encode(), old.value.encode()
+        commands.rewritten[FETCH] = values
+
+    commands.at[FETCH] = another
+    ran = commands.renew("operator")
+    assert ran == (
+        1,
+        "",
+        (
+            "the new token cannot be used: the VCO handed out another one\n"
+            f'the new token "{commands.new.name}" was revoked\n'
+        ),
+    )
+    assert commands.live == [old]
+    assert commands.entry("operator") is not None
+
+
+def ended_by_another(name: str) -> str:
+    return (
+        "the old token stopped working during the renewal: if another command renewed"
+        f' it too, the VCO has a second new token beside "{name}"; look for it in the'
+        " VCO's web interface\n"
+    )
+
+
+def once_the_new_token_is_handed_over(
+    commands: Commands, act: Callable[[], None]
+) -> None:
+    def when_the_new_one_is_tried() -> None:
+        commands.at[TOKEN_ROWS] = act
+
+    def when_it_is_fetched() -> None:
+        commands.at[TOKEN_ROWS] = when_the_new_one_is_tried
+
+    commands.at[FETCH] = when_it_is_fetched
+
+
+def test_a_second_print_that_runs_after_the_first_one_wrote_is_told(
+    commands: Commands,
+) -> None:
+    old = commands.vco.add_token("operator")
+    others: list[Ran] = []
+
+    def by_another() -> None:
+        trusting = ("--trust-certificate", commands.trusted)
+        others.append(commands.command("", "renew", "--print", *trusting))
+
+    once_the_new_token_is_handed_over(commands, by_another)
+    ran = commands.print_renewed(old.value)
+    first, second = commands.live
+    commands.printed = first.value
+    assert [(one.status, one.out) for one in others] == [(0, f"{second.value}\n")]
+    commands.shown.remove(f"{second.value}\n")
+    assert ran[:2] == (5, f"{first.value}\n")
+    assert ran.err == (
+        renewed(commands).replace("\n", not_saved(first.name))
+        + ended_by_another(first.name)
+    )
+
+
+@DEAD
+def test_a_saved_token_that_somebody_else_ended_during_its_renewal_is_told(
+    commands: Commands, why: RpcError
+) -> None:
+    old = commands.save_old("operator")
+
+    def by_another() -> None:
+        old.dead = why
+
+    once_the_new_token_is_handed_over(commands, by_another)
+    ran = commands.renew("operator")
+    told = renewed(commands) + ended_by_another(commands.new.name)
+    assert ran == (5, told, "")
+    assert_working_token_is_saved(commands, ran)
+
+
+@pytest.mark.parametrize("expiring", [True, False])
+@pytest.mark.parametrize("revoked", [True, False])
+def test_an_unforeseen_error_names_the_new_token_before_its_traceback(
+    commands: Commands,
+    certificates: Certificates,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    expiring: bool,
+    revoked: bool,
+) -> None:
+    old = save_expiring(commands, "operator", certificates)
+
+    def unforeseen(_source: str, _target: Path) -> None:
+        raise RuntimeError("unforeseen")
+
+    commands.at[FETCH] = lambda: monkeypatch.setattr(os, "replace", unforeseen)
+    if not revoked:
+        commands.vco.failing(REVOKE, "refused")
+    words = ["--expiring"] if expiring else [commands.host, "operator"]
+    shown = commands.run_into(RuntimeError, "renew", *words)
+    named = f'the new token "{commands.new.name}"'
+    told = (
+        f"{named} was revoked\n"
+        if revoked
+        else f"{named} may be in the VCO, and is not saved: revoke it in the VCO's web"
+        f" interface; the command could not: {REVOKE} failed: {REFUSED_ON_PURPOSE}\n"
+    )
+    assert shown == ("", (heading(commands) if expiring else "") + told)
+    assert commands.live == ([old] if revoked else [old, commands.new])
+
+
+@pytest.mark.usefixtures("interrupts")
+def test_ctrl_c_between_two_renewals_has_none_in_work(
+    commands: Commands, certificates: Certificates, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = save_expiring(commands, "operator", certificates)
+    second = save_expiring(commands, "msp", certificates)
+
+    def progress(*, nothing: str, renews: bool) -> CreationProgress:
+        if commands.vco.arrived:
+            interrupt()
+        return CreationProgress(nothing=nothing, renews=renews)
+
+    monkeypatch.setattr(renew, "CreationProgress", progress)
+    assert commands.run("renew", "--expiring") == (
+        130,
+        renewed(commands),
+        "stopped: no other token was renewed\n",
+    )
+    assert commands.live == [second, commands.new]

@@ -25,7 +25,14 @@ from pyvelo.manage.tokens.endings import (
     telling_when_stopped,
 )
 from pyvelo.manage.tokens.hosts import client_host
-from pyvelo.manage.tokens.messages import conclude, note, printable, refusal, told
+from pyvelo.manage.tokens.messages import (
+    conclude,
+    note,
+    printable,
+    refusal,
+    to_copy,
+    told,
+)
 from pyvelo.manage.tokens.opening import opened
 from pyvelo.manage.tokens.saved.choice import (
     ChosenToken,
@@ -102,21 +109,8 @@ def renew_expiring() -> int:
     return carried_out(lambda: _renew_each(progress), progress)
 
 
-def refuse_unnamed() -> int:
-    """Refuse a `renew` that does not say which token; the exit status."""
-
-    def refuse() -> None:
-        raise refusal(
-            "say which token to renew: a saved one with HOST and its level, those that"
-            " expire soon with --expiring, or the one in VCO_HOST and VCO_TOKEN with"
-            " --print"
-        )
-
-    return carried_out(refuse, _new_progress())
-
-
 def _new_progress() -> CreationProgress:
-    return CreationProgress(nothing="nothing was sent", tells_ended=False)
+    return CreationProgress(nothing="nothing was sent", renews=True)
 
 
 class _OldToken(NamedTuple):
@@ -213,7 +207,8 @@ def _renew_saved(
             raise refusal(
                 f"the token saved for {by_id.who} on {host} is one for"
                 f" {who_has(level, user, by_id=True)}; save it under its present owner"
-                f" with:\n  token add {shlex.quote(host)}"
+                " with:\n"
+                f"{to_copy(f'token add {shlex.quote(host)}')}"
             )
 
     def hand_over(level: Level, new: SavedToken) -> None:
@@ -221,9 +216,9 @@ def _renew_saved(
         save_token(place, level, new, progress, result=f"renewed the {made}")
 
     anew = (
-        f"make a new one with:\n  {_create_command(host, chosen)}\n"
+        f"make a new one with:\n{to_copy(_create_command(host, chosen))}\n"
         "or save one made in the VCO's web interface with:\n"
-        f"  token add {shlex.quote(host)} --replace"
+        f"{to_copy(f'token add {shlex.quote(host)} --replace')}"
     )
     named = f"the token for {chosen.who} on {host}"
     old = _OldToken(
@@ -278,12 +273,15 @@ def _renew_and_print(
             raise refusal(
                 "this token is in the tokens file too, which would keep one that does"
                 " not work; renew it there with:\n"
-                f"  {_renew_command(host, level, kept)}"
+                f"{to_copy(_renew_command(host, level, kept))}"
             )
 
     def hand_over(level: Level, new: SavedToken) -> None:
         print_token(new.token)
-        progress.done(f"renewed the {described(host, level, new)}; it is not saved")
+        progress.done(
+            f"renewed the {described(host, level, new)};"
+            f" {progress.new_token} is not saved"
+        )
 
     old = _OldToken(
         host=host,
@@ -293,7 +291,7 @@ def _renew_and_print(
         dead=(
             "the VCO does not accept the token in VCO_TOKEN: it has expired, was"
             " revoked, or was made on another VCO; make a new one with:\n"
-            f"  token create {shlex.quote(host)} --username USER --print\n"
+            f"{to_copy(f'token create {shlex.quote(host)} --username USER --print')}\n"
             "and with --operator if the user is an operator's"
         ),
         malformed="VCO_TOKEN is not a complete API token",
@@ -338,7 +336,7 @@ class _Expiring(NamedTuple):
 def _told_renewal(expiring: _Expiring, all_: Progress) -> int:
     """Renew one token and tell how that ended; its exit status.
 
-    When a signal ends it, *all_* gets what there is to tell.
+    When a signal or an unforeseen error ends it, *all_* gets what there is to tell.
     """
     progress = _new_progress()
     try:
@@ -347,7 +345,7 @@ def _told_renewal(expiring: _Expiring, all_: Progress) -> int:
             conclude(end.text)
         else:
             note(f"{expiring.named}:\n{end.text}")
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, Exception):
         all_.result = f"{expiring.named}:\n{progress.so_far}"
         raise
     all_.nothing = "no other token was renewed"

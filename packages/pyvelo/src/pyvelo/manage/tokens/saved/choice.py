@@ -6,6 +6,7 @@ from typing import Final, Literal, NamedTuple
 
 from pyvelo.manage.tokens.messages import printable, refusal
 from pyvelo.manage.tokens.saved.file import OwnedToken, SavedToken, TokenFile, VcoTokens
+from pyvelo.manage.tokens.saved.saving import CHANGED_MEANWHILE
 from pyvelo.manage.tokens.vco.levels import (
     EnterpriseLevel,
     Level,
@@ -152,4 +153,4 @@ def chosen_again(kept: VcoTokens, first: ChosenToken) -> ChosenToken:
     for one in saved_tokens(kept):
         if one.token is now:
             return one
-    raise refusal("the saved tokens changed meanwhile: run the command again")
+    raise refusal(CHANGED_MEANWHILE)

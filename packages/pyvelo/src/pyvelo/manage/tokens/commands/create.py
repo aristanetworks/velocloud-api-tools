@@ -119,7 +119,7 @@ async def _create(
             made = described(host, level, new)
             if file is None:
                 print_token(new.token)
-                progress.done(f"made a {made}; it is not saved")
+                progress.done(f"made a {made}; {progress.new_token} is not saved")
                 return
             place = Place(file, host, certificate)
             save_token(place, level, new, progress, result=f"saved a {made}")

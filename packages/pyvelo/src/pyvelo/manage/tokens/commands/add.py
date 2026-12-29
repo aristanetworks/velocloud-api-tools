@@ -91,7 +91,7 @@ async def _add(
             refuse_second(host, level, kept, replace=replace)
         entry = token_entry(level, token, details, lifetime_days=days_made_for(details))
         progress.unsaved = (
-            "the file keeps this token as it was saved before"
+            "this command did not change the file; the token still works"
             if again
             else "the token is not saved; it still works"
         )

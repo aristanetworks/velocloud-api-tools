@@ -9,7 +9,6 @@ from pyvelo.manage.tokens.commands.create import CreateOrder, create_token
 from pyvelo.manage.tokens.commands.list import list_tokens
 from pyvelo.manage.tokens.commands.renew import (
     RenewOrder,
-    refuse_unnamed,
     renew_expiring,
     renew_printed,
     renew_token,
@@ -234,7 +233,11 @@ def _run_renew(args: argparse.Namespace) -> int:
             refuse("--print renews the token in VCO_HOST and VCO_TOKEN: leave out HOST")
         return renew_printed(args.days, args.trust_certificate)
     if args.host is None:
-        return refuse_unnamed()
+        refuse(
+            "say which token to renew: a saved one with HOST and its level, those that"
+            " expire soon with --expiring, or the one in VCO_HOST and VCO_TOKEN with"
+            " --print"
+        )
     if args.level is None:
         refuse("the level is missing: operator, msp or enterprise")
     return renew_token(

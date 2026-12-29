@@ -4,6 +4,7 @@ import signal
 import stat
 import warnings
 from datetime import timedelta
+from typing import Final
 from uuid import UUID
 
 import pytest
@@ -17,8 +18,10 @@ from tls_support import (
 )
 from token_command_helpers import (
     ALL_LEVELS,
+    CHANGED,
     CLOSED,
     DEAD,
+    MISTAKE,
     NO_LONGER_THERE,
     NOT_REVOKED,
     OPERATOR_READ,
@@ -29,6 +32,7 @@ from token_command_helpers import (
     WRONG_ID,
     Commands,
     cannot_save,
+    edit_by_hand,
     fail_second_operator_read,
     folders_cannot_be_synced,
     interrupt,
@@ -38,6 +42,7 @@ from token_command_helpers import (
     one_of_two_saved,
     signers_of_revokes,
     stopped_in_the_save,
+    write_by_hand,
 )
 from token_vco import (
     EXPIRED,
@@ -54,6 +59,8 @@ from token_vco import (
     TokenVco,
     as_json,
 )
+
+FILE_LEFT: Final = "this command did not change the file; the token still works\n"
 
 
 def logins(commands: Commands) -> list[str]:
@@ -390,12 +397,8 @@ def test_an_added_token_that_cannot_be_saved_still_works(
     new = old if again else commands.vco.add_token("operator")
     commands.at[OPERATOR_READ] = lambda: monkeypatch.setattr(os, "fsync", cannot_save)
     ran = commands.add(new.value, "--replace")
-    kept = (
-        "the file keeps this token as it was saved before"
-        if again
-        else "the token is not saved; it still works"
-    )
-    told = f"{commands.path}: cannot be saved: No space left on device\n{kept}\n"
+    kept = FILE_LEFT if again else "the token is not saved; it still works\n"
+    told = f"{commands.path}: cannot be saved: No space left on device\n{kept}"
     assert ran == (1, "", told)
     assert not [one for one in commands.vco.methods if "revoke" in one]
     assert commands.path.read_bytes() == before
@@ -672,3 +675,51 @@ def test_ctrl_c_during_the_revoke_of_add_tells_what_was_saved(
     entry = commands.entry("operator")
     assert entry is not None
     assert entry.token.get_secret_value() == new.value
+
+
+def test_an_entry_added_by_hand_during_add_is_kept(commands: Commands) -> None:
+    _ = commands.save_old("operator")
+    new = commands.vco.add_token("operator")
+    _ = edit_by_hand(commands, OPERATOR_READ, lambda: commands.save_old("msp"))
+    assert commands.add(new.value, "--replace").status == 0
+    assert commands.entry("msp") is not None
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == new.value
+
+
+def test_add_does_not_overwrite_an_entry_changed_by_hand(commands: Commands) -> None:
+    old = commands.save_old("operator")
+    new = commands.vco.add_token("operator")
+    changed = edit_by_hand(
+        commands, OPERATOR_READ, lambda: commands.save_old("operator")
+    )
+    by_hand = commands.new
+    ran = commands.add(new.value, "--replace")
+    assert ran == (1, "", CHANGED + "the token is not saved; it still works\n")
+    assert commands.path.read_text(encoding="utf-8") == changed
+    assert commands.live == [old, new, by_hand]
+
+
+def test_a_mistake_made_by_hand_during_add_ends_it_like_a_failed_save(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("operator")
+    new = commands.vco.add_token("operator")
+    commands.at[OPERATOR_READ] = lambda: write_by_hand(commands, MISTAKE)
+    ran = commands.add(new.value, "--replace")
+    assert ran[:2] == (1, "")
+    assert ran.err.startswith(f"{commands.path}: ")
+    assert ran.err.endswith("\n" + "the token is not saved; it still works\n")
+    assert commands.path.read_text(encoding="utf-8") == MISTAKE
+    assert commands.live == [old, new]
+
+
+def test_adding_the_saved_token_again_does_not_overwrite_a_change_by_hand(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("operator")
+    at = OPERATOR_READ
+    changed = edit_by_hand(commands, at, lambda: commands.save_old("operator"))
+    assert commands.add(old.value) == (1, "", CHANGED + FILE_LEFT)
+    assert commands.path.read_text(encoding="utf-8") == changed

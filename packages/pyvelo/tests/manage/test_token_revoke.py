@@ -33,6 +33,7 @@ from token_command_helpers import (
     signers_of_revokes,
     stopped_in_the_save,
     when_the_lock_is_waited_for,
+    write_by_hand,
 )
 from token_vco import (
     LEVELS,
@@ -283,7 +284,7 @@ def test_a_file_with_a_mistake_after_the_revoke_is_left_alone(
     _ = commands.save_old("operator")
     odd = "vcos: [hidden-word]\n"
     commands.secrets.append("hidden-word")
-    commands.at[REVOKE] = lambda: _write(commands, odd)
+    commands.at[REVOKE] = lambda: write_by_hand(commands, odd)
     ran = commands.revoke("operator")
     assert ran[::2] == (5, "")
     assert ran.out.startswith(f"{commands.path}: ")
@@ -291,16 +292,12 @@ def test_a_file_with_a_mistake_after_the_revoke_is_left_alone(
     assert commands.path.read_text(encoding="utf-8") == odd
 
 
-def _write(commands: Commands, text: str) -> None:
-    _ = commands.path.write_text(text, encoding="utf-8")
-
-
 def test_an_entry_that_is_another_token_by_now_stays(commands: Commands) -> None:
     old = commands.save_old("operator")
     before = commands.path.read_text(encoding="utf-8")
     new = commands.vco.add_token("operator")
     changed = before.replace(old.value, new.value)
-    commands.at[REVOKE] = lambda: _write(commands, changed)
+    commands.at[REVOKE] = lambda: write_by_hand(commands, changed)
     assert commands.revoke("operator") == (0, revoked(commands), "")
     assert commands.path.read_text(encoding="utf-8") == changed
     assert commands.live == [new]

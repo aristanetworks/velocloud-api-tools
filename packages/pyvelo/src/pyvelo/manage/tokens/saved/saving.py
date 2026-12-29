@@ -1,7 +1,9 @@
 """How the commands that save a token save it, end the old one, and tell how it went."""
 
 from collections.abc import Callable
-from typing import NamedTuple
+from typing import Final, NamedTuple
+
+from pydantic import SecretStr
 
 from pyvelo.manage.exit_codes import NOT_DONE
 from pyvelo.manage.tokens.endings import Progress
@@ -20,6 +22,8 @@ from pyvelo.manage.tokens.vco.levels import (
     who_has,
     with_token,
 )
+
+CHANGED_MEANWHILE: Final = "the saved tokens changed meanwhile: run the command again"
 
 
 def tell_waiting() -> None:
@@ -64,10 +68,19 @@ def save_token(
 ) -> None:
     """Save *token* at *level*; the old one is then left to revoke.
 
-    *result* is told once the file has *token*. Raises `CommandEndedError` when the save
-    failed: with `NOT_DONE` if the file has *token* all the same.
+    *result* is told once the file has *token*. Raises `CommandEndedError` when somebody
+    changed the token at *level* since *place* was opened, and when the save failed:
+    with `NOT_DONE` if the file has *token* all the same.
     """
     file, host, certificate = place
+    seen = _value_at(place, level)
+    try:
+        # An editor heeds no lock, and the answers of the VCO can take a while.
+        file.read_again()
+    except TokenFileError as error:
+        raise CommandEndedError(1, str(error)) from error
+    if _value_at(place, level) != seen:
+        raise CommandEndedError(1, CHANGED_MEANWHILE)
     kept = with_token(file.tokens.kept_for(host), level, token)
     save_kept(
         file,
@@ -76,6 +89,11 @@ def save_token(
         done=lambda: progress.done(result),
         unknown=lambda: progress.may_be_saved(file.path, token),
     )
+
+
+def _value_at(place: Place, level: Level) -> SecretStr | None:
+    saved = saved_token(place.file.tokens.kept_for(place.host), level)
+    return None if saved is None else saved.token
 
 
 def save_kept(

@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import threading
+import traceback
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
@@ -130,6 +131,13 @@ class Commands:
         out, err = self._capsys.readouterr()
         self.shown += [out, err]
         return Ran(status, out, err)
+
+    def run_into(self, error: type[Exception], *words: str) -> tuple[str, str]:
+        with pytest.raises(error) as raised:
+            _ = main(["token", *words])
+        shown = self._capsys.readouterr()
+        self.shown += [*shown, *traceback.format_exception(raised.value)]
+        return shown.out, shown.err
 
     def create(
         self, *words: str, level: LevelName = "operator", trust: str | None = None
@@ -283,6 +291,27 @@ def save_other_msp(commands: Commands, name: str) -> Token:
     other = kept.msps[MSP_ID].model_copy(update=changes)
     commands.keep(kept.with_owned("msps", OTHER_ID, other))
     return token
+
+
+CHANGED: Final = "the saved tokens changed meanwhile: run the command again\n"
+MISTAKE: Final = "vcos: [hidden-word]\n"
+
+
+def write_by_hand(commands: Commands, text: str) -> None:
+    commands.path.write_text(text, encoding="utf-8")
+
+
+def edit_by_hand(commands: Commands, at: str, change: Callable[[], object]) -> str:
+    before = commands.path.read_text(encoding="utf-8")
+    change()
+    after = commands.path.read_text(encoding="utf-8")
+    write_by_hand(commands, before)
+    commands.at[at] = lambda: write_by_hand(commands, after)
+    return after
+
+
+def not_saved(name: str) -> str:
+    return f'; the new token "{name}" is not saved\n'
 
 
 def interrupt() -> None:

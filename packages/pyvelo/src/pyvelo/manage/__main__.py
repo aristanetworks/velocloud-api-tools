@@ -13,7 +13,7 @@ from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.adopt import adopt
-from pyvelo.manage.command_line import CommandParser
+from pyvelo.manage.command_line import PROGRAM, CommandParser
 from pyvelo.manage.compliance import observed_compliance, render_compliance
 from pyvelo.manage.drift_report import drift_lines, role_lines, unread_lines
 from pyvelo.manage.exit_codes import HELD, NOT_DONE, REFUSED
@@ -74,7 +74,7 @@ def _named(args: argparse.Namespace) -> _Named:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m pyvelo.manage")
+    parser = argparse.ArgumentParser(prog=PROGRAM)
     commands = parser.add_subparsers(
         dest="command", required=True, parser_class=CommandParser
     )

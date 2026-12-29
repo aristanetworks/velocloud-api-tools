@@ -41,8 +41,6 @@ class Progress:
     """The old token once it does not work any more."""
     ended_before: bool = False
     """Whether that was so before the command."""
-    tells_ended: bool = True
-    """Whether there is a line about an old token that does not work any more."""
     not_revoked: str | None = None
     """Why the revoke of the token that is left failed, if it was tried."""
 
@@ -53,10 +51,14 @@ class Progress:
             until = f", valid until {self.replaced.expires.date()}"
             old = _old(self.replaced, until)
             lines.append(f"{old} may still work: {self.by_hand()}")
-        if self.ended is not None and self.tells_ended:
-            how = "did not work any more" if self.ended_before else "was revoked"
-            lines.append(f"{_old(self.ended)} {how}")
+        if self.ended is not None:
+            lines += self.about_ended(self.ended)
         return lines
+
+    def about_ended(self, old: SavedToken) -> list[str]:
+        """What there is to tell about the *old* token, which does not work any more."""
+        how = "did not work any more" if self.ended_before else "was revoked"
+        return [f"{_old(old)} {how}"]
 
     @property
     def so_far(self) -> str:
@@ -97,7 +99,7 @@ class Progress:
 
     @property
     def something_left(self) -> bool:
-        """Whether a token is left that the user has to revoke."""
+        """Whether a token is left that the user has to see to."""
         return self.replaced is not None
 
 
@@ -115,7 +117,8 @@ def carried_out(
 ) -> int:
     """Do *work*, which keeps *progress*, and tell how it ended; the exit status.
 
-    With *only_notes* nothing is told on standard output.
+    With *only_notes* nothing is told on standard output. An error that no command
+    foresees is raised, after what there is to tell.
     """
     with ending_like_ctrl_c() as came:
         try:
@@ -126,6 +129,9 @@ def carried_out(
         except KeyboardInterrupt:
             note(f"stopped: {progress.so_far}\n")
             return STOPPED + (came[0] if came else signal.SIGINT)
+        except Exception:
+            note(f"{progress.so_far}\n")
+            raise
         return end.status
 
 

@@ -3,7 +3,10 @@
 import argparse
 import re
 from collections.abc import Sequence
-from typing import NoReturn, override
+from typing import Final, NoReturn, override
+
+PROGRAM: Final = "python -m pyvelo.manage"
+"""How the command line is started, for its usage and for commands to copy."""
 
 
 class CommandParser(argparse.ArgumentParser):

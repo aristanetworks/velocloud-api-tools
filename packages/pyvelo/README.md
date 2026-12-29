@@ -102,13 +102,25 @@ python -m pyvelo.manage token revoke vco.example.net enterprise "Example Bakery"
   exit "$status"
   ```
 
-  `create --print` makes the first one.
+  `create --print` makes the first one. `--print` saves nothing, the certificate
+  included, so one that is not trusted needs `--trust-certificate` on every run.
 
-The exit status is 0 when all is done, 1 when something failed, 2 for a wrong
-argument, 3 when the command was refused and nothing changed, and 5 when a token is
-left that you must revoke yourself, or when `--expiring` renewed only some. A command
-that is stopped with Ctrl-C or SIGTERM first revokes a token that it made and did not
-save, and names what is left.
+  Never run two renewals of one secret at the same time: each job would make a token,
+  and the store keeps only one of them.
+
+The exit status is
+
+- 0 when all is done;
+- 1 when something failed;
+- 2 for a wrong argument, or one that is missing;
+- 3 when the command was refused and nothing changed;
+- 5 when something is left for you to do, and the message says what: a token to
+  revoke, a token that does not work any more and could not be taken out of the file,
+  tokens that `--expiring` could not renew beside those that it did, or an old token
+  that somebody else ended during its renewal;
+- 128 plus the signal's number when the command was stopped: 130 for Ctrl-C, 143 for
+  SIGTERM. It first revokes a token that it made and did not save, and names what is
+  left.
 
 ## Resolvers
 

@@ -57,51 +57,63 @@ class TokenOrder:
     """What is told when the VCO refuses to make it."""
 
 
-@dataclass(slots=True)
-class _NewToken:
-    name: str
-    id_: int | None = None
-    """None as long as the VCO has not told it."""
-
-
 @dataclass
 class CreationProgress(Progress):
     """What a creation did so far."""
 
-    revoked: str | None = None
-    """The name of a new token that was revoked again."""
-    unused: _NewToken | None = None
-    """A new token that may be in the VCO and is not in the user's hands."""
+    renews: bool = False
+    """Whether the old token makes the new one, so that it worked at the start."""
+    name: str = ""
+    """The name of the new token; empty until the VCO is asked to make it."""
+    token_id: int | None = None
+    """Its ID; None as long as the VCO has not told it."""
+    unused: bool = False
+    """Whether it may be in the VCO and is not in the user's hands."""
+    revoked: bool = False
+    """Whether it was revoked again."""
 
     @override
     def done(self, result: str) -> None:
-        self.unused = None
+        self.unused = False
         super().done(result)
 
     @override
     def lines(self) -> list[str]:
         lines: list[str] = []
-        if self.revoked is not None:
+        if self.revoked:
             lines.append(f"{self.new_token} was revoked")
-        if self.unused is not None:
+        if self.unused:
             lines.append(
                 f"{self.new_token} may be in the VCO, and is not saved:"
                 f" {self.by_hand()}"
             )
         return [*lines, *super().lines()]
 
+    @override
+    def about_ended(self, old: SavedToken) -> list[str]:
+        if not self.renews:
+            return super().about_ended(old)
+        if not self.ended_before:
+            return []
+        told = (
+            "the old token stopped working during the renewal: if another command"
+            " renewed it too, the VCO has a second new token beside"
+            f' "{printable(self.name)}"; look for it in the VCO\'s web interface'
+        )
+        return [told]
+
     @property
     @override
     def new_token(self) -> str:
-        name = self.revoked if self.unused is None else self.unused.name
-        return (
-            super().new_token if name is None else f'the new token "{printable(name)}"'
-        )
+        if not self.name:
+            return super().new_token
+        return f'the new token "{printable(self.name)}"'
 
     @property
     @override
     def something_left(self) -> bool:
-        return self.unused is not None or super().something_left
+        ended_by_another = self.renews and self.ended_before
+        return self.unused or ended_by_another or super().something_left
 
 
 @final
@@ -130,11 +142,11 @@ class TokenMaker:
         *hand_over* calls `Progress.done` once the token is in the user's hands. A token
         that did not get there is revoked with *sender*.
         """
-        new = _NewToken(self._order.name or _default_name())
-        self._progress.unused = new
+        name = self._progress.name = self._order.name or _default_name()
+        self._progress.unused = True
         stopping = False
         try:
-            token_id = await seen_through(self._made(sender, new))
+            token_id = await seen_through(self._made(sender, name))
             hand_over(await self._fetched(sender, token_id))
         except asyncio.CancelledError:
             stopping = True
@@ -152,35 +164,42 @@ class TokenMaker:
                 end_old(self._host, level, old, self._progress, verify=self._verify)
             )
 
-    async def _made(self, sender: Sender, new: _NewToken) -> int:
-        """The new token's ID, which *new* keeps too, for when Ctrl-C ends the wait."""
+    async def _made(self, sender: Sender, name: str) -> int:
+        """The new token's ID, kept as progress too, for when Ctrl-C ends the wait."""
         try:
             lifetime = timedelta(days=self._order.days) // timedelta(milliseconds=1)
-            request = CreateApiToken(name=new.name, lifetime_ms=lifetime)
+            request = CreateApiToken(name=name, lifetime_ms=lifetime)
             created = await level_calls(self._order.level).create(sender, request)
-            new.id_ = created.id_
         except VcoOperationError as error:
-            self._progress.unused = None
+            self._progress.unused = False
             raise refusal(self._order.refused(error)) from error
-        return new.id_
+        self._progress.token_id = created.id_
+        return created.id_
 
     async def _fetched(self, sender: Sender, token_id: int) -> SavedToken:
         try:
             request = ApiTokenId(id_=token_id)
             fetched = await level_calls(self._order.level).download(sender, request)
-            return await self._checked(fetched.token)
+            return await self._checked(fetched.token, token_id)
         except VCO_FAILURES as error:
             raise CommandEndedError(
                 1, f"the new token cannot be used: {told(error)}"
             ) from error
 
-    async def _checked(self, token: SecretStr) -> SavedToken:
-        """The new token as the file keeps it, once the VCO has answered to it."""
+    async def _checked(self, token: SecretStr, token_id: int) -> SavedToken:
+        """The new token as the file keeps it, once the VCO has answered to it.
+
+        Refuses any other than the one with *token_id*, such as the old one.
+        """
         order = self._order
         async with signed_in(
             self._host, token, verify=self._verify, read_only=True
         ) as sender:
             details = await sender.details()
+        if details.token_id != token_id:
+            raise CommandEndedError(
+                1, "the new token cannot be used: the VCO handed out another one"
+            )
         if not is_login_of(order.level, details.owner, order.username):
             raise CommandEndedError(
                 1,
@@ -190,14 +209,14 @@ class TokenMaker:
         return token_entry(order.level, token, details, lifetime_days=order.days)
 
     async def _take_back_unused(self, sender: Sender) -> None:
-        new = self._progress.unused
-        if new is None or new.id_ is None:
+        token_id = self._progress.token_id
+        if not self._progress.unused or token_id is None:
             return
-        revocation = await revoked(sender, self._order.level, new.id_)
+        revocation = await revoked(sender, self._order.level, token_id)
         self._progress.not_revoked = revocation.failure
         if self._progress.not_revoked is None:
-            self._progress.unused = None
-            self._progress.revoked = new.name
+            self._progress.unused = False
+            self._progress.revoked = True
 
     async def _in_time(self, revoke: Coroutine[object, object, None]) -> None:
         try:
