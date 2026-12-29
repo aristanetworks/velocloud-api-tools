@@ -35,6 +35,7 @@ from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import Write, is_held_key
 
 _RENAMED: Final = RENAMED_FROM[0]
+_PARTLY_LEFT: Final = "part of it would stay without the rest: it would have {}"
 
 
 class UnfitValue(PutError):  # noqa: N818 (a refusal, not a failure)
@@ -55,9 +56,16 @@ class UnfitValue(PutError):  # noqa: N818 (a refusal, not a failure)
 
 @contextmanager
 def _checking(model: type[BaseModel], at: FieldPath) -> Generator[None]:
-    """Raise what Pydantic refuses of the value at *at* in *model* as `UnfitValue`."""
+    """Raise what is refused of the value at *at* in *model*, by its path there.
+
+    A value rebuilt from leaves is refused by its path in the model that holds it.
+    """
     try:
         yield
+    except UnfitValue as error:
+        raise UnfitValue(
+            tuple(((*at[:-1], *path), why) for path, why in error.problems)
+        ) from error
     except ValidationError as error:
         raise UnfitValue(
             tuple(
@@ -244,7 +252,7 @@ def _built(
         case Tagged(key=key):
             member = tagged_member(core, key, leaves.get((*path, key)))
             if member is None:
-                raise PutError(f"{render_path(path)} holds no {key} to tell its kind")
+                raise UnfitValue(((path, _PARTLY_LEFT.format(f"no {key}")),))
             built = _model(member, path, leaves)
         case KeyedMap():
             keys = dict.fromkeys(p[depth] for p in leaves if len(p) > depth)
@@ -264,9 +272,9 @@ def _built(
         case Set():
             built = [p[depth] for p in leaves if len(p) == depth + 1]
         case Ordered():
-            order = leaves[path]
+            order = leaves.get(path)
             if not is_list(order):
-                raise PutError(f"{render_path(path)} holds no order")
+                raise UnfitValue(((path, _PARTLY_LEFT.format("no order")),))
             built = [leaves[(*path, str(key))] for key in order]
         case _:
             built = leaves[path]

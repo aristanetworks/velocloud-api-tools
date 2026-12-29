@@ -6,9 +6,9 @@ left = a field changed in the VCO that the run neither settles nor writes.
 
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
+from typing import NamedTuple
 
 from pyvelo.manage.bindings.base import Names
-from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.compare import OUTSIDE, FieldChange, ResourceComparison
 from pyvelo.manage.execute_context import Context, comparison_of, new_resources
 from pyvelo.manage.flatten import (
@@ -18,11 +18,12 @@ from pyvelo.manage.flatten import (
     render_path,
     starts_with,
 )
-from pyvelo.manage.model import Edge, Resource, ResourceKey
+from pyvelo.manage.model import RESOURCES, Edge, Resource, ResourceKey
 from pyvelo.manage.model.common import FieldProblem
+from pyvelo.manage.model_path import known_steps
 from pyvelo.manage.operations.change import AssignProfile
 from pyvelo.manage.overlay import UnfitValue, written
-from pyvelo.manage.ownership import Kind
+from pyvelo.manage.ownership import KeyedMap, Kind
 from pyvelo.manage.read import Observation, read_resource
 from pyvelo.manage.safety import ScheduleRefused
 from pyvelo.manage.steps import Call, Step, Write
@@ -54,13 +55,11 @@ def _after(step: Write, reading: Observation, value: Resource) -> Observation:
 def _refreshed(change: FieldPath) -> tuple[FieldPath, ...]:
     """What the VCO may rewrite on an edge when its profile's field *change* does."""
     match change:
-        case ("models", *_):
-            own: FieldPath = ("interfaces", *change[3:4])
-        case ("vlans", *_):
-            own = change[:2]
+        case ("models", _, "interfaces", port, *_):
+            inherited: FieldPath = ("interfaces", port)
         case _:
-            return ()
-    return own, ("overrides", *own)
+            inherited = change
+    return unit_of("Edge", inherited) or ()
 
 
 def _profile_paths(
@@ -70,29 +69,48 @@ def _profile_paths(
     return refreshed.get(resource.profile, ()) if isinstance(resource, Edge) else ()
 
 
-def _left(kind: Kind, at: FieldPath, plan: ResourceComparison) -> list[FieldChange]:
-    """The fields of *plan* left that *at* does not fit: itself, else those near it."""
+class _Left(NamedTuple):
+    changes: list[FieldChange]
+    """Each field left that may be why a value is not valid."""
+    certain: bool
+    """Whether they are why, not only near it."""
+
+
+def _left(kind: Kind, at: FieldPath, plan: ResourceComparison) -> _Left:
+    """The fields of *plan* left that *at* does not fit: at it, else near it."""
     left = [c for c in plan.changes if c.outcome in OUTSIDE]
+    if found := [c for c in left if overlaps(c.path, at)]:
+        steps = known_steps(RESOURCES[kind], at)
+        is_map = len(steps) == len(at) > 0 and isinstance(steps[-1].shape, KeyedMap)
+        return _Left(found, certain=not is_map)
     unit = unit_of(kind, at)
-    near = [c for c in left if unit is None or unit.covers(c.path)]
-    return [c for c in left if overlaps(c.path, at)] or near or left
+    near = [c for c in left if unit is not None and unit.covers(c.path)]
+    return _Left(near or left, certain=len(near) == 1)
+
+
+def _why_left(left: _Left) -> str:
+    if not left.changes:
+        return ""
+    fields = ", ".join(
+        f"{render_path(c.path)} (files {render_bare(c.desired)},"
+        f" VCO {render_bare(c.observed)})"
+        for c in left.changes
+    )
+    if left.certain:
+        return (
+            f", because it keeps what was changed in the VCO: {fields}; roll that back"
+            " too, or make the files state what the VCO holds"
+        )
+    return f"; one or more of these changes made in the VCO may be the cause: {fields}"
 
 
 def _told(key: ResourceKey, problem: FieldProblem, context: Context) -> str:
     at, why = problem
     comparison = comparison_of(context, key)
-    fields = ", ".join(
-        f"{render_path(c.path)} (files {render_bare(c.desired)},"
-        f" VCO {render_bare(c.observed)})"
-        for c in (_left(key.kind, at, comparison) if comparison is not None else ())
-    )
-    kept = (
-        f", because it keeps what was changed in the VCO: {fields}; roll that back too,"
-        " or make the files state what the VCO holds"
-    )
+    cause = "" if comparison is None else _why_left(_left(key.kind, at, comparison))
     return (
         f"{key.label} {render_path(at)}: the run would leave a value that is not valid"
-        f" ({why}){kept if fields else ''}"
+        f" ({why}){cause}"
     )
 
 
@@ -125,8 +143,6 @@ def _problems(steps: Sequence[Step], context: Context) -> Iterator[str]:
                 for problem in error.problems
                 if not any(overlaps(problem[0], path) for path in may_change)
             )
-        except PutError:
-            unknown.add(key)
         else:
             readings[key] = _after(step, reading, value)
 
