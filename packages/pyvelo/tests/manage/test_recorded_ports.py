@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Final, NamedTuple
 
 import pytest
+import yaml
 from drift_helpers import adopted, adopted_converge, rolled
 from earlier_state import record_without_port_settings
 from execute_helpers import (
@@ -219,6 +220,23 @@ async def test_a_port_recorded_earlier_that_is_lan_in_the_vco_alone_is_refused(
         await adopted(made.fake, docs, folder, made.state, named), Adopted
     )
     assert await adopted_converge(made.fake, folder, made.state)
+
+
+@pytest.mark.parametrize("overlay", ["AUTO_DISCOVERED", "USER_DEFINED"])
+async def test_adopting_a_port_whose_file_changed_side_states_no_setting_of_that_side(
+    tmp_path: Path, overlay: str
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    override_ge3(made)["wanOverlay"] = overlay
+    edit(made.folder, SPOKE_2_FILE, "GE3: {mode: wan", "GE3: {mode: lan")
+    named = Named(SPOKE_2, OVERRIDE_GE3)
+    documents = load(made.folder)
+    result = await adopted(made.fake, documents, made.folder, made.state, named)
+    assert isinstance(result, Adopted)
+    file = yaml.safe_load((made.folder / SPOKE_2_FILE).read_text())
+    port = file["overrides"]["interfaces"]["GE3"]
+    assert port["mode"] == "wan"
+    assert "segment" not in port
 
 
 async def test_an_edit_beside_a_port_recorded_earlier_is_written_alone(

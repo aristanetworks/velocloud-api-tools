@@ -1,7 +1,7 @@
 """A configuration profile: segments, VLANs, per-model interfaces and rules."""
 
 from collections.abc import Collection, Mapping
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal, Self, get_args
 
 from pydantic import (
     BaseModel,
@@ -44,7 +44,7 @@ from pyvelo.manage.model.rule_match import Endpoint, GroupRef, RuleMatch
 from pyvelo.manage.model.vlan import Vlan
 from pyvelo.manage.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
-from pyvelo.wire.routed_rows import PortAddressing, WanOverlay
+from pyvelo.wire.routed_rows import PortAddressing, PortRole, WanOverlay
 
 __all__ = [
     "Access",
@@ -156,6 +156,7 @@ class Routed(UserModel):
     """A note about the port."""
 
 
+# The sides are bases so that a dump and the schema start with mode and overlay.
 class _WanSide(UserModel):
     mode: Literal["wan"]
     """A routed port for an internet or private WAN link."""
@@ -192,7 +193,7 @@ class RoutedLan(Routed, _LanSide):
     """Whether underlay traffic is counted."""
 
 
-type RoutedPort = RoutedWan | RoutedLan
+RoutedPort = RoutedWan | RoutedLan
 
 
 class Disabled(UserModel):
@@ -203,11 +204,11 @@ class Disabled(UserModel):
 
 
 type Interface = Annotated[
-    Access | Trunk | RoutedWan | RoutedLan | Disabled, Field(discriminator="mode")
+    Access | Trunk | RoutedPort | Disabled, Field(discriminator="mode")
 ]
 
 SWITCHED_MODES: Final = ("access", "trunk")
-ROUTED_MODES: Final = ("wan", "lan")
+ROUTED_MODES: Final = get_args(PortRole.__value__)
 _MODES: Final[dict[PortMode, tuple[str, ...]]] = {
     "SWITCHED": SWITCHED_MODES,
     "ROUTED": ROUTED_MODES,

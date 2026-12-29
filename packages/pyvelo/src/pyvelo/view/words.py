@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.view.answer import shown_name
+from pyvelo.wire.routed_rows import PortRole
 
 _MODE: Final = "mode"
 
@@ -56,7 +57,7 @@ def _defaults(kind: type[BaseModel], *, without: Collection[str] = ()) -> str:
 
 
 def usual(
-    kind: type[BaseModel], by_side: Mapping[str, type[BaseModel]] | None = None
+    kind: type[BaseModel], by_side: Mapping[PortRole, type[BaseModel]] | None = None
 ) -> str:
     """The defaults `words` leaves out for a *kind*, then what each side adds."""
     added = "".join(

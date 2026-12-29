@@ -131,7 +131,7 @@ def _taken(use: _Use, profile: ProfileAfter) -> Iterator[tuple[FieldPath, str]]:
 def made_switched(profile: ProfileAfter) -> Iterator[PortRow]:
     """Each stored routed port that the run makes switched on *profile*."""
     for row in _port_rows(profile.wire):
-        if profile.is_switched(row.family, row.port):
+        if profile.makes_switched(row):
             yield row
 
 

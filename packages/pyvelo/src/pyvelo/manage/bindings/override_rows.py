@@ -34,7 +34,7 @@ from pyvelo.manage.bindings.interface_rows import (
     TYPICAL_ADDRESSING,
     WAN_SEGMENT_ID,
     WIRE_ADDRESSING,
-    read_port,
+    read_routed_port,
     set_setting,
     wire_overlay,
     wire_settings,
@@ -243,7 +243,7 @@ def read_override(
     if isinstance(own, Unrepresentable):
         return own
     address, gateway = own.address, own.gateway
-    port = read_port(
+    port = read_routed_port(
         label,
         meant,
         segments,

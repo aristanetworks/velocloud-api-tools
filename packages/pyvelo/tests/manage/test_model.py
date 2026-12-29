@@ -261,8 +261,8 @@ def test_a_port_takes_the_usual_settings_of_its_side(
 @pytest.mark.parametrize(("model", "own"), [(PORT, {}), (OVERRIDE, ADDRESSED)])
 @pytest.mark.parametrize(("port", "usual"), [(LAN_PORT, False), (WAN_PORT, True)])
 @pytest.mark.parametrize("setting", SIDE_SETTINGS)
-def test_a_dump_without_defaults_states_only_what_differs_from_its_side(
-    model: TypeAdapter[Any],
+def test_a_dump_without_defaults_states_only_what_differs_from_its_side[Port](
+    model: TypeAdapter[Port],
     own: dict[str, Json],
     port: dict[str, Json],
     setting: str,

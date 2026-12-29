@@ -278,7 +278,7 @@ def _addressing(label: str, row: Mapping[str, Json]) -> Read[PortAddressing]:
     return kind
 
 
-def _side(label: str, row: Mapping[str, Json]) -> Read[PortOverlay]:
+def _port_overlay(label: str, row: Mapping[str, Json]) -> Read[PortOverlay]:
     side = PORT_OVERLAYS.get(row.get("wanOverlay"))
     if side is None:
         shown = render_value(row.get("wanOverlay", ABSENT))
@@ -286,7 +286,7 @@ def _side(label: str, row: Mapping[str, Json]) -> Read[PortOverlay]:
     return side
 
 
-def read_port[P: Routed](
+def read_routed_port[P: Routed](
     label: str,
     meant: Mapping[str, Json],
     segments: Mapping[int, str],
@@ -301,7 +301,7 @@ def read_port[P: Routed](
     addressing = _addressing(label, meant)
     if isinstance(addressing, Unrepresentable):
         return addressing
-    side = _side(label, meant)
+    side = _port_overlay(label, meant)
     if isinstance(side, Unrepresentable):
         return side
     segment_id = whole(meant.get("segmentId"))
@@ -324,7 +324,7 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     row = typed(label, meant, _Routed)
     if isinstance(row, Unrepresentable):
         return row
-    side = _side(label, meant)
+    side = _port_overlay(label, meant)
     if isinstance(side, Unrepresentable):
         return side
     if problem := (
@@ -333,7 +333,7 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
         or expect(f"{label} addressing", row["addressing"], TYPICAL_ADDRESSING)
     ):
         return problem
-    return read_port(
+    return read_routed_port(
         label,
         meant,
         at.segments,

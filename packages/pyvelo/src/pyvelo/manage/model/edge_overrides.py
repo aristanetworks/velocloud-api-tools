@@ -85,10 +85,10 @@ class RoutedLanOverride(RoutedOverride, RoutedLan):
     """A routed LAN port the Edge takes over from its profile, stated whole."""
 
 
-type AnyRoutedOverride = RoutedWanOverride | RoutedLanOverride
+AnyRoutedOverride = RoutedWanOverride | RoutedLanOverride
 SwitchedOverride = Access | Trunk | Disabled
 type PortOverride = Annotated[
-    RoutedWanOverride | RoutedLanOverride | SwitchedOverride,
+    AnyRoutedOverride | SwitchedOverride,
     Field(discriminator=_MODE),
     Tagged(_MODE),
 ]

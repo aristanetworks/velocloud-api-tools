@@ -85,6 +85,13 @@ class ProfileAfter:
             row.family, row.port
         )
 
+    def makes_switched(self, row: PortRow) -> bool:
+        """Whether the run writes *row*'s port as a switched port."""
+        return (
+            self._changes_ports(row.family)
+            and self._written_mode(row.family, row.port) in SWITCHED_MODES
+        )
+
     def is_switched(self, family: str, port: str) -> bool:
         """Whether *port* of *family* is stored as switched after the run.
 

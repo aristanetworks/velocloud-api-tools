@@ -9,7 +9,7 @@ from typing import Final, Literal, NamedTuple, get_args
 
 from pyvelo.core.json import Json
 
-type PortRole = Literal["lan", "wan"]
+type PortRole = Literal["wan", "lan"]
 type WanOverlay = Literal["auto_detected", "user_defined"]
 type PortAddressing = Literal["dhcp", "static"]
 
