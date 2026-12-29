@@ -631,6 +631,35 @@ def test_saved_default_rules_read_as_seeded() -> None:
     }
 
 
+def with_ipv6_match(destination: str) -> Change:
+    def change(segment: Any) -> None:
+        for row in segment["defaults"]:
+            row["match"] |= {
+                "ipVersion": "IPv4v6",
+                "sipV6": "any",
+                "dipV6": destination,
+            }
+
+    return change
+
+
+@pytest.mark.parametrize("step", ["29-seeded-rules-saved", "30-default-rules-saved"])
+def test_default_rules_that_state_any_ipv6_address_read_the_same(step: str) -> None:
+    stated = changed(step, "QOS", with_ipv6_match("any"))
+    assert defaults(stated) == defaults(profile_at(step))
+
+
+def test_a_default_rule_for_one_ipv6_address_holds_the_default_rules() -> None:
+    assert DEFAULT_RULE_ACTIONS.get(
+        *changed("30-default-rules-saved", "QOS", with_ipv6_match("2001:db8::1"))
+    ) == {
+        GLOBAL_SEGMENT: Unrepresentable(
+            "default rule 'Default-Internet-UDP' match:"
+            ' dipV6 is "2001:db8::1", not "any"'
+        )
+    }
+
+
 def test_a_default_rule_with_another_match_holds_the_default_rules() -> None:
     assert DEFAULT_RULE_ACTIONS.get(
         *changed("30-default-rules-saved", "QOS", unreadable_default_rule)

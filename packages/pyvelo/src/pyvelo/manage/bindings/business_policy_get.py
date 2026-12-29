@@ -87,6 +87,10 @@ DEFAULT_MATCH: Final[dict[str, Json]] = {
     "dsm": ANY_HOST,
     "ssm": ANY_HOST,
 }
+_DEFAULT_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
+    "ipVersion": "IPv4v6",
+    **ANY_IPV6,
+}
 DEFAULT_PROTOCOLS: Final[dict[DefaultRuleName, int]] = {
     "Default-Internet-UDP": 17,
     "Default-Internet-Other": -1,
@@ -205,8 +209,8 @@ def read_default(
     scope = DEFAULT_SCOPES[name]
     if problem := (
         unknown_key(label, row, RULE_KEYS)
-        or unknown_key(f"{label} match", match, fixed, ("ipVersion",))
-        or expect(f"{label} match", match, fixed, {"ipVersion": "IPv4v6"})
+        or unknown_key(f"{label} match", match, fixed, _DEFAULT_MATCH_IF_PRESENT)
+        or expect(f"{label} match", match, fixed, _DEFAULT_MATCH_IF_PRESENT)
         or unknown_key(
             f"{label} action",
             wire_action,
