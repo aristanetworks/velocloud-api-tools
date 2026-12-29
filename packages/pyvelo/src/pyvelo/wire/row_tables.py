@@ -3,7 +3,7 @@
 Legend:
 - meaning: what a row says about a key once absent and null keys hold what the VCO
   UI shows for them, and keys without effect hold that too.
-- idle: a stored value that has no effect while another key has a given meaning.
+- idle: a stored value that has no effect while other keys have given meanings.
 """
 
 from collections.abc import Mapping, Sequence
@@ -38,7 +38,7 @@ UNCHECKED: Final = Unchecked.UNCHECKED
 
 
 class Idle(NamedTuple):
-    """A key has no effect while *path* means *value*."""
+    """A condition for a key to have no effect: *path* means *value*."""
 
     path: tuple[str, ...]
     value: Json
@@ -52,7 +52,8 @@ class Key(NamedTuple):
     """What an absent or null key means."""
     reads: Json | Modeled | Unchecked
     """The one value pyvelo reads, any other making the row unreadable; or a marker."""
-    idle: Idle | None = None
+    idle: tuple[Idle, ...] = ()
+    """The conditions that together leave the key without effect; none, never."""
 
 
 BLOCK_OFF: Final[Json] = {"enabled": False}
@@ -62,7 +63,7 @@ _OSPF: Final = (
         ("ospf",),
         absent=BLOCK_OFF,
         reads=UNCHECKED,
-        idle=Idle(("ospf", "enabled"), value=False),
+        idle=(Idle(("ospf", "enabled"), value=False),),
     ),
     Key(("ospf", "enabled"), absent=False, reads=False),
 )
@@ -70,9 +71,13 @@ _V6_DETAIL: Final = Key(
     ("v6Detail",),
     absent=REQUIRED,
     reads=UNCHECKED,
-    idle=Idle(("disableV6",), value=True),
+    idle=(Idle(("disableV6",), value=True),),
 )
-_AUTONEGOTIATED: Final = Idle(("l2", "autonegotiation"), value=True)
+_AUTONEGOTIATED: Final = (Idle(("l2", "autonegotiation"), value=True),)
+_MULTICAST_OFF: Final = (
+    Idle(("multicast", "igmp", "enabled"), value=False),
+    Idle(("multicast", "pim", "enabled"), value=False),
+)
 
 ROUTED_ROW: Final[tuple[Key, ...]] = (
     Key(("name",), absent=REQUIRED, reads=MODELED),
@@ -99,7 +104,7 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
         ("rpf",),
         absent="SPECIFIC",
         reads="SPECIFIC",
-        idle=Idle(("trusted",), value=False),
+        idle=(Idle(("trusted",), value=False),),
     ),
     Key(("underlayAccounting",), absent=True, reads=MODELED),
     Key(("edgeToEdgeEncryption",), absent=True, reads=MODELED),
@@ -121,13 +126,18 @@ ROUTED_ROW: Final[tuple[Key, ...]] = (
         ("l2", "probeInterval"),
         absent="3",
         reads=UNCHECKED,
-        idle=Idle(("l2", "losDetection"), value=False),
+        idle=(Idle(("l2", "losDetection"), value=False),),
     ),
     *_OSPF,
     Key(("ospf", "override"), absent=False, reads=UNCHECKED),
-    Key(("multicast",), absent=MULTICAST_OFF, reads=UNCHECKED),
+    Key(("multicast",), absent=MULTICAST_OFF, reads=UNCHECKED, idle=_MULTICAST_OFF),
     Key(("radiusAuthentication",), absent=RADIUS_OFF, reads=RADIUS_OFF),
-    Key(("dhcpServer",), absent=BLOCK_OFF, reads=UNCHECKED),
+    Key(
+        ("dhcpServer",),
+        absent=BLOCK_OFF,
+        reads=UNCHECKED,
+        idle=(Idle(("dhcpServer", "enabled"), value=False),),
+    ),
     _V6_DETAIL,
     Key(("cellular",), absent=None, reads=UNCHECKED),
     Key(("slave",), absent=False, reads=False),
@@ -163,7 +173,12 @@ VLAN_ROW: Final[tuple[Key, ...]] = (
     Key(("disableV4",), absent=False, reads=False),
     Key(("disableV6",), absent=False, reads=True),
     Key(("vnfInsertion",), absent=None, reads=None),
-    Key(("multicast",), absent=MULTICAST_OFF, reads=MULTICAST_OFF),
+    Key(
+        ("multicast",),
+        absent=MULTICAST_OFF,
+        reads=MULTICAST_OFF,
+        idle=_MULTICAST_OFF,
+    ),
     Key(("radiusAuthentication",), absent=RADIUS_OFF, reads=RADIUS_OFF),
     *_OSPF,
     Key(("ospf", "override"), absent=False, reads=False),
@@ -188,8 +203,8 @@ def _set_absent(row: dict[str, Json], key: Key) -> None:
         holder[last] = copy_json(key.absent)
 
 
-def _is_idle(row: dict[str, Json], idle: Idle | None) -> bool:
-    return idle is not None and same_json(dig(row, *idle.path), idle.value)
+def _is_idle(row: dict[str, Json], idle: Sequence[Idle]) -> bool:
+    return bool(idle) and all(same_json(dig(row, *i.path), i.value) for i in idle)
 
 
 def _reset_idle(row: dict[str, Json], key: Key, table: Sequence[Key]) -> None:

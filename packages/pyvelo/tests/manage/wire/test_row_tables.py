@@ -46,6 +46,11 @@ LOSS: Final = ("l2", "losDetection")
 PROBE: Final = ("l2", "probeInterval")
 OSPF_ON: Final = ("ospf", "enabled")
 AREA: Final = ("ospf", "area")
+DHCP: Final = ("dhcpServer",)
+LEASE: Final = {"leaseTimeSeconds": 7200}
+IGMP_ON: Final = ("multicast", "igmp", "enabled")
+PIM_ON: Final = ("multicast", "pim", "enabled")
+HELLO_TIMER: Final = ("multicast", "pimHelloTimerSeconds")
 
 
 @pytest.mark.parametrize("stored", [ABSENT, None], ids=["absent", "null"])
@@ -118,6 +123,8 @@ IDLE_PORT_VALUES: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
     "probe interval": ({LOSS: False}, PROBE, "5"),
     "OSPF": ({OSPF_ON: False}, AREA, ["0.0.0.0"]),
     "IPv6": ({("disableV6",): True}, ("v6Detail", "advertise"), True),
+    "DHCP server": ({DHCP: ABSENT}, DHCP, {"enabled": False, **LEASE}),
+    "multicast timer": ({IGMP_ON: False, PIM_ON: False}, HELLO_TIMER, 30),
 }
 VALUES_IN_EFFECT: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
     "rpf": ({("trusted",): True}, ("rpf",), "LOOSE"),
@@ -126,6 +133,9 @@ VALUES_IN_EFFECT: Final[Mapping[str, tuple[Changes, Path, Json]]] = {
     "probe interval": ({LOSS: True}, PROBE, "5"),
     "OSPF": ({OSPF_ON: True}, AREA, ["0.0.0.0"]),
     "IPv6": ({("disableV6",): False}, ("v6Detail", "advertise"), True),
+    "DHCP server": ({DHCP: {"enabled": True}}, DHCP, {"enabled": True, **LEASE}),
+    "multicast timer, IGMP on": ({IGMP_ON: True, PIM_ON: False}, HELLO_TIMER, 30),
+    "multicast timer, PIM on": ({IGMP_ON: False, PIM_ON: True}, HELLO_TIMER, 30),
 }
 
 
@@ -166,6 +176,11 @@ def test_a_vlan_ipv6_block_counts_only_while_ipv6_is_on(
     other = with_values(row, {("v6Detail", "advertise"): False})
     assert other != row
     assert (meanings(row, VLAN_ROW) == meanings(other, VLAN_ROW)) is same
+
+
+def test_a_vlan_with_multicast_off_reads_whatever_its_timers() -> None:
+    stored = with_values(VLAN, {HELLO_TIMER: 30})
+    assert read_row(stored, VLAN_ROW) == read_row(VLAN, VLAN_ROW)
 
 
 def test_an_idle_key_with_no_absent_meaning_is_left_out() -> None:
