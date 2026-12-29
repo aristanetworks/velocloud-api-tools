@@ -179,9 +179,10 @@ def override_row(
     }
     for keys in wire_settings(port):
         for path, value in keys.items():
-            # A take-over in the VCO UI adds no empty description.
-            if value != "" or dig(row, *path) is not None:
-                set_setting(row, path, value)
+            set_setting(row, path, value)
+    # The VCO shows an override without the key as having no description.
+    if not port.description:
+        del row["description"]
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[port.role]
     addressing = row["addressing"]

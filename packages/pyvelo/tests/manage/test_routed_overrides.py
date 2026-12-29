@@ -20,7 +20,7 @@ from port_settings import (
 )
 from put_context import desired_at, taking_over, written_at
 from put_frames import data_of
-from pyvelo.core.json import ABSENT, Json, dig
+from pyvelo.core.json import ABSENT, Json, Value, dig
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
@@ -370,6 +370,7 @@ FILLER_ROWS: Final[dict[str, Changes]] = {
     "stated": {("l2", "losDetection"): False, ("l2", "probeInterval"): "3"},
     "idle": {("l2", "speed"): "1G", ("rpf",): "LOOSE", ("ospf", "area"): 7},
     "trusted": source_check("SPECIFIC", trusted=True),
+    "empty description": {("description",): ""},
     "timer": {("multicast", "pimHelloTimerSeconds"): 30},
     "absent": {("pingResponse",): ABSENT, ("trusted",): None, ("multicast",): ABSENT},
     "no gateway": {("addressing", "gateway"): ABSENT},
@@ -492,12 +493,35 @@ def test_an_override_does_not_take_the_profiles_settings() -> None:
         ("dnsProxy",): False,
         ("pingResponse",): True,
         ("l2", "lldp"): {"enabled": False},
-        ("description",): "",
+        ("description",): None,
         ("natDirect",): True,
         ("edgeToEdgeEncryption",): True,
         ("underlayAccounting",): True,
     }
     assert ge3_read(after) == UI_WAN_DHCP
+
+
+@pytest.mark.parametrize("stored", ["", "of the edge"])
+@pytest.mark.parametrize("inherited", [ABSENT, "", "of the profile"])
+@pytest.mark.parametrize("stated", ["", "to the core"])
+def test_an_override_holds_a_description_only_when_it_states_one(
+    stated: str, inherited: Value, stored: str
+) -> None:
+    def described(row: Row) -> None:
+        kept = with_values(row, {("description",): inherited})
+        row.clear()
+        row.update(kept)
+
+    wire, edge = hub()
+    wire = in_profile(wire, "GE3", described)
+    before = taking_over(edge, GE3=stating(UI_WAN_DHCP, description=stored))
+    port = stating(UI_WAN_DHCP, description=stated)
+    after = written_at(
+        STAGE, written_at(STAGE, wire, before), taking_over(edge, GE3=port)
+    )
+    row = routed(after, "GE3")
+    assert row.get("description", ABSENT) == (stated or ABSENT)
+    assert ge3_read(after) == port
 
 
 def test_an_overrides_role_change_moves_the_settings_the_file_leaves_out() -> None:
