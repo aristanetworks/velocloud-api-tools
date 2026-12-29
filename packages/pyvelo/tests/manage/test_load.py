@@ -7,6 +7,7 @@ from typing import NamedTuple
 import pytest
 import yaml
 from pydantic import BaseModel
+from pyvelo.manage.file_names import document_stems
 from pyvelo.manage.flatten import flatten, under, within
 from pyvelo.manage.load import load_documents
 from pyvelo.manage.model import Edge, Profile, ResourceKey
@@ -197,11 +198,12 @@ def test_syntax_error_names_its_line() -> None:
 
 def test_names_differing_only_in_case_collide(root: Path) -> None:
     text = (root / SPOKE).read_text().replace("name: ut1-spoke", "name: UT1-Spoke")
-    (root / "profiles" / "UT1-Spoke.yaml").write_text(text)
+    file = f"profiles/{document_stems('UT1-Spoke')[1]}.yaml"
+    (root / file).write_text(text)
     [problem] = problems_of(root)
     assert problem.file == PurePosixPath("profiles/ut1-spoke.yaml")
     assert "differs only in case" in problem.message
-    assert "profiles/UT1-Spoke.yaml" in problem.message
+    assert file in problem.message
 
 
 def test_yml_extension_is_refused(root: Path) -> None:
@@ -218,7 +220,7 @@ def test_yaml_in_the_wrong_place_is_refused(root: Path) -> None:
     assert problem.file == PurePosixPath("notes.yaml")
 
 
-def test_name_must_equal_file_stem(root: Path) -> None:
+def test_a_file_must_be_named_for_its_resource(root: Path) -> None:
     edit(root, str(SPOKE), "name: ut1-spoke", "name: other")
     [problem] = problems_of(root)
     assert problem.file == SPOKE

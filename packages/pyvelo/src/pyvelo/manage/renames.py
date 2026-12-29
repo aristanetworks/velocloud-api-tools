@@ -12,10 +12,9 @@ from pydantic import BaseModel
 
 from pyvelo.core.json import ABSENT, Absent, Value
 from pyvelo.manage.compare import RefusalKind, same_at
-from pyvelo.manage.file_names import file_stem
 from pyvelo.manage.flatten import FieldPath, Flat, flatten
 from pyvelo.manage.identity import Located, Missing, Renamed, Replaced, locate_all
-from pyvelo.manage.load import Documents
+from pyvelo.manage.load import Documents, document_file
 from pyvelo.manage.markers import with_refs
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import Operation
@@ -79,10 +78,11 @@ def _located_problem(
             f" renamed_from out and list {old.name} under stop_managing"
         )
     if isinstance(found, Renamed) and found.new != new.name:
+        file = document_file(ResourceKey(old.kind, found.new)).name
         return (
             f"{old.label}: renamed to {found.new!r} in the VCO and to {new.name!r}"
-            f" in the files; to keep {found.new!r}, rename the file to"
-            f" {file_stem(found.new)}.yaml with name: {found.new} (keep renamed_from);"
+            f" in the files; to keep {found.new!r}, state it as"
+            f" name: {found.new} in {file} (keep renamed_from);"
             f" to keep {new.name!r}, rename it back to {old.name!r} in the VCO"
         )
     if at_new is not None and found != Renamed(old.name, new.name):

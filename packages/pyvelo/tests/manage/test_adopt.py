@@ -24,7 +24,7 @@ from pyvelo.manage.adopt_edits import adopted_edits, with_references_renamed
 from pyvelo.manage.bindings.override_rows import override_row
 from pyvelo.manage.compare import same_value
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with
-from pyvelo.manage.load import Documents, document_file, folder_of
+from pyvelo.manage.load import Documents, document_file, document_files, folder_of
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT, NAME, RENAMED_FROM
 from pyvelo.manage.model.edge_overrides import RoutedLanOverride
@@ -479,6 +479,48 @@ async def test_adopting_a_rename_onto_an_existing_file_is_refused_and_writes_not
     with pytest.raises(WriteRefused, match="a file with the VCO's name exists"):
         _ = await adopted(fake, DOCS, folder, state, Named(SPOKE))
     assert store_text(folder) == before
+
+
+async def test_adopting_a_rename_that_keeps_the_file_name_moves_nothing(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    await rename_outside(fake, state, GROUP, "UT1 DC Servers")
+    result = await adopted(fake, DOCS, folder, state, Named(GROUP))
+    assert result.moved == {}
+    [group] = load(folder).address_groups.values()
+    assert (group.name, group.renamed_from) == ("UT1 DC Servers", GROUP.name)
+
+
+async def test_adopting_a_rename_whose_file_another_object_has_uses_the_hashed_name(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    hub = folder / document_file(HUB)
+    before = hub.read_text()
+    new = ResourceKey("Profile", "UT1 Hub")
+    assert document_file(new) == document_file(HUB)
+    await rename_outside(fake, state, SPOKE, new.name)
+    result = await adopted(fake, DOCS, folder, state, Named(SPOKE))
+    assert result.moved == {SPOKE_FILE: document_files(new)[1]}
+    assert hub.read_text() == before
+    assert load(folder).profiles.keys() == {HUB.name, new.name}
+
+
+async def test_adopting_two_renames_to_one_file_name_keeps_both_files(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    names = {SPOKE_1: "Site 9", SPOKE_2: "site-9"}
+    for key, name in names.items():
+        await rename_outside(fake, state, key, name)
+    result = await adopted(fake, DOCS, folder, state, *map(Named, names))
+    assert result.moved.keys() == {SPOKE_1_FILE, SPOKE_2_FILE}
+    assert len(set(result.moved.values())) == 2
+    assert load(folder).edges.keys() == {HUB_1.name, *names.values()}
 
 
 async def test_a_refused_file_leaves_every_file_of_the_adopt_as_it_was(

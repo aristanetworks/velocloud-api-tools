@@ -9,7 +9,7 @@ from typing import Final, NamedTuple, Self
 from pydantic import ValidationError
 
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.manage.file_names import file_stem
+from pyvelo.manage.file_names import document_stems
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model import (
     RESOURCES,
@@ -45,9 +45,16 @@ def folder_of(kind: Kind) -> PurePosixPath:
     return _FOLDERS[kind]
 
 
+def document_files(key: ResourceKey) -> tuple[PurePosixPath, PurePosixPath]:
+    """The files the document of *key* may be in, under the root; the first if free."""
+    plain, hashed = document_stems(key.name)
+    folder = folder_of(key.kind)
+    return folder / f"{plain}.yaml", folder / f"{hashed}.yaml"
+
+
 def document_file(key: ResourceKey) -> PurePosixPath:
-    """The file of the document of *key*, under the root."""
-    return folder_of(key.kind) / f"{file_stem(key.name)}.yaml"
+    """The file of the document of *key*, under the root, if no other has it."""
+    return document_files(key)[0]
 
 
 _MISPLACED = (
@@ -234,13 +241,14 @@ def _mapping(
 def _misfiled(name: str, file: PurePosixPath) -> Iterator[Problem]:
     """The problem of a *file* not named for *name*; none when no file can be."""
     try:
-        stem = file_stem(name)
+        plain, hashed = document_stems(name)
     except UnicodeEncodeError:
         return  # The model refuses such a name.
-    if stem != file.stem:
+    if file.stem not in (plain, hashed):
+        shared = f", or in {hashed}.yaml if another object has that file"
         message = (
-            f"{name!r} belongs in {stem}.yaml, found in {file.name};"
-            " rename the file or change the name"
+            f"{name!r} belongs in {plain}.yaml{'' if plain == hashed else shared};"
+            f" found in {file.name}; rename the file or change the name"
         )
         yield Problem(file, "name", message)
 

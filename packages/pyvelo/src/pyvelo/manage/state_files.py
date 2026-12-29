@@ -17,8 +17,9 @@ from typing import Final, final
 
 from pyvelo.core.json import Json
 from pyvelo.manage.durable_folders import make_folder, sync_folder
+from pyvelo.manage.file_names import state_stem
 from pyvelo.manage.flatten import Flat
-from pyvelo.manage.load import document_file
+from pyvelo.manage.load import folder_of
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import (
     EMPTY,
@@ -198,7 +199,7 @@ _PARTS: Final = (
 
 
 def _file(folder: str, key: ResourceKey) -> str:
-    return str(folder / document_file(key))
+    return str(folder / folder_of(key.kind) / f"{state_stem(key.name)}.yaml")
 
 
 def _changes(before: State, after: State) -> Iterator[tuple[str, str | None]]:

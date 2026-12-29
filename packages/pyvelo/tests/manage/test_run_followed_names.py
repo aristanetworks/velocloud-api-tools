@@ -103,8 +103,8 @@ async def test_a_rename_outside_that_differs_from_the_files_rename_is_refused(
     report = await run(fake, with_group(GROUP_ONLY, GROUP_X.name, GROUP.name), tmp_path)
     assert report.refused == (
         "AddressGroup ut1-dc-servers: renamed to 'elsewhere' in the VCO and to"
-        " 'ut1-dc-x' in the files; to keep 'elsewhere', rename the file to"
-        " elsewhere.yaml with name: elsewhere (keep renamed_from); to keep"
+        " 'ut1-dc-x' in the files; to keep 'elsewhere', state it as name:"
+        " elsewhere in elsewhere.yaml (keep renamed_from); to keep"
         " 'ut1-dc-x', rename it back to 'ut1-dc-servers' in the VCO"
     )
     assert writes(fake) == sent
