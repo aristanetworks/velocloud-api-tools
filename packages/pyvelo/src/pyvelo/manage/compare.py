@@ -20,6 +20,9 @@ from pyvelo.manage.owned import Owned, owned
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 _ABANDONED = "created by an unfinished run and no longer in the files; deleted"
 
+ROLL_BACK_OR_RESTORE: Final = "roll back to delete it, or restore its file to keep it"
+"""How to settle a retired resource that may have changed in the VCO."""
+
 
 class RefusalKind(StrEnum):
     """Why a resource is refused, as the plan says it."""
@@ -29,10 +32,7 @@ class RefusalKind(StrEnum):
         " importing it is not supported yet"
     )
     FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
-    RETIRED_CHANGED = (
-        "changed in the VCO since the last apply; roll back to delete it, or restore"
-        " its file to keep it"
-    )
+    RETIRED_CHANGED = f"changed in the VCO since the last apply; {ROLL_BACK_OR_RESTORE}"
     HELD_DELETE = (
         "holds what the files cannot state, so it is not deleted; move it from retire"
         " to stop_managing in target.yaml to leave it in the VCO"

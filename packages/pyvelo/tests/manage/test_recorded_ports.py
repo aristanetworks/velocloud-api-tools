@@ -25,6 +25,7 @@ from pyvelo.core.json import Json
 from pyvelo.manage.adopt import Adopted
 from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.bindings.put_helpers import stamped
+from pyvelo.manage.compare import RefusalKind
 from pyvelo.manage.flatten import FieldPath, flatten, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import render_plan
@@ -280,6 +281,62 @@ async def test_an_edge_with_an_override_recorded_earlier_is_retired_by_a_roll_ba
     assert (await rolled(made.fake, docs, made.state, Named(SPOKE_2))).ok
     assert writes(made.fake)[sent:] == [DELETE_EDGE]
     assert await converged(made.fake, docs, made.state)
+
+
+def _lan(row: Row) -> None:
+    row |= {"segmentId": 0, "wanOverlay": "DISABLED"}
+    row["v6Detail"]["wanOverlay"] = "DISABLED"
+
+
+def _given_back(row: Row) -> None:
+    row["override"] = False
+
+
+def _disabled(row: Row) -> None:
+    row["disabled"] = True
+
+
+def _mtu(row: Row) -> None:
+    row["l2"]["MTU"] = 1400
+
+
+HELD_DELETE: Final = f"refused: {SPOKE_2.label}: {RefusalKind.HELD_DELETE}"
+RETIRED_CHANGES: Final[dict[str, tuple[Change, str]]] = {
+    "description": (_described, retired_early(SPOKE_2)),
+    "role": (_lan, retired_early(SPOKE_2)),
+    "give-back": (
+        _given_back,
+        f"refused: {SPOKE_2.label}: {RefusalKind.RETIRED_CHANGED}",
+    ),
+    "disabled": (_disabled, HELD_DELETE),
+    "MTU": (_mtu, HELD_DELETE),
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"), RETIRED_CHANGES.values(), ids=RETIRED_CHANGES
+)
+async def test_a_retired_edge_recorded_earlier_and_changed_in_the_vco_writes_nothing(
+    tmp_path: Path, change: Change, refusal: str
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    change(override_ge3(made))
+    docs, sent = retiring(load(made.folder), SPOKE_2), len(writes(made.fake))
+    assert (await run(made.fake, docs, made.state)).refused == refusal
+    assert len(writes(made.fake)) == sent
+
+
+async def test_a_retired_edge_recorded_earlier_with_an_unread_port_is_told_to_leave_it(
+    tmp_path: Path,
+) -> None:
+    made = await recorded_earlier(tmp_path)
+    rows = edge_device_settings(made.fake, made.state)["routedInterfaces"]
+    ge4 = row_named(rows, "GE4")
+    ge4["override"] = True
+    ge4["addressing"]["type"] = "PPPOE"
+    docs, sent = retiring(load(made.folder), SPOKE_2), len(writes(made.fake))
+    assert (await run(made.fake, docs, made.state)).refused == HELD_DELETE
+    assert len(writes(made.fake)) == sent
 
 
 async def test_a_profile_with_ports_recorded_earlier_is_retired_by_a_roll_back(

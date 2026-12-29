@@ -10,6 +10,7 @@ from pyvelo.core.json import ABSENT, Json, Value, is_dict
 from pyvelo.manage.bindings.interface_rows import PortSettings
 from pyvelo.manage.compare import (
     OUTSIDE,
+    ROLL_BACK_OR_RESTORE,
     FieldChange,
     FieldOutcome,
     RefusalKind,
@@ -22,15 +23,15 @@ from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.safety import ScheduleRefused
 
-_SETTINGS: Final = PortSettings.__required_keys__
+_PORT_SETTINGS: Final = PortSettings.__required_keys__
 _UNSETTLED: Final = OUTSIDE | {FieldOutcome.APPLY}
 _EARLY: Final = "recorded before pyvelo recorded every setting of a routed port"
 _APPLY_ONCE: Final = (
     f"{_EARLY}; make its file state what the VCO holds and apply once first"
 )
 _RETIRED: Final = (
-    f"{_EARLY}, so pyvelo cannot tell whether it changed in the VCO; roll back to"
-    " delete it, or restore its file to keep it"
+    f"{_EARLY}, so pyvelo cannot tell whether it changed in the VCO;"
+    f" {ROLL_BACK_OR_RESTORE}"
 )
 
 
@@ -64,7 +65,7 @@ def _early_port(change: FieldChange) -> FieldPath | None:
         case ("models", _, "interfaces", _) if _is_early(change.previous):
             return change.path
         case ("overrides", "interfaces", _, setting) if (
-            setting in _SETTINGS and change.previous is ABSENT
+            setting in _PORT_SETTINGS and change.previous is ABSENT
         ):
             return change.path[:-1]
         case _:
@@ -93,6 +94,8 @@ def _problems(comparison: ResourceComparison) -> tuple[str, ...]:
     problems = tuple(early_problems(comparison).values())
     if problems and comparison.refusal is RefusalKind.RETIRED_CHANGED:
         return (f"{comparison.key.label}: {_RETIRED}",)
+    if problems and comparison.refusal is RefusalKind.HELD_DELETE:
+        return (f"{comparison.key.label}: {comparison.refusal}",)
     return problems
 
 
