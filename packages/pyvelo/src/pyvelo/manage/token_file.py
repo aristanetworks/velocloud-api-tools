@@ -197,6 +197,10 @@ class OpenTokenFile:
         self._file = file
         self.tokens = tokens
 
+    def read_again(self) -> None:
+        """Take what the file has now, for when a save was interrupted."""
+        self.tokens = read_tokens(self._file)
+
     def save(self, tokens: TokenFile) -> None:
         """Replace the file with *tokens*, whole or not at all.
 

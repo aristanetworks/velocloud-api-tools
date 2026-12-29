@@ -163,19 +163,28 @@ class Commands:
         return self.run("add", self.host, *trusting, *words)
 
     def process(self, redirected: str, *words: str) -> Ran:
+        return self.command(
+            redirected,
+            *("create", self.host, "--username", USER, "--operator"),
+            *("--password-stdin", "--trust-certificate", self.trusted, *words),
+        )
+
+    def command(
+        self, redirected: str, *words: str, stdout: int = subprocess.PIPE
+    ) -> Ran:
         done = subprocess.run(  # noqa: S603  # the command itself, with invented values
             [  # each system keeps sh elsewhere
                 *("sh", "-c", f'exec "$@" {redirected}', "sh"),
-                *(sys.executable, "-m", "pyvelo.manage", "token", "create", self.host),
-                *("--username", USER, "--operator", "--password-stdin"),
-                *("--trust-certificate", self.trusted, *words),
+                *(sys.executable, "-m", "pyvelo.manage", "token", *words),
             ],
             check=False,
-            capture_output=True,
+            stdout=stdout,
+            stderr=subprocess.PIPE,
             input=PASSWORD.encode(),
             timeout=3 * LIMIT,
         )
-        ran = Ran(done.returncode, done.stdout.decode(), done.stderr.decode())
+        out = (done.stdout or b"").decode()
+        ran = Ran(done.returncode, out, done.stderr.decode())
         self.shown += ran[1:]
         return ran
 
@@ -271,6 +280,46 @@ def interrupts() -> Generator[None]:
 
 def interrupt() -> None:
     os.kill(os.getpid(), signal.SIGINT)
+
+
+def old_revoked(old: Token) -> str:
+    user = LEVELS[old.level].username
+    return f"the old token (ID {old.id_}, made for {user}) was revoked"
+
+
+def stopped_in_the_save(monkeypatch: pytest.MonkeyPatch, *, replaced: bool) -> None:
+    replace = os.replace
+
+    def stopped(source: str, target: Path) -> None:
+        if replaced:
+            replace(source, target)
+        interrupt()
+        interrupt()
+
+    monkeypatch.setattr(os, "replace", stopped)
+
+
+@pytest.mark.usefixtures("interrupts")
+@pytest.mark.parametrize("replaced", [True, False])
+def test_ctrl_c_in_the_save_of_create_tells_what_is_in_the_file(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, replaced: bool
+) -> None:
+    old = commands.save_old("operator")
+    stopped_in_the_save(monkeypatch, replaced=replaced)
+    ran = commands.create("--replace", "--name", "mine")
+    assert ran[:2] == (130, "")
+    entry = commands.entry("operator")
+    assert entry is not None
+    if replaced:
+        assert "stopped: saved a token for the operator" in ran.err
+        assert f"the old token (ID {old.id_}, " in ran.err
+        assert commands.live == [old, commands.new]
+        assert entry.token.get_secret_value() == commands.new.value
+    else:
+        assert ran.err.endswith('stopped: the new token "mine" was revoked\n')
+        assert commands.live == [old]
+        assert entry.token.get_secret_value() == old.value
+    assert commands.vco.sessions == {}
 
 
 @pytest.mark.parametrize("level", ALL_LEVELS)
@@ -673,8 +722,9 @@ def test_replace_revokes_the_old_one_after_the_new_one_is_saved(
     commands.at[f"{scope}/revokeApiToken"] = look
     ran = commands.create("--replace", level=level)
     assert ran.status == 0
-    assert ran.out.startswith(f"saved a token for {WHO[level]}")
-    assert ran.out.count("\n") == 1
+    saved, revoked = ran.out.splitlines()
+    assert saved.startswith(f"saved a token for {WHO[level]}")
+    assert revoked == old_revoked(old)
     assert at_revoke == [commands.new.value]
     assert commands.live == [*others, commands.new]
     assert old.dead is not None
@@ -949,7 +999,8 @@ def test_ctrl_c_while_the_old_token_is_revoked_tells_what_was_saved(
     ran = commands.create("--replace")
     assert ran.status == 130
     assert "stopped: saved a token for the operator" in ran.err
-    assert (f"the old token (ID {old.id_}" in ran.err) is not revoked
+    told = old_revoked(old) if revoked else f"the old token (ID {old.id_}, "
+    assert ran.err.splitlines()[-1].startswith(told)
     entry = commands.entry("operator")
     assert entry is not None
     assert entry.token.get_secret_value() == commands.new.value
@@ -1278,37 +1329,50 @@ def test_a_dead_token_is_not_added(commands: Commands, why: RpcError) -> None:
     token.dead = why
     assert commands.add(token.value, "--replace") == (
         3,
-        "refused: the VCO does not accept this token: it has expired or was revoked\n",
+        (
+            "refused: the VCO does not accept this token: it has expired, was revoked,"
+            " or was made on another VCO\n"
+        ),
         "",
     )
     assert commands.path.read_bytes() == before
 
 
 @pytest.mark.parametrize(
-    ("text", "told"),
+    "text",
     [
-        ("hidden-word", "The API token has no tokenUuid claim that is a UUID."),
-        (
-            jwt_with({"other": "claim"}),
-            "The API token has no tokenUuid claim that is a UUID.",
-        ),
-        ("hidden-wörd", "The API token has a character that cannot be sent"),
-        (
-            f"Token {jwt_with({'tokenUuid': str(UUID(int=101))})}",
-            "an API token has no blanks inside it",
-        ),
+        "hidden-word",
+        jwt_with({"other": "claim"}),
+        jwt_with({"tokenUuid": str(UUID(int=101))})[:30],
+        "hidden-wörd",
+        f"Token {jwt_with({'tokenUuid': str(UUID(int=101))})}",
     ],
-    ids=["a word", "no claim", "not ASCII", "two words"],
+    ids=["a word", "no claim", "cut short", "not ASCII", "two words"],
 )
-def test_text_that_is_no_token_is_refused(
-    commands: Commands, text: str, told: str
-) -> None:
+def test_text_that_is_no_token_is_refused(commands: Commands, text: str) -> None:
     commands.secrets += text.split()[-1:]
-    ran = commands.add(text)
-    assert ran[::2] == (3, "")
-    assert ran.out.startswith(f"refused: {told}")
+    assert commands.add(text) == (
+        3,
+        (
+            "refused: this is not a complete API token; copy it again from the VCO's"
+            " web interface\n"
+        ),
+        "",
+    )
     assert commands.vco.arrived == []
     assert not commands.path.exists()
+
+
+def test_a_token_that_no_list_of_the_vco_has_is_not_added(commands: Commands) -> None:
+    token = commands.vco.add_token("operator")
+    uuid = token.uuid.encode()
+    commands.rewritten["network/getApiTokens"] = (uuid, uuid.replace(b"0", b"1"))
+    ran = commands.add(token.value)
+    assert ran[::2] == (3, "")
+    assert ran.out.startswith(
+        "refused: the VCO does not tell whose token this is: No scope lists the API"
+        " token's row. "
+    )
 
 
 @pytest.mark.parametrize("piped", [True, False], ids=["piped", "typed"])
@@ -1409,8 +1473,9 @@ def test_add_replace_revokes_the_old_one_after_the_new_one_is_saved(
     commands.at[revoke] = lambda: at_revoke.append(commands.entry(level))
     ran = commands.add(new.value, "--replace")
     assert ran.status == 0
-    assert ran.out.startswith(f"saved a token for {WHO[level]}")
-    assert ran.out.count("\n") == 1
+    saved_line, revoked = ran.out.splitlines()
+    assert saved_line.startswith(f"saved a token for {WHO[level]}")
+    assert revoked == old_revoked(old)
     (saved,) = at_revoke
     assert saved is not None
     assert saved.token.get_secret_value() == new.value
@@ -1510,8 +1575,140 @@ def test_a_token_whose_owner_is_not_told_is_not_added(
         told = f"refused: {method} failed: {REFUSED_ON_PURPOSE}\n"
         assert ran == (3, told, "")
     else:
-        assert ran == (1, "", f"{commands.host}{CLOSED}\n")
+        told = f"{commands.host}{CLOSED}\nthe token is not saved\n"
+        assert ran == (1, "", told)
     assert not commands.path.exists()
+
+
+def test_add_to_a_host_that_cannot_be_reached_saves_nothing(
+    commands: Commands, certificates: Certificates
+) -> None:
+    with tls_server(certificates.self_signed, commands.answer) as gone:
+        pass
+    commands.host = gone
+    ran = commands.add("never asked for")
+    assert ran[:2] == (1, "")
+    assert ran.err.startswith(f"{gone}: ")
+    assert ran.err.endswith("\nthe token is not saved\n")
+    assert commands.prompts == []
+
+
+def test_ctrl_c_at_the_prompt_of_add_saves_nothing(commands: Commands) -> None:
+    def stopped() -> None:
+        raise KeyboardInterrupt
+
+    commands.at_prompt = stopped
+    assert commands.add("") == (130, "", "stopped: nothing was saved\n")
+    assert commands.vco.arrived == []
+
+
+@pytest.mark.parametrize("replace", [True, False])
+def test_add_reads_the_file_again_after_the_prompt(
+    commands: Commands, *, replace: bool
+) -> None:
+    new = commands.vco.add_token("operator")
+    meanwhile: list[Token] = []
+    commands.at_prompt = lambda: meanwhile.append(commands.save_old("operator"))
+    ran = commands.add(new.value, *(["--replace"] if replace else []))
+    (old,) = meanwhile
+    entry = commands.entry("operator")
+    assert entry is not None
+    if replace:
+        assert ran.status == 0
+        assert commands.live == [new]
+        assert entry.token.get_secret_value() == new.value
+    else:
+        assert ran.status == 3
+        assert "is saved already" in ran.out
+        assert commands.live == [new, old]
+        assert entry.token.get_secret_value() == old.value
+
+
+def test_add_replaces_the_token_of_another_user_of_the_enterprise(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("enterprise")
+    owner_id = LEVELS["enterprise"].owner_id
+    kept = commands.tokens
+    others = kept.enterprises[owner_id].model_copy(
+        update={"user": "kim@example.invalid", "user_id": 99}
+    )
+    commands.keep(kept.with_owned("enterprises", owner_id, others))
+    new = commands.vco.add_token("enterprise")
+    refused = commands.add(new.value)
+    assert refused.status == 3
+    who = f"the enterprise {OWNER_NAMES['enterprise']} (kim@example.invalid)"
+    assert refused.out.startswith(f"refused: a token for {who} on ")
+    ran = commands.add(new.value, "--replace")
+    assert ran.status == 0
+    assert ran.out.splitlines()[1] == (
+        f"the old token (ID {old.id_}, made for kim@example.invalid) was revoked"
+    )
+    assert commands.live == [new]
+
+
+def test_add_keeps_the_token_of_an_msp_beside_an_enterprises(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("msp")
+    new = commands.vco.add_token("enterprise")
+    assert commands.add(new.value).status == 0
+    assert commands.live == [old, new]
+    assert commands.entry("msp") is not None
+    assert commands.entry("enterprise") is not None
+
+
+@pytest.mark.usefixtures("interrupts")
+@pytest.mark.parametrize("again", [True, False], ids=["the saved one", "another"])
+@pytest.mark.parametrize("replaced", [True, False])
+def test_ctrl_c_in_the_save_of_add_tells_what_is_in_the_file(
+    commands: Commands,
+    certificates: Certificates,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    replaced: bool,
+    again: bool,
+) -> None:
+    old = commands.save_old("operator", certificate=certificates.another.pem)
+    new = old if again else commands.vco.add_token("operator")
+    before = commands.path.read_bytes()
+    stopped_in_the_save(monkeypatch, replaced=replaced)
+    ran = commands.add(new.value, "--replace")
+    assert ran[:2] == (130, "")
+    if replaced:
+        assert ran.err.startswith("stopped: saved a token for the operator")
+        assert (f"the old token (ID {old.id_}, " in ran.err) is not again
+    else:
+        assert ran.err == "stopped: nothing was saved\n"
+    assert (commands.path.read_bytes() == before) is not replaced
+    assert not [one for one in commands.vco.methods if "revoke" in one]
+
+
+def test_names_that_cannot_be_printed_are_escaped(commands: Commands) -> None:
+    def as_json(name: str) -> bytes:
+        return json.dumps(name)[1:-1].encode()
+
+    odd, shown = "Zürich\x1b[2J\n株", "Zürich\\x1b[2J\\n株"
+    level = LEVELS["enterprise"]
+    name, user = OWNER_NAMES["enterprise"], level.username
+    commands.rewritten["enterprise/getEnterprise"] = (name.encode(), as_json(odd))
+    commands.rewritten[level.read_user] = (user.encode(), as_json("e\r@x"))
+    commands.rewritten["enterprise/revokeApiToken"] = (b'"rows":1', b'"rows":0')
+    who = f"the enterprise {shown} (e\\r@x)"
+    first = commands.add(commands.vco.add_token("enterprise").value)
+    assert first.out.startswith(f"saved a token for {who} on ")
+    second = commands.add(commands.vco.add_token("enterprise").value)
+    assert second.out.startswith(f"refused: a token for {who} on ")
+    third = commands.add(commands.new.value, "--replace")
+    saved, left = third.out.splitlines()
+    assert saved.startswith(f"saved a token for {who} on ")
+    assert ", made for e\\r@x, " in left
+    (line,) = commands.run("list").out.splitlines()
+    assert f"  enterprise {shown}  e\\r@x  valid until " in line
+    commands.vco.failing("network/downloadApiToken", "refused")
+    commands.typed = PASSWORD
+    ran = commands.create("--name", "two\nlines")
+    assert ran.err.endswith('\nthe new token "two\\nlines" was revoked\n')
 
 
 @pytest.mark.usefixtures("interrupts")
@@ -1538,8 +1735,12 @@ def test_ctrl_c_during_the_revoke_of_add_tells_what_was_saved(
         commands.vco.failing(REVOKE, "lost")
     ran = commands.add(new.value, "--replace")
     assert ran[:2] == (130, "")
-    assert ran.err.startswith("stopped: saved a token for the operator")
-    assert (f"the old token (ID {old.id_}" in ran.err) is not revoked
+    assert ran.err.startswith(
+        "stopping: waiting for the answer to the revoke, which can take 5 seconds\n"
+        "stopped: saved a token for the operator"
+    )
+    told = old_revoked(old) if revoked else f"the old token (ID {old.id_}, "
+    assert ran.err.splitlines()[-1].startswith(told)
     entry = commands.entry("operator")
     assert entry is not None
     assert entry.token.get_secret_value() == new.value
@@ -1655,3 +1856,29 @@ def test_list_refuses_a_file_others_can_read(commands: Commands) -> None:
     commands.path.write_text("vcos: [hidden-word]\n", encoding="utf-8")
     commands.secrets.append("hidden-word")
     assert commands.run("list").status == 3
+
+
+UNWRITTEN: Final = "the list cannot be written to standard output: "
+
+
+@needs_full
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_list_that_cannot_be_written_ends_with_1(
+    commands: Commands, *, saved: bool
+) -> None:
+    if saved:
+        _ = commands.save_old("operator")
+    full = commands.command(">/dev/full", "list")
+    assert full == (1, "", f"{UNWRITTEN}No space left on device\n")
+    closed = commands.command(CLOSED_OUTPUT, "list")
+    assert closed == (1, "", f"{UNWRITTEN}it is closed\n")
+
+
+def test_a_list_whose_reader_has_gone_ends_quietly(commands: Commands) -> None:
+    _ = commands.save_old("operator")
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        assert commands.command("", "list", stdout=writer) == (0, "", "")
+    finally:
+        os.close(writer)

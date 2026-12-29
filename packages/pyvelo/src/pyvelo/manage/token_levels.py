@@ -26,7 +26,7 @@ from pyvelo.client.schemas.api_token import (
 )
 from pyvelo.client.token_owner import ApiTokenDetails, token_details
 from pyvelo.core import RowsModifiedConfirmation, VcoModel
-from pyvelo.manage.token_common import VCO_FAILURES, checking, told
+from pyvelo.manage.token_common import VCO_FAILURES, checking, printable, told
 from pyvelo.manage.token_file import OwnedToken, SavedToken, VcoTokens
 from pyvelo.manage.token_login import (
     EnterpriseLogin,
@@ -43,11 +43,11 @@ def who_has(level: LoginLevel, user: str) -> str:
     """The user of a token, with the MSP or enterprise, as a message names them."""
     match level:
         case OperatorLogin():
-            return f"the operator {user}"
+            return f"the operator {printable(user)}"
         case MspLogin():
-            return f"the MSP {level.name} ({user})"
+            return f"the MSP {printable(level.name)} ({printable(user)})"
         case EnterpriseLogin():
-            return f"the enterprise {level.name} ({user})"
+            return f"the enterprise {printable(level.name)} ({printable(user)})"
 
 
 def saved_token(kept: VcoTokens, level: LoginLevel) -> SavedToken | None:
@@ -138,18 +138,26 @@ def _sent_for(
     )
 
 
-async def revoke_failure(
-    sender: Sender, level: LoginLevel, token_id: int
-) -> str | None:
-    """Revoke a token; why it may still work, or None when it does not."""
+class Revocation(NamedTuple):
+    """How the revoke of a token went."""
+
+    failure: str | None = None
+    """Why the token may still work, or None when it does not."""
+    was_dead: bool = False
+    """Whether it did not work before either."""
+
+
+async def revoked(sender: Sender, level: LoginLevel, token_id: int) -> Revocation:
+    """Revoke a token."""
     try:
         answer = await level_calls(level).revoke(sender, ApiTokenId(id_=token_id))
     except VCO_FAILURES as error:
-        ended = isinstance(error, VcoOperationError) and is_revoke_of_ended_token(error)
-        return None if ended else told(error)
+        if isinstance(error, VcoOperationError) and is_revoke_of_ended_token(error):
+            return Revocation(was_dead=True)
+        return Revocation(told(error))
     if answer.error or answer.rows != 1:
-        return answer.error or "the VCO did not confirm it"
-    return None
+        return Revocation(answer.error or "the VCO did not confirm it")
+    return Revocation()
 
 
 @final

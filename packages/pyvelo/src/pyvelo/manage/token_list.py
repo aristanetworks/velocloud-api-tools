@@ -1,29 +1,34 @@
 """`token list`: show which API tokens are saved, without their values."""
 
 import os
+import sys
 from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
+from pyvelo.manage.token_common import CommandEndedError, printable, unwritten
 from pyvelo.manage.token_file import SavedToken, VcoTokens, read_tokens, tokens_path
 from pyvelo.manage.token_saving import Progress, carried_out
 
 
 def list_tokens() -> int:
     """Show every saved token, and contact nobody; the exit status."""
-    progress = Progress(nothing="nothing was shown")
+    return carried_out(_show, Progress(nothing="nothing was shown"))
 
-    def read() -> None:
-        progress.result = _table() or "no tokens are saved"
 
-    return carried_out(read, progress)
+def _show() -> None:
+    failure = unwritten(sys.stdout, f"{_table() or 'no tokens are saved'}\n")
+    if failure is not None and not failure.reader_gone:
+        raise CommandEndedError(
+            1, f"the list cannot be written to standard output: {failure.reason}"
+        )
 
 
 def _table() -> str:
     now = datetime.now(UTC)
     vcos = sorted(read_tokens(tokens_path(os.environ)).vcos.items())
     rows = [
-        (host, whose, token.user, _validity(token, now))
+        (host, whose, printable(token.user), _validity(token, now))
         for host, kept in vcos
         for whose, token in _by_level(kept)
     ]
@@ -46,7 +51,7 @@ def _by_level(kept: VcoTokens) -> Iterator[tuple[str, SavedToken]]:
             tokens.items(), key=lambda item: (item[1].name.casefold(), item[0])
         ):
             by_id = f" (ID {owner_id})" if times[token.name] > 1 else ""
-            yield f"{level} {token.name}{by_id}", token
+            yield f"{level} {printable(token.name)}{by_id}", token
 
 
 def _validity(token: SavedToken, now: datetime) -> str:

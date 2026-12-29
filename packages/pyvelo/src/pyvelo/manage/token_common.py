@@ -67,13 +67,28 @@ def told(error: Exception) -> str:
             return str(error)
 
 
-def unwritten(stream: TextIO | None, text: str) -> str | None:
+def printable(name: str) -> str:
+    """*name* with its line breaks, escape sequences and the like escaped."""
+    return "".join(
+        one if one.isprintable() else one.encode("unicode_escape").decode()
+        for one in name
+    )
+
+
+class Unwritten(NamedTuple):
+    """Why a text could not be written."""
+
+    reason: str
+    reader_gone: bool = False
+
+
+def unwritten(stream: TextIO | None, text: str) -> Unwritten | None:
     """Write *text* to *stream* at once; why that failed, or None.
 
     What *stream* cannot encode is escaped.
     """
     if stream is None:
-        return "it is closed"
+        return Unwritten("it is closed")
     encoding = stream.encoding or "utf-8"
     try:
         _ = stream.write(text.encode(encoding, "backslashreplace").decode(encoding))
@@ -82,7 +97,10 @@ def unwritten(stream: TextIO | None, text: str) -> str | None:
         # The text is still in the buffer, and Python writes that again when it ends.
         with suppress(OSError), open(os.devnull, "wb") as nowhere:  # noqa: PTH123  # not a path of ours
             _ = os.dup2(nowhere.fileno(), stream.fileno())
-        return error.strerror or type(error).__name__
+        return Unwritten(
+            error.strerror or type(error).__name__,
+            reader_gone=isinstance(error, BrokenPipeError),
+        )
     return None
 
 

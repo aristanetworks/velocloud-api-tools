@@ -8,7 +8,7 @@ from typing import Final, final
 import httpx2
 import pytest
 from manage_testing import RpcError
-from pyvelo.client.exceptions import VcoTokenOwnerError
+from pyvelo.client.exceptions import VcoTokenFormatError, VcoTokenOwnerError
 from pyvelo.client.schemas.api_token import (
     EnterpriseOwner,
     MspOwner,
@@ -230,7 +230,7 @@ async def test_a_user_read_with_another_id_fails() -> None:
 )
 async def test_a_token_without_the_claim_fails_before_any_call(token: str) -> None:
     fake = _ScriptedVco(_answers({}))
-    with pytest.raises(VcoTokenOwnerError, match="tokenUuid"):
+    with pytest.raises(VcoTokenFormatError, match="tokenUuid"):
         _ = await token_owner(make_client(fake, token=token))
     assert fake.calls == []
 

@@ -17,6 +17,7 @@ from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group, ListCall
 from pyvelo.client.exceptions import (
     VcoOperationError,
+    VcoTokenFormatError,
     VcoTokenOwnerError,
     is_dead_token,
 )
@@ -155,7 +156,7 @@ _KINDS: Final[tuple[_Kind, ...]] = (
 
 
 def _token_uuid(token: str) -> uuid.UUID:
-    """The ``tokenUuid`` claim of the JWT *token*, or ``VcoTokenOwnerError``."""
+    """The ``tokenUuid`` claim of the JWT *token*, or ``VcoTokenFormatError``."""
     segments = token.rsplit(maxsplit=1)[-1].split(".")
     claim: object = None
     if len(segments) == _JWT_SEGMENTS:
@@ -171,7 +172,7 @@ def _token_uuid(token: str) -> uuid.UUID:
             return uuid.UUID(claim)
     except ValueError:
         pass
-    raise VcoTokenOwnerError("The API token has no tokenUuid claim that is a UUID.")
+    raise VcoTokenFormatError("The API token has no tokenUuid claim that is a UUID.")
 
 
 async def _find_row(

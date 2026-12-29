@@ -235,6 +235,10 @@ class VcoTokenOwnerError(VcoError):
     """Raised when the API token's owner cannot be found."""
 
 
+class VcoTokenFormatError(VcoTokenOwnerError):
+    """Raised when the client's token is no API token, or not a whole one."""
+
+
 class VcoCredentialsError(VcoError):
     """Raised when VCO credentials cannot be loaded from the environment.
 

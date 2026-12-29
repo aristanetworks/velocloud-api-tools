@@ -21,7 +21,7 @@ from pyvelo.manage.token_common import (
     accepted_certificate,
     asked_secret,
     checking,
-    note,
+    printable,
     refusal,
     told,
     unwritten,
@@ -39,7 +39,7 @@ from pyvelo.manage.token_file import (
 from pyvelo.manage.token_levels import (
     is_login_of,
     level_calls,
-    revoke_failure,
+    revoked,
     saved_token,
     signed_in,
     token_entry,
@@ -61,6 +61,7 @@ from pyvelo.manage.token_saving import (
     refuse_second,
     save_token,
     tell_waiting,
+    telling_when_stopped,
 )
 
 _REVOKE_LIMIT: Final = 5.0
@@ -99,13 +100,19 @@ class _CreationProgress(Progress):
     """A new token that may be in the VCO and is not in the user's hands."""
 
     @override
+    def done(self, result: str, old: SavedToken | None = None) -> None:
+        self.unused = None
+        super().done(result, old)
+
+    @override
     def lines(self) -> list[str]:
         lines: list[str] = []
         if self.revoked is not None:
-            lines.append(f'the new token "{self.revoked}" was revoked')
+            lines.append(f'the new token "{printable(self.revoked)}" was revoked')
         if self.unused is not None:
             lines.append(
-                f'the new token "{self.unused.name}" may be in the VCO, and is not'
+                f'the new token "{printable(self.unused.name)}" may be in the VCO,'
+                " and is not"
                 f" saved: {self.by_hand()}"
             )
         return [*lines, *super().lines()]
@@ -146,20 +153,12 @@ def _make_and_keep(order: CreateOrder, progress: _CreationProgress) -> None:
         creation = _Creation(order, host, certificate, file, progress)
         progress.nothing = "no token was made"
         # The lock is taken outside: waiting for it inside would hold off Ctrl-C.
-        asyncio.run(_closing_when_stopped(creation.run(password)))
-
-
-async def _closing_when_stopped(work: Coroutine[object, object, None]) -> None:
-    """Run *work*; when Ctrl-C stops it, say at once that its end can take a while."""
-    task = asyncio.create_task(work)
-    try:
-        _ = await asyncio.wait({task})
-    except asyncio.CancelledError:
-        note("stopping: the session is being closed, which can take 15 seconds\n")
-        _ = task.cancel()
-        _ = await asyncio.gather(task, return_exceptions=True)
-        raise
-    task.result()
+        asyncio.run(
+            telling_when_stopped(
+                creation.run(password),
+                "the session is being closed, which can take 15 seconds",
+            )
+        )
 
 
 def _refuse_second_operator(order: CreateOrder, host: str, kept: VcoTokens) -> None:
@@ -256,16 +255,11 @@ class _Creation:
         """Save *new* in the place of *old*, or print it."""
         if self._file is None:
             _print_token(new.token)
-            self._progress.unused = None
             made = described(self._host, level, new)
-            self._progress.result = f"made {made}; it is not saved"
+            self._progress.done(f"made {made}; it is not saved")
             return
-        try:
-            place = Place(self._file, self._host, self._certificate)
-            save_token(place, level, new, old, self._progress)
-        finally:
-            if self._progress.result is not None:
-                self._progress.unused = None
+        place = Place(self._file, self._host, self._certificate)
+        save_token(place, level, new, old, self._progress)
 
     async def _checked(self, level: LoginLevel, token: SecretStr) -> SavedToken:
         """The new token as the file keeps it, once the VCO has answered to it."""
@@ -285,7 +279,8 @@ class _Creation:
         new = self._progress.unused
         if new is None or new.id_ is None:
             return
-        self._progress.not_revoked = await revoke_failure(session, level, new.id_)
+        revocation = await revoked(session, level, new.id_)
+        self._progress.not_revoked = revocation.failure
         if self._progress.not_revoked is None:
             self._progress.unused = None
             self._progress.revoked = new.name
@@ -307,5 +302,5 @@ def _print_token(token: SecretStr) -> None:
     failure = unwritten(sys.stdout, f"{token.get_secret_value()}\n")
     if failure is not None:
         raise CommandEndedError(
-            1, f"the token cannot be written to standard output: {failure}"
+            1, f"the token cannot be written to standard output: {failure.reason}"
         )

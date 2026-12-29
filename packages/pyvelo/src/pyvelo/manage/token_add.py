@@ -4,6 +4,7 @@ import asyncio
 import os
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Final
 
 from pydantic import SecretStr
 
@@ -11,13 +12,13 @@ from pyvelo.client.auth import clean_token
 from pyvelo.client.exceptions import (
     VcoCredentialsError,
     VcoOperationError,
+    VcoTokenFormatError,
     VcoTokenOwnerError,
     is_dead_token,
 )
 from pyvelo.client.token_owner import ApiTokenDetails
 from pyvelo.manage.token_common import (
     API_TOKEN,
-    CommandEndedError,
     accepted_certificate,
     asked_secret,
     refusal,
@@ -46,6 +47,11 @@ from pyvelo.manage.token_saving import (
     refuse_second,
     save_token,
     tell_waiting,
+    telling_when_stopped,
+)
+
+_INCOMPLETE: Final = (
+    "this is not a complete API token; copy it again from the VCO's web interface"
 )
 
 
@@ -61,7 +67,7 @@ class AddOrder:
 
 def add_token(order: AddOrder) -> int:
     """Save a token as *order* asks, and tell how that ended; the exit status."""
-    progress = Progress(nothing="nothing was saved")
+    progress = Progress(nothing="nothing was saved", unsaved="the token is not saved")
     return carried_out(lambda: _ask_and_keep(order, progress), progress)
 
 
@@ -82,11 +88,11 @@ def _refuse_unsendable(token: SecretStr) -> None:
     text = token.get_secret_value()
     # The client would take a first word for the scheme, and send the text as it is.
     if len(text.split()) > 1:
-        raise refusal("an API token has no blanks inside it")
+        raise refusal(_INCOMPLETE)
     try:
         _ = clean_token(text)
     except VcoCredentialsError as error:
-        raise refusal(told(error)) from error
+        raise refusal(_INCOMPLETE) from error
 
 
 async def _add(
@@ -106,18 +112,17 @@ async def _add(
         else:
             refuse_second(host, level, kept, replace=replace)
         entry = token_entry(level, token, details, lifetime_days=_days(details))
-        try:
-            save_token(place, level, entry, old, progress)
-        except CommandEndedError:
-            if progress.result is None:
-                progress.result = (
-                    "the file keeps this token as it was saved before"
-                    if again
-                    else "the token is not saved; it still works"
-                )
-            raise
+        progress.unsaved = (
+            "the file keeps this token as it was saved before"
+            if again
+            else "the token is not saved; it still works"
+        )
+        save_token(place, level, entry, old, progress)
         if old is not None:
-            await seen_through(end_old(sender, level, old, progress))
+            await telling_when_stopped(
+                seen_through(end_old(sender, level, old, progress)),
+                "waiting for the answer to the revoke, which can take 5 seconds",
+            )
 
 
 async def _asked(sender: TokenSession) -> tuple[LoginLevel, ApiTokenDetails]:
@@ -127,12 +132,17 @@ async def _asked(sender: TokenSession) -> tuple[LoginLevel, ApiTokenDetails]:
         return await owner_level(sender, details.owner), details
     except VcoOperationError as error:
         raise refusal(
-            "the VCO does not accept this token: it has expired or was revoked"
+            "the VCO does not accept this token: it has expired, was revoked, or was"
+            " made on another VCO"
             if is_dead_token(error)
             else told(error)
         ) from error
+    except VcoTokenFormatError as error:
+        raise refusal(_INCOMPLETE) from error
     except VcoTokenOwnerError as error:
-        raise refusal(told(error)) from error
+        raise refusal(
+            f"the VCO does not tell whose token this is: {told(error)}"
+        ) from error
 
 
 def _days(details: ApiTokenDetails) -> int:

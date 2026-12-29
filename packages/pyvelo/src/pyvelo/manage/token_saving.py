@@ -1,6 +1,7 @@
 """How the commands that save a token save it, end the old one, and tell how it went."""
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -10,6 +11,7 @@ from pyvelo.manage.token_common import (
     CommandEndedError,
     conclude,
     note,
+    printable,
     refusal,
     told,
 )
@@ -19,7 +21,7 @@ from pyvelo.manage.token_file import (
     TokenFileError,
     VcoTokens,
 )
-from pyvelo.manage.token_levels import revoke_failure, saved_token, who_has, with_token
+from pyvelo.manage.token_levels import revoked, saved_token, who_has, with_token
 from pyvelo.manage.token_login import LoginLevel, LoginRefused, Sender
 
 
@@ -29,9 +31,13 @@ class Progress:
 
     nothing: str
     """What is told when the command is stopped and there is nothing else to tell."""
+    unsaved: str | None = None
+    """What is told beside a failure, as long as nothing was saved."""
     result: str | None = None
     replaced: SavedToken | None = None
     """An old token that is out of the file and may still work."""
+    ended: SavedToken | None = None
+    """The old token once it is revoked."""
     not_revoked: str | None = None
     """Why the revoke of the token that is left failed, if it was tried."""
 
@@ -39,12 +45,17 @@ class Progress:
         """What there is to tell, one sentence a line."""
         lines = [] if self.result is None else [self.result]
         if self.replaced is not None:
-            old = self.replaced
-            lines.append(
-                f"the old token (ID {old.token_id}, made for {old.user}, valid until"
-                f" {old.expires.date()}) may still work: {self.by_hand()}"
-            )
+            until = f", valid until {self.replaced.expires.date()}"
+            old = _old(self.replaced, until)
+            lines.append(f"{old} may still work: {self.by_hand()}")
+        if self.ended is not None:
+            lines.append(f"{_old(self.ended)} was revoked")
         return lines
+
+    def done(self, result: str, old: SavedToken | None = None) -> None:
+        """Keep that the token is in the user's hands, and *old* left to revoke."""
+        self.result = result
+        self.replaced = old
 
     def by_hand(self) -> str:
         """What the user does about the token that is left."""
@@ -57,6 +68,11 @@ class Progress:
     def something_left(self) -> bool:
         """Whether a token is left that the user has to revoke."""
         return self.replaced is not None
+
+
+def _old(token: SavedToken, more: str = "") -> str:
+    user = printable(token.user)
+    return f"the old token (ID {token.token_id}, made for {user}{more})"
 
 
 def carried_out(
@@ -83,9 +99,27 @@ def carried_out(
     if progress.something_left:
         status = NOT_DONE
     lines += progress.lines()
+    if status == 1 and progress.result is None and progress.unsaved is not None:
+        lines.append(progress.unsaved)
     tell = note if only_notes or status == 1 else conclude
-    tell("".join(f"{line}\n" for line in lines))
+    if lines:
+        tell("".join(f"{line}\n" for line in lines))
     return status
+
+
+async def telling_when_stopped(
+    work: Coroutine[object, object, None], waiting: str
+) -> None:
+    """Run *work*; when Ctrl-C stops it, say at once what its end is *waiting* for."""
+    task = asyncio.create_task(work)
+    try:
+        _ = await asyncio.wait({task})
+    except asyncio.CancelledError:
+        note(f"stopping: {waiting}\n")
+        _ = task.cancel()
+        _ = await asyncio.gather(task, return_exceptions=True)
+        raise
+    task.result()
 
 
 def tell_waiting() -> None:
@@ -135,18 +169,25 @@ def save_token(
     file, host, certificate = place
     kept = with_token(file.tokens.kept_for(host), level, token)
     kept = kept.model_copy(update={"certificate": certificate})
+    result = f"saved {described(host, level, token)}"
     before = file.tokens
     failure = None
     try:
-        file.save(before.with_vco(host, kept))
-    except TokenFileError as error:
-        failure = error
-    # A save can fail although the new file is in place. Equal content would not tell:
-    # the token can have been in the file before.
-    in_place = file.tokens is not before
-    if in_place:
-        progress.replaced = old
-        progress.result = f"saved {described(host, level, token)}"
+        try:
+            file.save(before.with_vco(host, kept))
+        except TokenFileError as error:
+            failure = error
+        # A save can fail although the new file is in place. Equal content would not
+        # tell: the token can have been in the file before.
+        in_place = file.tokens is not before
+        if in_place:
+            progress.done(result, old)
+    except KeyboardInterrupt:
+        # A second Ctrl-C stops the save anywhere; the first one only asks to stop.
+        file.read_again()
+        if file.tokens.kept_for(host) == kept:
+            progress.done(result, old)
+        raise
     if failure is not None:
         raise CommandEndedError(NOT_DONE if in_place else 1, str(failure))
 
@@ -155,6 +196,8 @@ async def end_old(
     sender: Sender, level: LoginLevel, old: SavedToken, progress: Progress
 ) -> None:
     """Revoke the token that was replaced, and keep in *progress* how that went."""
-    progress.not_revoked = await revoke_failure(sender, level, old.token_id)
-    if progress.not_revoked is None:
+    revocation = await revoked(sender, level, old.token_id)
+    progress.not_revoked = revocation.failure
+    if revocation.failure is None:
         progress.replaced = None
+        progress.ended = None if revocation.was_dead else old
