@@ -4,7 +4,7 @@ Adopt sends nothing to the VCO and writes no state. A rename made in the VCO mov
 the file to the new name with `renamed_from` and rewrites references to it.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -32,15 +32,21 @@ from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.selection import Chosen, Selection
 from pyvelo.manage.state import State
 from pyvelo.manage.units import moved_units
+from pyvelo.manage.validate import validate
 from pyvelo.manage.yaml_write import (
     Replacement,
     WriteRefused,
     checked_text,
     read_written,
     replace_files,
+    yaml_value,
 )
 
 _UNLIKE: Final = "the edits would not give the files the VCO's values here"
+_UNFIT: Final = (
+    "the files would not fit together: {}; adopt what else changed there with it,"
+    " or edit the files"
+)
 _TAKEN: Final = "a file with the VCO's name exists; move it away to adopt the rename"
 
 
@@ -55,6 +61,8 @@ class Adopted:
 
 
 class _Checked(NamedTuple):
+    key: ResourceKey
+    """The resource by its name in the VCO."""
     file: PurePosixPath
     destination: PurePosixPath
     text: str
@@ -106,7 +114,9 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
         if edits:
             text = checked_text(written, model, edits)
             destination = _destination(directory, file, moved.get(key))
-            checked.append(_Checked(file, destination, text, tuple(edits)))
+            new = moved.get(key, key)
+            checked.append(_Checked(new, file, destination, text, tuple(edits)))
+    _refuse_unfit(documents, checked, moved, directory)
     replace_files(
         [
             Replacement(directory / one.file, one.text, directory / one.destination)
@@ -123,6 +133,24 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
             }
         ),
     )
+
+
+def _refuse_unfit(
+    documents: Documents, checked: Sequence[_Checked], moved: Moved, directory: Path
+) -> None:
+    """Raise `WriteRefused` when the files, once *checked* is written, do not fit."""
+    resources = {
+        moved.get(key, key): resource for key, resource in documents.resources()
+    }
+    files = {moved.get(key, key): file for key, file in documents.files.items()}
+    for one in checked:
+        value = yaml_value(one.text, directory / one.file)
+        resources[one.key] = RESOURCES[one.key.kind].model_validate(value)
+    problems = validate(Documents.of(documents.target, resources, files))
+    if problems:
+        paths = tuple(path for one in checked for path in one.paths)
+        reason = "; ".join(map(str, problems))
+        raise WriteRefused(directory / checked[0].file, paths, _UNFIT.format(reason))
 
 
 def _renames(plan: Plan, picked: Chosen) -> Moved:

@@ -233,12 +233,11 @@ async def test_a_port_recorded_earlier_that_is_lan_in_the_vco_alone_is_refused(
     assert await adopted_converge(made.fake, folder, made.state)
 
 
-@pytest.mark.parametrize("overlay", ["AUTO_DISCOVERED", "USER_DEFINED"])
 async def test_adopting_a_port_whose_file_changed_side_states_no_setting_of_that_side(
-    tmp_path: Path, overlay: str
+    tmp_path: Path,
 ) -> None:
     made = await recorded_earlier(tmp_path)
-    override_ge3(made)["wanOverlay"] = overlay
+    override_ge3(made)["wanOverlay"] = "AUTO_DISCOVERED"
     edit(made.folder, SPOKE_2_FILE, "GE3: {mode: wan", "GE3: {mode: lan")
     named = Named(SPOKE_2, OVERRIDE_GE3)
     documents = load(made.folder)

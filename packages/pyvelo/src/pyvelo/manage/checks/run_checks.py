@@ -11,6 +11,7 @@ from pyvelo.manage.checks.edge_subinterfaces import (
 from pyvelo.manage.checks.high_availability_checks import high_availability_problems
 from pyvelo.manage.checks.kept_vlan_refusals import kept_vlan_problems
 from pyvelo.manage.checks.port_take_overs import port_take_over_problems
+from pyvelo.manage.checks.ports_in_use import port_use_problems
 from pyvelo.manage.checks.profile_refusals import profile_refusals
 from pyvelo.manage.checks.profile_vlan_refusals import profile_vlan_problems
 from pyvelo.manage.checks.proposed_run import Check, ProposedRun, reads_nothing
@@ -29,6 +30,7 @@ def _profile_problems(run: ProposedRun) -> Iterator[Problem]:
 
 CHECKS: Final[tuple[Check, ...]] = (
     reads_nothing(lambda run: port_take_over_problems(run.documents, run.snapshot)),
+    reads_nothing(port_use_problems),
     reads_nothing(_profile_problems),
     reads_nothing(
         lambda run: profile_vlan_problems(run.documents, run.snapshot, run.after)

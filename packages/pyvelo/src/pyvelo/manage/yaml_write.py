@@ -135,7 +135,7 @@ def checked_text(
     new_text = _dumped(yaml, root)
     if Counter(kept) - Counter(_comment_lines(new_text)):
         raise WriteRefused(file, paths, _DROPS)
-    after = _validated(file, model, _read_back(new_text, file), paths, "with the edits")
+    after = _validated(file, model, yaml_value(new_text, file), paths, "with the edits")
     expected = flatten(_validated(file, model, wanted, paths, "with the edits"))
     wrong = misplaced(model, before, expected.leaves, flatten(after).leaves, edits)
     if wrong:
@@ -198,7 +198,8 @@ def _as_written(text: str, file: Path) -> dict[str, Json]:
     return document
 
 
-def _read_back(text: str, file: Path) -> object:
+def yaml_value(text: str, file: Path) -> object:
+    """The document in *text*, written for *file*, by the strict loader."""
     return _loaded(text, file, "the written file")
 
 
