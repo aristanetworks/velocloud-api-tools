@@ -17,7 +17,7 @@ from lab_stages import FIXTURES, VLAN_UI, WRITE_CHECKS, stage_json
 from manage_testing.answers import ERRORS
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list, map_scalars
 from pyvelo.manage.bindings.helpers import module_refs
 from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
 from pyvelo.wire.fills import completed, newest_fill
@@ -57,11 +57,7 @@ def unscrubbed(row: Row) -> Row:
 
 
 def swapped(value: Json, names: dict[Any, Any]) -> Json:
-    if is_dict(value):
-        return {k: swapped(v, names) for k, v in value.items()}
-    if is_list(value):
-        return [swapped(v, names) for v in value]
-    return cast("Json", names.get(value, value))
+    return map_scalars(value, lambda _, scalar: names.get(scalar, scalar))
 
 
 def ref_data(row: Row) -> dict[str, Json]:

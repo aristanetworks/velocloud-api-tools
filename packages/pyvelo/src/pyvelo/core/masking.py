@@ -3,11 +3,11 @@
 from collections.abc import Mapping
 from typing import Final
 
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, JsonPath, JsonScalar, map_scalars
 
 _HIDDEN: Final = "***"
 _ENCRYPTED: Final = "{ENCRYPTED}"
-"""How a secret begins that the VCO gives only in encrypted form."""
+"""How a secret begins for a user who may not see it, encrypted anew at each read."""
 
 _SECRETS: Final[frozenset[tuple[str, ...]]] = frozenset(
     {
@@ -47,39 +47,38 @@ _SECRETS: Final[frozenset[tuple[str, ...]]] = frozenset(
 _MOST_KEYS: Final = max(map(len, _SECRETS))
 
 
-def is_secret(field: tuple[str, ...]) -> bool:
-    """Whether *field*, its keys without list positions, is or lies in a secret."""
+def is_secret(field: JsonPath) -> bool:
+    """Whether *field* is or lies in a secret; the list positions in it do not count."""
+    keys = tuple(step for step in field if isinstance(step, str))
     return any(
-        field[start : start + count] in _SECRETS
-        for start in range(len(field))
+        keys[start : start + count] in _SECRETS
+        for start in range(len(keys))
         for count in range(1, _MOST_KEYS + 1)
     )
 
 
-def _hidden(value: Json) -> Json:
-    """*value* with every scalar in it hidden, but not switches, nulls and blanks."""
-    if is_dict(value):
-        return {key: _hidden(item) for key, item in value.items()}
-    if is_list(value):
-        return [_hidden(item) for item in value]
-    return value if value is None or isinstance(value, bool) or value == "" else _HIDDEN
+def _is_encrypted(value: JsonScalar) -> bool:
+    return isinstance(value, str) and value.startswith(_ENCRYPTED)
 
 
-def masked(value: Json, *, at: tuple[str, ...] = ()) -> Json:
-    """*value*, stored in field *at*, with `***` for each secret at any depth."""
-    if is_secret(at):
-        return _hidden(value)
-    if is_dict(value):
-        return masked_object(value, at=at)
-    if is_list(value):
-        return [masked(item, at=at) for item in value]
-    if isinstance(value, str) and value.startswith(_ENCRYPTED):
-        return _HIDDEN
-    return value
+def _shown(at: JsonPath, value: JsonScalar) -> Json:
+    if value is None or isinstance(value, bool) or value == "":
+        return value
+    return _HIDDEN if is_secret(at) or _is_encrypted(value) else value
 
 
-def masked_object(
-    value: Mapping[str, Json], *, at: tuple[str, ...] = ()
-) -> dict[str, Json]:
+def masked(value: Json, *, at: JsonPath = ()) -> Json:
+    """*value*, stored at *at*, with `***` for each secret in it that is set."""
+    return map_scalars(value, _shown, at=at)
+
+
+def masked_object(value: Mapping[str, Json]) -> dict[str, Json]:
     """The object *value* as `masked` returns it."""
-    return {key: masked(item, at=(*at, key)) for key, item in value.items()}
+    return {key: masked(item, at=(key,)) for key, item in value.items()}
+
+
+def without_ciphertexts(value: Json) -> Json:
+    """A copy of *value* that has only the mark of each encrypted secret."""
+    return map_scalars(
+        value, lambda _, scalar: _ENCRYPTED if _is_encrypted(scalar) else scalar
+    )

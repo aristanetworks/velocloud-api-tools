@@ -9,7 +9,7 @@ from lab_stages import FIXTURES, entries, stage_json
 from manage_testing import ModuleStore
 from manage_testing.answers import ERRORS, RpcError
 from manage_testing.object_store import ConfigurationStack
-from pyvelo.core.json import Json, copy_json, is_dict, is_list
+from pyvelo.core.json import Json, copy_json, is_dict, json_leaves
 from pyvelo.manage.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.manage.bindings.rules_get import GROUP_KINDS, SIDE_KEYS
 from pyvelo.manage.snapshot import OBJECT_GROUP_TYPES
@@ -335,14 +335,11 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
 
 
 def group_ids_used(value: Json) -> set[str]:
-    if is_dict(value):
-        named = {
-            v for k, v in value.items() if k in RULE_GROUP_KEYS and isinstance(v, str)
-        }
-        return named.union(*map(group_ids_used, value.values()))
-    if is_list(value):
-        return set().union(*map(group_ids_used, value))
-    return set()
+    return {
+        leaf
+        for path, leaf in json_leaves(value)
+        if path and path[-1] in RULE_GROUP_KEYS and isinstance(leaf, str)
+    }
 
 
 def _on_rule_write(store: ModuleStore, new: Row, old: Row | None) -> None:

@@ -3,10 +3,9 @@
 The VCO neither adds nor checks them, but lists who uses a hub only from them.
 """
 
-from collections.abc import Iterator
 from typing import Final
 
-from pyvelo.core.json import Json, is_dict, is_list, same_json
+from pyvelo.core.json import Json, json_strings, same_json
 from pyvelo.manage.bindings.helpers import (
     SEGMENT_REF,
     as_object,
@@ -22,17 +21,6 @@ from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.snapshot import ProfileWire
 
 BACKHAUL_REF: Final = "deviceSettings:backHaulEdge"
-
-
-def _texts(node: Json) -> Iterator[str]:
-    if isinstance(node, str):
-        yield node
-    elif is_dict(node):
-        for value in node.values():
-            yield from _texts(value)
-    elif is_list(node):
-        for item in node:
-            yield from _texts(item)
 
 
 def _hub(row: dict[str, Json]) -> str:
@@ -63,7 +51,7 @@ def _needed(wire: ProfileWire, module: dict[str, Json]) -> list[dict[str, Json]]
         for row in refs(wire, "deviceSettings", SEGMENT_REF)
     }
     named = {
-        segment_name(entry): {*_texts(list[Json](policy_rows(entry)))}
+        segment_name(entry): {*json_strings(list[Json](policy_rows(entry)))}
         for entry in rows_at(module.get("data"), "segments")
     }
 

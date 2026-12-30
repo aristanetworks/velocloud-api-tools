@@ -15,6 +15,7 @@ from pyvelo.core.json import (
     copy_json,
     is_dict,
     is_list,
+    map_scalars,
     same_json,
 )
 
@@ -144,13 +145,9 @@ def _rewrite(value: Json, steps: tuple[str, ...], rewrite: Rewrite) -> None:
 
 
 def _generated(value: Json) -> Json:
-    if value == GENERATED:
-        return str(uuid.uuid4())
-    if is_dict(value):
-        return {k: _generated(v) for k, v in value.items()}
-    if is_list(value):
-        return [_generated(v) for v in value]
-    return value
+    return map_scalars(
+        value, lambda _, scalar: str(uuid.uuid4()) if scalar == GENERATED else scalar
+    )
 
 
 def stored_as(
