@@ -14,6 +14,7 @@ from pyvelo.manage.operations.record import (
     Shown,
     VerifiedBy,
 )
+from pyvelo.manage.rights import Right
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,9 @@ class CreateProfile(OperationRecord):
     writes: ClassVar[FieldPath | None] = None
     created: ClassVar[Created | None] = "empty"
     verified_by: ClassVar[VerifiedBy] = "created"
+    rights: ClassVar[frozenset[Right]] = frozenset(
+        {Right("CREATE", "ENTERPRISE_PROFILE")}
+    )
     resource: ResourceKey
 
     @override
@@ -47,6 +51,9 @@ class ProvisionEdge(OperationRecord):
     writes: ClassVar[FieldPath | None] = None
     created: ClassVar[Created | None] = "record"
     verified_by: ClassVar[VerifiedBy] = "created"
+    rights: ClassVar[frozenset[Right]] = frozenset(
+        {Right("CREATE", "EDGE"), Right("READ", "LICENSE")}
+    )
     resource: ResourceKey
     profile: ResourceKey
     model: str
@@ -75,6 +82,7 @@ class CreateAddressGroup(OperationRecord):
     writes: ClassVar[FieldPath | None] = None
     created: ClassVar[Created | None] = "whole"
     verified_by: ClassVar[VerifiedBy] = "created"
+    rights: ClassVar[frozenset[Right]] = frozenset({Right("CREATE", "OBJECT_GROUP")})
     resource: ResourceKey
     prefixes: tuple[IPv4Network, ...]
     domains: tuple[str, ...]
@@ -100,6 +108,7 @@ class CreateServiceGroup(OperationRecord):
     writes: ClassVar[FieldPath | None] = None
     created: ClassVar[Created | None] = "whole"
     verified_by: ClassVar[VerifiedBy] = "created"
+    rights: ClassVar[frozenset[Right]] = frozenset({Right("CREATE", "OBJECT_GROUP")})
     resource: ResourceKey
     group: ServiceGroup
 

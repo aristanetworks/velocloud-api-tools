@@ -4,13 +4,11 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
-from pyvelo.client import VcoClient
-from pyvelo.client.credentials import get_vco_credentials
-from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.adopt import adopt
 from pyvelo.manage.command_line import PROGRAM, CommandParser
@@ -24,7 +22,8 @@ from pyvelo.manage.plan import holds_refusals, plan_offline, render_plan
 from pyvelo.manage.plan_run import BeforeWrites, Planned, plan_unwritten
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.read import read_snapshot, render_observations
-from pyvelo.manage.run import apply, roll_back
+from pyvelo.manage.rights import lacking
+from pyvelo.manage.run import apply, rights_needed, roll_back, tried_rights
 from pyvelo.manage.run_plan import Shown, show_drift, show_run_plan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.selection import (
@@ -33,10 +32,16 @@ from pyvelo.manage.selection import (
     SelectionRefused,
     parse_selection,
 )
-from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import StateError, StateSaveError
 from pyvelo.manage.state_files import opened_store, read_state
-from pyvelo.manage.tokens import add_token_commands, run_token_command
+from pyvelo.manage.tokens import (
+    Access,
+    CommandEndedError,
+    Trial,
+    access,
+    add_token_commands,
+    run_token_command,
+)
 from pyvelo.manage.validate import check
 from pyvelo.manage.yaml_write import WriteRefused
 
@@ -67,6 +72,15 @@ def _named(args: argparse.Namespace) -> _Named:
     words: list[str] = args.what
     everything: bool = args.all
     return _Named(words, everything=everything)
+
+
+class _Started(NamedTuple):
+    """What a run is told once its plan is printed."""
+
+    status: int
+    """That of a command which prints the plan and does nothing else."""
+    refusal: str | None
+    """Why the token may not do the plan, if so."""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -114,49 +128,59 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _with_client[T](
-    client: VcoClientProtocol | None,
-    act: Callable[[VcoClientProtocol], Awaitable[T]],
-    *,
-    read_only: bool,
-) -> T:
+type _Way = Access | VcoClientProtocol
+"""How a command reaches the VCO: with a token it found, or a client it was given."""
+
+
+@contextmanager
+def _way(
+    documents: Documents, client: VcoClientProtocol | None, *, trial: Trial | None
+) -> Generator[_Way]:
+    """The way for a run, whose token must have the rights that *trial* finds.
+
+    Without a *trial* the command only reads, and prints no plan that could start with
+    the token: one that is not the enterprise's own is said on standard error.
+    """
     if client is not None:
-        return await act(client)
-    host, token = get_vco_credentials()
-    async with VcoClient(host, token, read_only=read_only) as live:
-        return await act(live)
+        yield client
+        return
+    with access(documents.target, trial=trial) as found:
+        if trial is None and found.another:
+            sys.stderr.write(f"{found.lines}\n")
+        yield found
 
 
-async def _observe(documents: Documents, client: VcoClientProtocol | None) -> Snapshot:
-    names = documents.resource_names()
-    enterprise = documents.target.enterprise
+def _done[T](
+    way: _Way, act: Callable[[VcoClientProtocol], Awaitable[T]], *, read_only: bool
+) -> T:
+    """The result of *act* with a client of *way*."""
 
-    async def act(vco: VcoClientProtocol) -> Snapshot:
-        return await observe(vco, enterprise=enterprise, names=names, ids={})
+    async def acting() -> T:
+        if not isinstance(way, Access):
+            return await act(way)
+        async with way.client(read_only=read_only) as live:
+            return await act(live)
 
-    return await _with_client(client, act, read_only=True)
+    return asyncio.run(acting())
 
 
-def _reached[T](
-    client: VcoClientProtocol | None,
-    act: Callable[[VcoClientProtocol], Awaitable[T]],
-    *,
-    read_only: bool,
-) -> T | None:
-    """*act*'s result, or None when no credentials reach the VCO (said on stderr)."""
-    try:
-        return asyncio.run(_with_client(client, act, read_only=read_only))
-    except VcoCredentialsError as error:
-        sys.stderr.write(f"{error}\n")
-        return None
+def _author(way: _Way) -> str | None:
+    return way.author if isinstance(way, Access) else None
 
 
 def _print_observed(
     documents: Documents, client: VcoClientProtocol | None, *, show_defaults: bool
 ) -> int:
+    names = documents.resource_names()
+    enterprise = documents.target.enterprise
     try:
-        snapshot = asyncio.run(_observe(documents, client))
-    except (ObserveError, VcoCredentialsError) as error:
+        with _way(documents, client, trial=None) as way:
+            snapshot = _done(
+                way,
+                lambda vco: observe(vco, enterprise=enterprise, names=names, ids={}),
+                read_only=True,
+            )
+    except ObserveError as error:
         sys.stderr.write(f"{error}\n")
         return FAILED
     observations = read_snapshot(snapshot)
@@ -166,19 +190,35 @@ def _print_observed(
     return HELD if any(o.held for o in observations.values()) else 0
 
 
-def _reported(report: RunReport | None, *, show_defaults: bool = False) -> int:
-    if report is None:
-        return FAILED
+def _reported(report: RunReport, *, show_defaults: bool = False) -> int:
     sys.stdout.write(render_report(report, show_defaults=show_defaults))
     if report.ok:
         return 0
     return REFUSED if report.refused is not None else NOT_DONE
 
 
-def _printing_plan(documents: Documents) -> BeforeWrites:
-    def show(planned: Planned) -> None:
-        sys.stdout.write(show_run_plan(planned, documents).text)
+def _show_start(way: _Way, planned: Planned, documents: Documents) -> _Started:
+    """Print the token and the plan of a run, before anything is written."""
+    shown = show_run_plan(planned, documents)
+    if not isinstance(way, Access):
+        sys.stdout.write(shown.text)
+        return _Started(shown.status, None)
+    sys.stdout.write(f"{way.lines}\n{shown.text}")
+    missing = () if way.rights is None else lacking(way.rights, rights_needed(planned))
+    if not missing:
+        return _Started(shown.status, None)
+    return _Started(
+        REFUSED,
+        "refused: the plan changed while the token was chosen, and now needs"
+        f" {', '.join(map(str, missing))}; run the command again",
+    )
+
+
+def _printing_plan(way: _Way, documents: Documents) -> BeforeWrites:
+    def show(planned: Planned) -> str | None:
+        started = _show_start(way, planned, documents)
         sys.stdout.flush()
+        return started.refusal
 
     return show
 
@@ -191,42 +231,31 @@ def _apply(
     *,
     show_defaults: bool,
 ) -> int:
-    with opened_store(state, documents.target.name) as store:
-        report = _reached(
+    with (
+        opened_store(state, documents.target.name) as store,
+        _way(
+            documents,
             client,
+            trial=lambda vco: tried_rights(documents, vco, store.state),
+        ) as way,
+    ):
+        report = _done(
+            way,
             lambda vco: apply(
                 documents,
                 vco,
                 store,
                 commit=commit,
-                before_writes=_printing_plan(documents),
+                before_writes=_printing_plan(way, documents),
+                author=_author(way),
             ),
             read_only=False,
         )
     return _reported(report, show_defaults=show_defaults)
 
 
-def _settled[T](
-    documents: Documents,
-    named: _Named,
-    client: VcoClientProtocol | None,
-    act: Callable[[VcoClientProtocol, Selection], Awaitable[T]],
-    *,
-    read_only: bool,
-) -> T | int:
-    """*act*'s result on the selection *named*, or the exit status refusing it."""
-    try:
-        selection = parse_selection(
-            named.words, documents.files, everything=named.everything
-        )
-        result = _reached(client, lambda vco: act(vco, selection), read_only=read_only)
-    except SelectionRefused as refused:
-        sys.stdout.write(f"{refused}\n")
-        return REFUSED
-    except WriteRefused as refused:
-        sys.stdout.write(f"refused: {refused}\n")
-        return REFUSED
-    return FAILED if result is None else result
+def _selection(documents: Documents, named: _Named) -> Selection:
+    return parse_selection(named.words, documents.files, everything=named.everything)
 
 
 def _rollback(
@@ -236,19 +265,29 @@ def _rollback(
     commit: str,
     client: VcoClientProtocol | None,
 ) -> int:
-    async def act(vco: VcoClientProtocol, selection: Selection) -> RunReport:
-        with opened_store(state, documents.target.name) as store:
-            return await roll_back(
+    selection = _selection(documents, named)
+    with (
+        opened_store(state, documents.target.name) as store,
+        _way(
+            documents,
+            client,
+            trial=lambda vco: tried_rights(documents, vco, store.state, selection),
+        ) as way,
+    ):
+        report = _done(
+            way,
+            lambda vco: roll_back(
                 documents,
                 vco,
                 store,
                 selection,
                 commit=commit,
-                before_writes=_printing_plan(documents),
-            )
-
-    report = _settled(documents, named, client, act, read_only=False)
-    return report if isinstance(report, int) else _reported(report)
+                before_writes=_printing_plan(way, documents),
+                author=_author(way),
+            ),
+            read_only=False,
+        )
+    return _reported(report)
 
 
 def _adopt(
@@ -258,21 +297,14 @@ def _adopt(
     named: _Named,
     client: VcoClientProtocol | None,
 ) -> int:
-    result = _settled(
-        documents,
-        named,
-        client,
-        lambda vco, selection: adopt(
-            documents,
-            vco,
-            read_state(state, documents.target.name),
-            selection,
-            directory=directory,
-        ),
-        read_only=True,
-    )
-    if isinstance(result, int):
-        return result
+    selection = _selection(documents, named)
+    held = read_state(state, documents.target.name)
+    with _way(documents, client, trial=None) as way:
+        result = _done(
+            way,
+            lambda vco: adopt(documents, vco, held, selection, directory=directory),
+            read_only=True,
+        )
     if isinstance(result, RunReport):
         return _reported(result)
     if not result.files:
@@ -285,34 +317,45 @@ def _adopt(
     return 0
 
 
-def _show_run(
-    documents: Documents,
-    state: Path,
-    client: VcoClientProtocol | None,
-    show: Callable[[Planned | RunReport, Documents], Shown],
-    *,
-    stamps_comments: bool,
-) -> int:
-    """Print what *show* says of an apply's plan; nothing is sent or saved."""
-    planned = _reached(
-        client,
-        lambda vco: plan_unwritten(
-            documents,
-            vco,
-            read_state(state, documents.target.name),
-            stamps_comments=stamps_comments,
-        ),
-        read_only=True,
-    )
-    if planned is None:
-        return FAILED
-    shown = show(planned, documents)
+def _printed(shown: Shown) -> int:
     sys.stdout.write(shown.text)
     return shown.status
 
 
+def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) -> int:
+    held = read_state(state, documents.target.name)
+    with _way(documents, client, trial=None) as way:
+        planned = _done(
+            way, lambda vco: plan_unwritten(documents, vco, held), read_only=True
+        )
+    return _printed(show_drift(planned, documents))
+
+
+def _plan_with_state(
+    documents: Documents, state: Path, client: VcoClientProtocol | None
+) -> int:
+    """Print what an apply would start with; nothing is sent or saved."""
+    held = read_state(state, documents.target.name)
+    with _way(
+        documents, client, trial=lambda vco: tried_rights(documents, vco, held)
+    ) as way:
+        planned = _done(
+            way,
+            lambda vco: plan_unwritten(
+                documents, vco, held, stamps_comments=True, author=_author(way)
+            ),
+            read_only=True,
+        )
+    if isinstance(planned, RunReport):
+        return _printed(show_run_plan(planned, documents))
+    started = _show_start(way, planned, documents)
+    if started.refusal is not None:
+        sys.stdout.write(f"{started.refusal}\n")
+    return started.status
+
+
 def _explained(command: Callable[[], int]) -> int:
-    """*command*'s exit status; state refused or not saved is said and has its own."""
+    """*command*'s exit status; what refuses or ends it is said and has its own."""
     try:
         return command()
     except StateSaveError as error:
@@ -325,6 +368,15 @@ def _explained(command: Callable[[], int]) -> int:
     except StateError as error:
         sys.stdout.write(f"refused: {error}\n")
         return REFUSED
+    except SelectionRefused as refused:
+        sys.stdout.write(f"{refused}\n")
+        return REFUSED
+    except WriteRefused as refused:
+        sys.stdout.write(f"refused: {refused}\n")
+        return REFUSED
+    except CommandEndedError as error:
+        sys.stderr.write(f"{error}\n")
+        return error.status
 
 
 def main(
@@ -354,9 +406,7 @@ def main(
             client,
             show_defaults=args.show_defaults,
         ),
-        "drift": lambda: _show_run(
-            documents, args.state, client, show_drift, stamps_comments=False
-        ),
+        "drift": lambda: _drift(documents, args.state, client),
         "rollback": lambda: _rollback(
             documents, args.state, _named(args), args.commit, client
         ),
@@ -366,9 +416,7 @@ def main(
         "plan": lambda: (
             _print_plan(documents)
             if args.state is None
-            else _show_run(
-                documents, args.state, client, show_run_plan, stamps_comments=True
-            )
+            else _plan_with_state(documents, args.state, client)
         ),
     }
     return _explained(commands[args.command])

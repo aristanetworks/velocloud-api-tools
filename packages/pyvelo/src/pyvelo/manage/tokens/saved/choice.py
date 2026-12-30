@@ -1,12 +1,19 @@
 """The saved tokens of a VCO with their levels, and the choice of one of them."""
 
+import shlex
 from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import NamedTuple
+from datetime import datetime, timedelta
+from typing import Final, NamedTuple
 
-from pyvelo.manage.tokens.messages import printable, refusal
+from pyvelo.manage.tokens.messages import (
+    CommandEndedError,
+    printable,
+    refusal,
+    to_copy,
+)
 from pyvelo.manage.tokens.opening import looked_up
 from pyvelo.manage.tokens.saved.file import (
     SavedToken,
@@ -28,6 +35,9 @@ from pyvelo.manage.tokens.vco.levels import (
     token_of,
     who_has,
 )
+
+SOON_DAYS: Final = 7
+"""A token that expires within so many days is to be renewed."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -65,6 +75,14 @@ class ChosenToken(NamedTuple):
         """The token, saved for *host*, as a message names it."""
         return f"the {token_of(self.level, self.token.user, host, by_id=self.by_id)}"
 
+    def misfiled(self, host: str, owner: str) -> CommandEndedError:
+        """The refusal of the token, saved for *host*, as one for *owner* in truth."""
+        who = who_has(self.level, self.token.user, by_id=True)
+        return refusal(
+            f"the token saved for {who} on {host} is one for {owner}; save it under its"
+            f" present owner with:\n{to_copy(f'token add {shlex.quote(host)}')}"
+        )
+
 
 def saved_tokens(kept: VcoTokens) -> list[ChosenToken]:
     """Every token *kept* for a VCO: the operator's, the MSPs', the enterprises'."""
@@ -97,6 +115,20 @@ def tokens_of_every_host(tokens: TokenFile) -> list[tuple[str, ChosenToken]]:
         for host, kept in sorted(tokens.vcos.items())
         for one in saved_tokens(kept)
     ]
+
+
+def expires_soon(token: SavedToken, now: datetime) -> bool:
+    """Whether *token* has at most `SOON_DAYS` left, or has expired."""
+    return token.expires <= now + timedelta(days=SOON_DAYS)
+
+
+def renew_command(host: str, level: Level, kept: VcoTokens) -> str:
+    """The command for the token of *level*, with the ID if *kept* has several."""
+    command = f"token renew {shlex.quote(host)} {level.word}"
+    same = [one for one in saved_tokens(kept) if one.level.word == level.word]
+    if isinstance(level, OwnedLevel) and len(same) > 1:
+        return f"{command} {level.owner_id}"
+    return command
 
 
 def _chosen_token(

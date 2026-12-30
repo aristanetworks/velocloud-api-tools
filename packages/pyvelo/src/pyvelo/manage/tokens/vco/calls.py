@@ -51,7 +51,7 @@ class Sender(Protocol):
 
 @final
 class TokenSession:
-    """Sends calls with an API token; `signed_in` makes it."""
+    """Sends calls with an API token."""
 
     def __init__(self, host: str, client: VcoClient) -> None:
         """Send to *host* with *client*."""

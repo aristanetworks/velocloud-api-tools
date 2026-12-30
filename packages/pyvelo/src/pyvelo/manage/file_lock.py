@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 
 class LocksUnsupportedError(Exception):
@@ -32,3 +32,18 @@ def locked(opened: Callable[[], int], *, shared: bool, wait: bool) -> Generator[
         yield
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def locked_after_waiting(
+    opened: Callable[[], int], *, shared: bool, waiting: Callable[[], None] | None
+) -> Generator[None]:
+    """Hold the lock like `locked`; calls *waiting* before it waits for another."""
+    with ExitStack() as held:
+        try:
+            held.enter_context(locked(opened, shared=shared, wait=False))
+        except BlockingIOError:
+            if waiting is not None:
+                waiting()
+            held.enter_context(locked(opened, shared=shared, wait=True))
+        yield

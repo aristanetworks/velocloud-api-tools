@@ -25,7 +25,7 @@ from pydantic_core import PydanticCustomError
 
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.durable_folders import UnsyncedError, make_folder, write_file
-from pyvelo.manage.file_lock import LocksUnsupportedError, locked
+from pyvelo.manage.file_lock import LocksUnsupportedError, locked_after_waiting
 from pyvelo.manage.load import empty_values
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.yaml import dump_yaml, load_yaml
@@ -270,12 +270,9 @@ def changing_tokens(
     with ExitStack() as held:
         # Only taking the lock is translated, not an error of the command that holds it.
         try:
-            try:
-                held.enter_context(locked(opened, shared=False, wait=False))
-            except BlockingIOError:
-                if waiting is not None:
-                    waiting()
-                held.enter_context(locked(opened, shared=False, wait=True))
+            held.enter_context(
+                locked_after_waiting(opened, shared=False, waiting=waiting)
+            )
         except LocksUnsupportedError as error:
             raise TokenFileError("saving tokens needs Linux or macOS") from error
         except OSError as error:

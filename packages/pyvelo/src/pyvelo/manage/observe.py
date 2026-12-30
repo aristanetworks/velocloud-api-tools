@@ -112,14 +112,14 @@ def _chosen(
 
 
 async def read_own_enterprise(client: VcoClientProtocol) -> EnterpriseIdentity:
-    """The enterprise of *client*'s token; refused when it has no logical ID."""
+    """The enterprise that *client* works in; refused when it has no logical ID."""
     return await checked_read(
         "the enterprise", enterprise_identity(client.enterprise, None)
     )
 
 
 async def read_enterprise(client: VcoClientProtocol, name: str) -> EnterpriseIdentity:
-    """The enterprise of *client*'s token; refused when it is not named *name*."""
+    """The enterprise that *client* works in; refused when it is not named *name*."""
     found = await read_own_enterprise(client)
     if found.name != name:
         raise ObserveError(f"the token's enterprise is {found.name!r}, not {name!r}")

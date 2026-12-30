@@ -8,8 +8,34 @@ from uuid import UUID
 
 import httpx2
 from api_tokens import jwt_with
+from fake_vco import (
+    CLONE,
+    DELETE_EDGE,
+    DISABLE_BACKHAUL,
+    DISABLE_HUB,
+    EDGE_LIST,
+    EDGES,
+    ENABLE_BACKHAUL,
+    ENABLE_HUB,
+    MOVE,
+    PROFILES,
+    PROVISION,
+    SECRETS,
+    SERVICES_READ,
+    STACK,
+    UPDATE,
+    FakeVco,
+    client_of,
+)
+from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
+from fake_vco_hubs import DELETE_PROFILE
+from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
+from lab_vco import VERSION_READ
 from manage_testing import RpcError, make_error_response, make_jsonrpc_response
+from pyvelo.client import VcoClient
 from pyvelo.core.json import Json, dig, is_dict
+from pyvelo.manage.needed_rights import EVERY_RIGHT
+from pyvelo.manage.rights import Action, Right, lacking
 from tls_support import LostAnswerError
 
 type LevelName = Literal["operator", "msp", "enterprise"]
@@ -50,14 +76,79 @@ EXPIRED: Final = RpcError(-32000, "tokenError [API Token has expired]")
 
 UUID_NUMBERS: Final = count(1)
 
+NOT_OF_THE_MSP: Final = RpcError(
+    -32603, "MSP user does not have permission to access requested enterprise"
+)
+NO_SUCH_ENTERPRISE: Final = RpcError(
+    -32603, "unable to find enterprise for operator enterprise context"
+)
+OWN_ENTERPRISE: Final = "enterprise/getEnterprise"
+SESSION_RIGHTS: Final = "role/getSessionPrivileges"
+OPERATOR_LIST: Final = "network/getNetworkEnterprises"
+MSP_LIST: Final = "enterpriseProxy/getEnterpriseProxyEnterprises"
+APPLICATIONS: Final = "configuration/getIdentifiableApplications"
+
+
+def closed_to(user_type: str, method: str) -> RpcError:
+    return RpcError(-32603, f"user type [{user_type}] not allowed to method [{method}]")
+
+
+def without_right(right: Right, method: str) -> RpcError:
+    named = f" [{right}]"
+    if method.startswith("configuration/"):
+        named = "s"
+    return RpcError(
+        -32603, f"user does not have privilege{named} required to access [{method}]"
+    )
+
+
 OTHER_LEVEL: Final[Mapping[tuple[LevelName, str], RpcError]] = {
-    ("enterprise", "enterpriseProxy/getEnterpriseProxy"): RpcError(
-        -32603,
-        "user type [ENTERPRISE_USER] not allowed to method"
-        " [enterpriseProxy/getEnterpriseProxy]",
-    ),
-    ("msp", "enterprise/getEnterprise"): RpcError(-32003, "validationError"),
+    **{
+        ("enterprise", method): closed_to("ENTERPRISE_USER", method)
+        for method in ("enterpriseProxy/getEnterpriseProxy", OPERATOR_LIST, MSP_LIST)
+    },
+    ("msp", OPERATOR_LIST): closed_to("MSP_USER", OPERATOR_LIST),
+    ("msp", OWN_ENTERPRISE): RpcError(-32003, "validationError"),
 }
+
+
+def _on(name: str, *actions: Action) -> frozenset[Right]:
+    return frozenset(Right(action, name) for action in actions)
+
+
+_PROFILE: Final = "ENTERPRISE_PROFILE"
+_UPDATE_EDGE: Final = _on("EDGE", "UPDATE")
+NEEDED: Final[Mapping[str, frozenset[Right]]] = {
+    OWN_ENTERPRISE: _on("ENTERPRISE", "READ"),
+    APPLICATIONS: _on("ENTERPRISE", "READ"),
+    VERSION_READ: frozenset(),
+    PROFILES: _on(_PROFILE, "READ"),
+    "configuration/getConfiguration": _on(_PROFILE, "READ"),
+    CLONE: _on(_PROFILE, "CREATE"),
+    RENAME_PROFILE: _on(_PROFILE, "UPDATE"),
+    UPDATE: _on(_PROFILE, "UPDATE"),
+    DELETE_PROFILE: _on(_PROFILE, "DELETE"),
+    EDGES: _on("EDGE", "READ"),
+    EDGE_LIST: _on("EDGE", "READ"),
+    STACK: _on("EDGE", "READ") | _on(_PROFILE, "READ"),
+    PROVISION: _on("EDGE", "CREATE"),
+    DELETE_EDGE: _on("EDGE", "DELETE"),
+    RENAME_EDGE: _UPDATE_EDGE,
+    ENABLE_HUB: _UPDATE_EDGE,
+    DISABLE_HUB: _UPDATE_EDGE,
+    ENABLE_BACKHAUL: _UPDATE_EDGE,
+    DISABLE_BACKHAUL: _UPDATE_EDGE,
+    MOVE: _UPDATE_EDGE | _on(_PROFILE, "UPDATE"),
+    SECRETS: _UPDATE_EDGE | _on("ENTERPRISE_KEYS", "UPDATE"),
+    INSERT_GROUP: _on("OBJECT_GROUP", "CREATE"),
+    UPDATE_GROUP: _on("OBJECT_GROUP", "UPDATE"),
+    DELETE_GROUP: _on("OBJECT_GROUP", "DELETE"),
+    "enterprise/getObjectGroups": _on("OBJECT_GROUP", "READ"),
+    SERVICES_READ: _on("NETWORK_SERVICE", "READ"),
+    "license/getEnterpriseEdgeLicenses": _on("LICENSE", "READ"),
+}
+OPEN_TO_EVERY_OPERATOR: Final = _on("ENTERPRISE", "READ") | _on("EDGE", "READ")
+"""What an operator may do in an enterprise that gave operators no access."""
 
 
 class Level(NamedTuple):
@@ -124,6 +215,36 @@ OWNER_NAMES: Final[Mapping[LevelName, str]] = {
 }
 
 
+TOKEN_ACTIONS: Final = (
+    "getApiTokens",
+    "createApiToken",
+    "downloadApiToken",
+    "revokeApiToken",
+    "refreshApiToken",
+)
+OF_NO_ENTERPRISE: Final = frozenset(
+    {
+        SESSION_RIGHTS,
+        OPERATOR_LIST,
+        MSP_LIST,
+        *(level.read_user for level in LEVELS.values()),
+        *(level.read_owner for level in LEVELS.values() if level.read_owner),
+        *(
+            f"{level.scope}/{action}"
+            for level in LEVELS.values()
+            for action in TOKEN_ACTIONS
+        ),
+    }
+)
+"""The methods that no enterprise's ID is sent with."""
+
+
+class Msp(NamedTuple):
+    name: str
+    hidden: set[int]
+    """The IDs of the enterprises that are not its own."""
+
+
 class Arrived(NamedTuple):
     method: str
     """The JSON-RPC method, or the path after /portal/rest/."""
@@ -135,15 +256,22 @@ class Arrived(NamedTuple):
 @final
 class Token:
     def __init__(
-        self, id_: int, name: str, level: LevelName, lifetime: timedelta
+        self,
+        id_: int,
+        name: str,
+        level: LevelName,
+        lifetime: timedelta,
+        owner_id: int,
     ) -> None:
         self.id_ = id_
         self.name = name
         self.level: LevelName = level
+        self.owner_id = owner_id
         self.uuid = str(UUID(int=next(UUID_NUMBERS)))
         self.expires = CREATED + lifetime
         self.downloaded = False
         self.dead: RpcError | None = None
+        self.rights: frozenset[Right] = EVERY_RIGHT
         self.values: list[str] = []
         self.renew()
 
@@ -165,7 +293,7 @@ class Token:
             "created": CREATED.isoformat(),
             "expiration": self.expires.isoformat(),
             "networkId": 1,
-            **LEVELS[self.level].token_owner,
+            **LEVELS[self.level]._replace(owner_id=self.owner_id).token_owner,
         }
 
 
@@ -173,7 +301,12 @@ class Token:
 class TokenVco:
     """Answers the logins and token calls, as an answer of ``tls_server``."""
 
-    def __init__(self) -> None:
+    def __init__(self, *enterprises: FakeVco) -> None:
+        self.enterprises = {one.enterprise_id: one for one in enterprises}
+        self.msps = {LEVELS["msp"].owner_id: Msp(OWNER_NAMES["msp"], set())}
+        self.probed_for_an_enterprise = False
+        """Whether a token of another level may ask for its own enterprise."""
+        self.closed_to_the_operator: set[int] = set()
         self.arrived: list[Arrived] = []
         self.sessions: dict[str, LevelName] = {}
         self.tokens: dict[int, Token] = {}
@@ -195,10 +328,15 @@ class TokenVco:
         *,
         name: str = "made elsewhere",
         lifetime: timedelta = LIFETIME,
+        owner_id: int | None = None,
     ) -> Token:
-        token = Token(101 + len(self.tokens), name, level, lifetime)
+        owner = LEVELS[level].owner_id if owner_id is None else owner_id
+        token = Token(101 + len(self.tokens), name, level, lifetime, owner)
         self.tokens[token.id_] = token
         return token
+
+    def client(self, token: Token, enterprise_id: int | None = None) -> VcoClient:
+        return client_of(self, token.value, enterprise_id=enterprise_id)
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         with self._one_at_a_time:
@@ -253,36 +391,102 @@ class TokenVco:
         if how == "HTTP error":
             return httpx2.Response(500, text=REFUSED_ON_PURPOSE)
         try:
-            level = self._level_of(credential, by_token=header is not None)
-            answer = make_jsonrpc_response(self._result(level, method, params))
+            if header is None:
+                token, level = None, self._level_of_login(credential)
+            else:
+                token = self._token_with(credential)
+                level = token.level
+            asked = None if token is None else self._enterprise(token, method, params)
+            owner_id = LEVELS[level].owner_id if token is None else token.owner_id
+            answered = (
+                httpx2.Response(
+                    200,
+                    json=make_jsonrpc_response(
+                        _privileges(token)
+                        if token is not None and method == SESSION_RIGHTS
+                        else self._result(level, owner_id, method, params)
+                    ),
+                )
+                if asked is None
+                else asked(request)
+            )
         except RpcError as error:
-            answer = make_error_response(error)
+            answered = httpx2.Response(200, json=make_error_response(error))
         if how == "lost":
             raise LostAnswerError
-        return httpx2.Response(200, json=answer)
+        return answered
 
-    def _level_of(self, credential: str | None, *, by_token: bool) -> LevelName:
-        if not by_token:
-            if credential not in self.sessions:
-                raise NO_SESSION
-            return self.sessions[credential]
+    def _asked_id(self, token: Token, method: str, params: Params) -> int | None:
+        """The ID of the enterprise of a call; None for a call of none."""
+        if not self.enterprises:
+            return None
+        if method not in NEEDED:
+            assert method in OF_NO_ENTERPRISE, f"{method} is not in NEEDED"
+            return None
+        if token.level == "enterprise":
+            return token.owner_id
+        if method == VERSION_READ:
+            return next(iter(self.enterprises))
+        id_ = params.get("enterpriseId")
+        if method == OWN_ENTERPRISE and id_ is None and self.probed_for_an_enterprise:
+            return None
+        assert type(id_) is int, f"{method} without the enterprise's ID"
+        return id_
+
+    def _enterprise(self, token: Token, method: str, params: Params) -> FakeVco | None:
+        id_ = self._asked_id(token, method, params)
+        if id_ is None:
+            return None
+        if token.level == "msp" and (
+            id_ in self.msps[token.owner_id].hidden or id_ not in self.enterprises
+        ):
+            raise NOT_OF_THE_MSP
+        if id_ not in self.enterprises:
+            raise NO_SUCH_ENTERPRISE
+        missing = lacking(token.rights, NEEDED[method])
+        if method == APPLICATIONS and not lacking(token.rights, _on(_PROFILE, "READ")):
+            missing = ()
+        if token.level == "operator" and id_ in self.closed_to_the_operator:
+            missing = missing or lacking(OPEN_TO_EVERY_OPERATOR, NEEDED[method])
+        if missing:
+            raise without_right(missing[0], method)
+        enterprise = self.enterprises[id_]
+        enterprise.encrypts_secrets = token.level == "msp"
+        return enterprise
+
+    def _level_of_login(self, cookie: str | None) -> LevelName:
+        if cookie is None or cookie not in self.sessions:
+            raise NO_SESSION
+        return self.sessions[cookie]
+
+    def _token_with(self, credential: str | None) -> Token:
         for token in self.tokens.values():
             if credential in token.values:
                 if token.dead is not None:
                     raise token.dead
                 if credential != token.value:
                     raise REFRESHED
-                return token.level
+                return token
         raise REVOKED
 
-    def _result(self, name: LevelName, method: str, params: Params) -> Json:
+    def _result(
+        self, name: LevelName, owner_id: int, method: str, params: Params
+    ) -> Json:
         level = LEVELS[name]
         if (name, method) in OTHER_LEVEL:
             raise OTHER_LEVEL[name, method]
+        if (name, method) in (("operator", OPERATOR_LIST), ("msp", MSP_LIST)):
+            hidden = self.msps[owner_id].hidden if name == "msp" else ()
+            return [
+                one.enterprise_row
+                for id_, one in self.enterprises.items()
+                if id_ not in hidden
+            ]
         if method == level.read_owner:
+            owner = self.msps[owner_id].name if name == "msp" else OWNER_NAMES[name]
             return {
-                "id": level.owner_id,
-                "name": OWNER_NAMES[name],
+                "id": owner_id,
+                "name": owner,
                 "created": CREATED.isoformat(),
             }
         if method == level.read_user:
@@ -351,6 +555,15 @@ class TokenVco:
                 token.renew()
                 return {"token": token.value}
         raise NOT_ALLOWED
+
+
+def _privileges(token: Token) -> Json:
+    return {
+        "SDWAN": [
+            {"object": right.object, "action": right.action, "isDeny": False}
+            for right in sorted(token.rights)
+        ]
+    }
 
 
 def as_json(text: str) -> str:

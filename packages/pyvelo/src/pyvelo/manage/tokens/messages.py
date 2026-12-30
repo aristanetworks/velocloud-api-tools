@@ -1,4 +1,4 @@
-"""What the token commands tell the user, without a secret in it."""
+"""What commands tell the user about tokens, without a secret in it."""
 
 import os
 import sys
@@ -16,7 +16,7 @@ from pyvelo.manage.tokens.vco.calls import UnreadableAnswerError
 
 
 class CommandEndedError(Exception):
-    """Ends a token command with an exit status; the message is for the user."""
+    """Ends a command with an exit status; the message is for the user."""
 
     def __init__(self, status: int, message: str) -> None:
         """The end with *status*, told as *message*, which holds no secret."""

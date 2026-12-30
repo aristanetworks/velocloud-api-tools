@@ -52,6 +52,23 @@ ENCRYPTED: Final = re.compile(r"\{ENCRYPTED\}\d+:")
 PENDING: Final = {"activationState": "PENDING", "edgeState": "NEVER_ACTIVATED"}
 
 
+def client_of(
+    answers: Callable[[httpx2.Request], httpx2.Response],
+    token: str,
+    *,
+    enterprise_id: int | None = None,
+    read_only: bool = False,
+) -> VcoClient:
+    return VcoClient(
+        "vco.example.invalid",
+        token,
+        enterprise_id=enterprise_id,
+        max_retries=0,
+        transport=make_transport(answers),
+        read_only=read_only,
+    )
+
+
 @final
 class FakeVco:
     def __init__(
@@ -61,10 +78,13 @@ class FakeVco:
         root: Path = FIXTURES,
         release: str | None = None,
         enterprise: uuid.UUID | None = LOGICAL_ID,
+        enterprise_id: int = 1,
     ) -> None:
         self.store = ModuleStore()
         self.release = release
         self.enterprise = enterprise
+        self.enterprise_id = enterprise_id
+        self.name = ENTERPRISE
         self.calls: list[tuple[str, dict[str, Json]]] = []
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
@@ -81,14 +101,12 @@ class FakeVco:
     def count(self, method: str) -> int:
         return Counter(m for m, _ in self.calls)[method]
 
+    @property
+    def enterprise_row(self) -> Json:
+        return enterprise_row(self.name, self.enterprise, self.enterprise_id)
+
     def client(self, *, read_only: bool = False) -> VcoClient:
-        return VcoClient(
-            "vco.example.invalid",
-            TOKEN,
-            max_retries=0,
-            transport=make_transport(self),
-            read_only=read_only,
-        )
+        return client_of(self, TOKEN, read_only=read_only)
 
     def lose_next(self, method: str, *, nth: int = 1) -> None:
         self._lose.setdefault(method, set()).add(self.count(method) + nth)
@@ -148,7 +166,7 @@ class FakeVco:
     ) -> httpx2.Response:
         match method:
             case "enterprise/getEnterprise":
-                result: Json = enterprise_row(ENTERPRISE, self.enterprise)
+                result: Json = self.enterprise_row
             case "configuration/getIdentifiableApplications":
                 result = catalogue()
             case "edge/setSecureDeviceSecretsOption":

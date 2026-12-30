@@ -13,6 +13,7 @@ from pyvelo.manage.operations.record import (
     Shown,
     VerifiedBy,
 )
+from pyvelo.manage.rights import Right
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class _Role(OperationRecord, ABC):
     writes: ClassVar[FieldPath | None] = None
     created: ClassVar[Created | None] = None
     verified_by: ClassVar[VerifiedBy] = "shown"
+    rights: ClassVar[frozenset[Right]] = frozenset({Right("UPDATE", "EDGE")})
     resource: ResourceKey
     hub: ResourceKey
     segment: str

@@ -1,6 +1,6 @@
 """What differs between the tokens of an operator, an MSP and an enterprise."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import ClassVar, Final, Literal, NamedTuple, final
 
@@ -61,7 +61,9 @@ class LevelCalls(NamedTuple):
     revoke: _Sent[ApiTokenId, RowsModifiedConfirmation]
 
 
-class _Owner(NamedTuple):
+class Owner(NamedTuple):
+    """An MSP or an enterprise."""
+
     id_: int
     name: str
 
@@ -76,7 +78,7 @@ class OwnerKind:
     """What a message calls one."""
     section: OwnedSection
     """Where the tokens file has their tokens."""
-    own: Callable[[Sender], Awaitable[_Owner]]
+    own: Callable[[Sender], Awaitable[Owner]]
     """Reads the sender's own one."""
     user_by_name: _Sent[GetUserByName, TokenOwnerRecord]
     id_in: Callable[[TokenOwner], int | None]
@@ -100,16 +102,16 @@ def _sent_for(
     )
 
 
-async def _own_msp(sender: Sender) -> _Owner:
+async def _own_msp(sender: Sender) -> Owner:
     msp = await sender.send(MSP_PROBE.call, MSP_PROBE.request)
     if not isinstance(msp.name, str):
         raise UnreadableAnswerError(MSP_PROBE.call.method)
-    return _Owner(msp.id_, msp.name)
+    return Owner(msp.id_, msp.name)
 
 
-async def _own_enterprise(sender: Sender) -> _Owner:
+async def _own_enterprise(sender: Sender) -> Owner:
     enterprise = await sender.send(ENTERPRISE_PROBE.call, ENTERPRISE_PROBE.request)
-    return _Owner(enterprise.id_, enterprise.name)
+    return Owner(enterprise.id_, enterprise.name)
 
 
 MSP: Final = OwnerKind(
@@ -197,6 +199,39 @@ class OwnedEntry(NamedTuple):
 type Entry = OperatorEntry | OwnedEntry
 
 
+class OwnOwner(NamedTuple):
+    """The MSP or enterprise that a sender belongs to."""
+
+    kind: OwnerKind
+    owner: Owner
+
+
+class NoOwnerError(Exception):
+    """The VCO names no MSP or enterprise of the kinds asked for."""
+
+    def __init__(self, refusals: Iterable[str]) -> None:
+        """The error with the VCO's reason for each kind."""
+        self.refusals: tuple[str, ...] = tuple(refusals)
+        super().__init__("; ".join(self.refusals))
+
+
+async def own_owner(sender: Sender, kinds: Iterable[OwnerKind]) -> OwnOwner:
+    """The sender's own MSP or enterprise, of the first of *kinds* that answers.
+
+    Raises `NoOwnerError` when none does, and what `Sender.send` does; a refusal of
+    the token or the login itself is not a reason to ask for the next kind.
+    """
+    refusals: list[str] = []
+    for kind in kinds:
+        try:
+            return OwnOwner(kind, await kind.own(sender))
+        except VcoOperationError as error:
+            if is_credential_refusal(error):
+                raise
+            refusals.append(told(error))
+    raise NoOwnerError(refusals)
+
+
 async def login_level(session: Sender, username: str, *, operator: bool) -> Level:
     """Whose login *session* is, as the VCO tells it; an *operator*'s needs no question.
 
@@ -204,21 +239,15 @@ async def login_level(session: Sender, username: str, *, operator: bool) -> Leve
     """
     if operator:
         return OperatorLevel()
-    refusals: list[str] = []
-    for probe in OWNER_PROBES:
-        kind = OWNER_KINDS[probe.user_type]
-        try:
-            owner = await kind.own(session)
-        except VcoOperationError as error:
-            if is_credential_refusal(error):
-                raise
-            refusals.append(told(error))
-            continue
-        user = await kind.user_by_name(session, GetUserByName(username=username))
-        return _owned_level(kind, owner, user.id_)
-    raise LoginRefused(
-        f"the VCO names no MSP and no enterprise for this login: {'; '.join(refusals)}"
-    )
+    kinds = [OWNER_KINDS[probe.user_type] for probe in OWNER_PROBES]
+    try:
+        kind, owner = await own_owner(session, kinds)
+    except NoOwnerError as error:
+        raise LoginRefused(
+            f"the VCO names no MSP and no enterprise for this login: {error}"
+        ) from error
+    user = await kind.user_by_name(session, GetUserByName(username=username))
+    return _owned_level(kind, owner, user.id_)
 
 
 async def owner_level(sender: Sender, owner: TokenOwner) -> Level:
@@ -232,7 +261,7 @@ async def owner_level(sender: Sender, owner: TokenOwner) -> Level:
     return _owned_level(kind, await kind.own(sender), owner.user_id)
 
 
-def _owned_level(kind: OwnerKind, owner: _Owner, user_id: int) -> OwnedLevel:
+def _owned_level(kind: OwnerKind, owner: Owner, user_id: int) -> OwnedLevel:
     return OwnedLevel(kind=kind, owner_id=owner.id_, name=owner.name, user_id=user_id)
 
 

@@ -5,8 +5,8 @@ import os
 import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Final, NamedTuple
+from datetime import UTC, datetime
+from typing import NamedTuple
 
 from pydantic import SecretStr
 
@@ -36,18 +36,20 @@ from pyvelo.manage.tokens.messages import (
 )
 from pyvelo.manage.tokens.opening import looked_up
 from pyvelo.manage.tokens.saved.choice import (
+    SOON_DAYS,
     ChosenToken,
     SavedTokenOrder,
     chosen_place,
-    saved_tokens,
+    expires_soon,
+    renew_command,
     tokens_of_every_host,
 )
 from pyvelo.manage.tokens.saved.file import (
-    VcoTokens,
     changing_tokens,
     read_tokens,
     tokens_path,
 )
+from pyvelo.manage.tokens.saved.in_use import token_not_used
 from pyvelo.manage.tokens.saved.saving import (
     Place,
     described,
@@ -78,8 +80,6 @@ from pyvelo.manage.tokens.vco.making import (
     print_token,
     refuse_closed_output,
 )
-
-_SOON_DAYS: Final = 7
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -195,16 +195,10 @@ def _renew_saved(
 ) -> None:
     """Put a new token in the *place* of the *chosen* one."""
     host = place.host
-    by_id = chosen._replace(by_id=True)
 
     def check(level: Level, user: str) -> None:
         if not _same_owner(level, chosen.level):
-            raise refusal(
-                f"the token saved for {by_id.who} on {host} is one for"
-                f" {who_has(level, user, by_id=True)}; save it under its present owner"
-                " with:\n"
-                f"{to_copy(f'token add {shlex.quote(host)}')}"
-            )
+            raise chosen.misfiled(host, who_has(level, user, by_id=True))
 
     def hand_over(new: Entry) -> None:
         made = described(host, new.level, new.token, by_id=chosen.by_id)
@@ -223,9 +217,10 @@ def _renew_saved(
         days=chosen.token.lifetime_days if days is None else days,
         dead=f"{named} does not work any more; {anew}",
         malformed=f"what is saved as {named} is no API token; {anew}",
-        command=_renew_command(host, chosen.level, place.file.tokens.kept_for(host)),
+        command=renew_command(host, chosen.level, place.file.tokens.kept_for(host)),
     )
-    _renewed(old, progress, check=check, hand_over=hand_over)
+    with token_not_used(place.file.path, host, chosen.level, named=named):
+        _renewed(old, progress, check=check, hand_over=hand_over)
 
 
 def _same_owner(one: Level, other: Level) -> bool:
@@ -238,15 +233,6 @@ def _create_command(host: str, chosen: ChosenToken) -> str:
     user = printable(shlex.quote(chosen.token.user))
     operator = " --operator" if isinstance(chosen.level, OperatorLevel) else ""
     return f"token create {shlex.quote(host)} --username {user}{operator} --replace"
-
-
-def _renew_command(host: str, level: Level, kept: VcoTokens) -> str:
-    """The command for the token of *level*, with the ID if *kept* has several."""
-    command = f"token renew {shlex.quote(host)} {level.word}"
-    same = [one for one in saved_tokens(kept) if one.level.word == level.word]
-    if isinstance(level, OwnedLevel) and len(same) > 1:
-        return f"{command} {level.owner_id}"
-    return command
 
 
 def _renew_and_print(
@@ -268,7 +254,7 @@ def _renew_and_print(
             raise refusal(
                 "this token is in the tokens file too, which would keep one that does"
                 " not work; renew it there with:\n"
-                f"{to_copy(_renew_command(host, level, kept))}"
+                f"{to_copy(renew_command(host, level, kept))}"
             )
 
     def hand_over(new: Entry) -> None:
@@ -303,14 +289,14 @@ def _renew_each(progress: Progress) -> None:
     if not saved:
         progress.result = f"no tokens are saved in {path}"
         return
-    limit = datetime.now(UTC) + timedelta(days=_SOON_DAYS)
+    now = datetime.now(UTC)
     soon = [
-        _Expiring(host, one, _renew_command(host, one.level, tokens.kept_for(host)))
+        _Expiring(host, one, renew_command(host, one.level, tokens.kept_for(host)))
         for host, one in saved
-        if one.token.expires <= limit
+        if expires_soon(one.token, now)
     ]
     if not soon:
-        progress.result = f"no token expires within {_SOON_DAYS} days"
+        progress.result = f"no token expires within {SOON_DAYS} days"
         return
     accepted: _Accepted = {}
     progress.status = _status_of_all(

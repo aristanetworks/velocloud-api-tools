@@ -1,8 +1,8 @@
-"""The requests and results of the ``role/`` reads: user type roles, customizations."""
+"""The requests and results of the ``role/`` reads: roles and privileges."""
 
 from typing import Annotated, Any
 
-from pydantic import MISSING, model_validator
+from pydantic import MISSING, RootModel, model_validator
 
 from pyvelo.core import Alias, VcoModel, VcoTimestamp
 
@@ -68,13 +68,32 @@ class RoleCustomizationPrivilegeResult(VcoModel):
     granted: bool | None | MISSING = MISSING
 
 
+class GetSessionPrivileges(VcoModel):
+    pass
+
+
+class SessionPrivilege(VcoModel):
+    """One action on one kind of object that the session is given or denied."""
+
+    object: str
+    action: str
+    is_deny: bool
+
+
+class SessionPrivileges(RootModel[dict[str, list[SessionPrivilege]]]):
+    """The session's privileges by application, such as SDWAN or ADMIN."""
+
+
 __all__ = [
     "EligiblePrivilegeResult",
     "GetEligiblePrivilegesForCustomization",
     "GetRoleCustomizationPrivileges",
     "GetRoleCustomizations",
+    "GetSessionPrivileges",
     "GetUserTypeRoles",
     "RoleCustomizationPrivilegeResult",
     "RoleCustomizationResult",
     "RoleResult",
+    "SessionPrivilege",
+    "SessionPrivileges",
 ]

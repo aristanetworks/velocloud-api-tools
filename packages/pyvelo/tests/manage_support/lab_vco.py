@@ -131,9 +131,9 @@ class LabVco:
         return answers[method]()
 
 
-def enterprise_row(name: str, logical_id: uuid.UUID | None) -> Json:
+def enterprise_row(name: str, logical_id: uuid.UUID | None, id_: int = 1) -> Json:
     return {
-        "id": 1,
+        "id": id_,
         "created": "2026-12-13T00:00:00.000Z",
         "name": name,
         "logicalId": None if logical_id is None else str(logical_id),
