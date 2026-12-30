@@ -24,7 +24,6 @@ from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.edge_overrides import PORT_OVERRIDES
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import (
@@ -35,40 +34,24 @@ from pyvelo.manage.snapshot import (
 )
 
 
-class ManagedEdge(NamedTuple):
-    """A managed edge's file and its wire, on the profile its file names."""
-
-    name: str
-    edge: Edge
-    wire: EdgeWire
-
-
-def edges_on_their_profile(
-    documents: Documents, snapshot: Snapshot
-) -> Iterator[ManagedEdge]:
-    """Each managed edge the VCO has on the profile its file names."""
-    for name, edge in documents.edges.items():
-        wire = snapshot.edges.get(name)
-        if wire is None or wire.profile is None:
-            continue
-        if vco_name(wire.profile.record) == edge.profile:
-            yield ManagedEdge(name, edge, wire)
-
-
 def profile_vlan_problems(
     documents: Documents, snapshot: Snapshot, after: AfterRun
 ) -> Iterator[Problem]:
     """Each profile VLAN removed, renumbered or added over a managed edge's row.
 
+    An edge whose move to another profile is held counts for the one it stays on.
     A port that the run makes an access port on another VLAN is left to that write,
     and so is a trunk for which the files name the VLAN its untagged ID passes to.
     """
     vlans_after = {name: after.profile(name).vlans() for name in documents.profiles}
-    for name, edge, wire in edges_on_their_profile(documents, snapshot):
-        vlans = vlans_after.get(edge.profile)
-        if wire.profile is None or vlans is None:
+    for name in documents.edges:
+        wire = snapshot.edges.get(name)
+        if wire is None or wire.profile is None or after.moves(name):
             continue
-        file = documents.files.get(ResourceKey("Profile", edge.profile))
+        profile = vco_name(wire.profile.record)
+        if (vlans := vlans_after.get(profile)) is None:
+            continue
+        file = documents.files.get(ResourceKey("Profile", profile))
         change = _VlanChange(file, vlan_names(wire.profile), vlans)
         taken_over: set[int] = set()
         for row in override_networks(wire):
@@ -78,16 +61,16 @@ def profile_vlan_problems(
             if vlan_id not in change.had:
                 local = row.get("name")
                 named = local if isinstance(local, str) else None
-                yield from _added(file, change.new, edge.name, named, vlan_id)
+                yield from _added(file, change.new, name, named, vlan_id)
             elif problems := change.taken_away(
-                vlan_id, _TakenOver(edge.name, change.passes_to(vlan_id))
+                vlan_id, _TakenOver(name, change.passes_to(vlan_id))
             ):
                 taken_over.add(vlan_id)
                 yield from problems
-        for port in _own_ports(wire, after, ResourceKey("Edge", name), edge.profile):
+        for port in _own_ports(wire, after, ResourceKey("Edge", name), profile):
             # The VCO accepts the change for a port whose VLAN the edge also takes over.
             for vlan_id in sorted((port.ids & change.had.keys()) - taken_over):
-                held = _Carried(edge.name, port, _passes_under(change, port, vlan_id))
+                held = _Carried(name, port, _passes_under(change, port, vlan_id))
                 yield from change.taken_away(vlan_id, held)
 
 

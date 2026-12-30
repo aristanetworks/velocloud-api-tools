@@ -37,7 +37,7 @@ from pyvelo.manage.observe import (
 )
 from pyvelo.manage.operations.roles import DisableBackhaul
 from pyvelo.manage.pending import Claims, claims
-from pyvelo.manage.plan import Plan, applied_changes
+from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import (
     Seen,
@@ -173,23 +173,19 @@ def _with_landed_swaps(seen: Seen, store: Store) -> State:
 
 
 def _hubs_to_lose(
-    documents: Documents, seen: Seen, planned: Plan, steps: Collection[Step]
+    documents: Documents, seen: Seen, after: AfterRun, steps: Collection[Step]
 ) -> dict[ResourceKey, list[LostHub]]:
     """Each hub that *steps* take off a profile's lists or take backhaul from."""
     found = dict[ResourceKey, set[LostHub]]()
-    applied = {
-        (key, change.path)
-        for key, changes in applied_changes(planned).items()
-        for change in changes
-    }
     for key in dict.fromkeys(step.resource for step in steps):
         profile = documents.get(key)
         before = seen[key].value if key in seen else None
         if isinstance(profile, Profile) and isinstance(before, Profile):
+            written = {change.path for change in after.changes(key)}
             found[key] = {
                 lost
                 for lost in lost_hubs(profile, before)
-                if (key, ("segments", lost.segment, "vpn", lost.listing)) in applied
+                if ("segments", lost.segment, "vpn", lost.listing) in written
             }
     for step in steps:
         if isinstance(step, Call) and isinstance(step.operation, DisableBackhaul):
@@ -406,6 +402,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     planned = plan_from(desired, previous, seen, state.unfinished, found.compared)
     managed = {key for key, _ in documents.resources()} | {*state.ids, *renames.moved}
     edges = EdgeReader(client, snapshot)
+    after = AfterRun.of_plan(planned, snapshot, seen)
     try:
         _check_plan(planned)
         await check_run(
@@ -415,7 +412,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
                 snapshot,
                 seen,
                 planned,
-                after=AfterRun.of_plan(planned, snapshot, seen),
+                after=after,
                 edges=edges,
             )
         )
@@ -433,7 +430,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             client,
             snapshot,
             edges,
-            _hubs_to_lose(desired, seen, planned, scheduled.steps),
+            _hubs_to_lose(desired, seen, after, scheduled.steps),
             _policies_unwritten(seen),
         )
         if in_use:

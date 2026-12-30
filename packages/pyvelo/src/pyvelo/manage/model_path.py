@@ -95,6 +95,17 @@ def known_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
     return tuple(steps)
 
 
+def needy_entries(
+    model: type[BaseModel], path: FieldPath
+) -> Iterator[tuple[FieldPath, frozenset[str]]]:
+    """Each map entry above *path* that cannot be empty, with its required fields."""
+    for end, step in enumerate(known_steps(model, path)[: len(path) - 1], 1):
+        if step.role == "entry" and is_model(step.core):
+            fields = step.core.model_fields.items()
+            if needed := frozenset(name for name, f in fields if f.is_required()):
+                yield path[:end], needed
+
+
 def _below(annotation: object, part: str) -> object:
     """What *part* of a value annotated *annotation* is annotated as, else object."""
     core, _ = unwrap(annotation)

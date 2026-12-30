@@ -6,6 +6,7 @@ import yaml
 from adopt_helpers import recorded_as_converged
 from execute_helpers import (
     built_then_edited,
+    converged,
     edge_configuration,
     edit_corp_address,
     ids_of,
@@ -15,7 +16,7 @@ from execute_helpers import (
     u1_applied,
     writes,
 )
-from fake_vco import FakeVco
+from fake_vco import FakeVco, held
 from fake_vco_ui import ui_rename_profile
 from fill_helpers import row_named
 from pyvelo.core.json import ABSENT, Json, Value, is_dict
@@ -49,7 +50,12 @@ from schedule_helpers import (
     write,
 )
 from state_helpers import stored
-from vlan_override_helpers import edge_device_settings, spoke_profile_family
+from vlan_override_helpers import (
+    edge_device_settings,
+    spoke_2_networks,
+    spoke_profile_family,
+    stated,
+)
 from yaml_files import write_yaml
 
 ADDRESS: Final = ("vlans", "corp", "address")
@@ -130,6 +136,45 @@ async def test_adopting_a_ui_made_lan_port_states_what_differs(tmp_path: Path) -
         " nat_direct: true, edge_to_edge_encryption: true,"
         " underlay_accounting: true}",
     )
+
+
+CAMS: Final = "  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true}\n"
+DOORS: Final = "  doors: {vlan_id: 41, address: 10.2.41.1/26, advertise: true}\n"
+ISP: Final = "  isp: {mode: public, interfaces: [GE3]}\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "gone", "after"),
+    [
+        (f"local_vlans:\n{CAMS}", "cams", ""),
+        (f"local_vlans:\n{CAMS}{DOORS}", "cams", f"local_vlans:\n{DOORS}"),
+        (f"wan_links:\n{ISP}", "isp", ""),
+    ],
+    ids=["the only local vlan", "one of two local vlans", "wan link"],
+)
+@pytest.mark.parametrize("whole_edge", [True, False])
+async def test_adopting_the_deletion_of_an_edges_entry_removes_it_from_the_file(
+    tmp_path: Path, before: str, gone: str, after: str, *, whole_edge: bool
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    without = (folder / SPOKE_2_FILE).read_text()
+    docs = stated(folder, add=before)
+    assert (await run(fake, docs, state)).ok
+    if gone == "isp":
+        wan = held(fake, edge_configuration(fake, state, SPOKE_2), "WAN")
+        rows = wan["data"]["links"]
+    else:
+        rows = spoke_2_networks(fake, state)
+    rows.remove(row_named(rows, gone))
+    entry = ("wan_links" if gone == "isp" else "local_vlans", gone)
+    named = Named(SPOKE_2, () if whole_edge else entry)
+    _ = await adopted(fake, docs, folder, state, named)
+    assert (folder / SPOKE_2_FILE).read_text() == without + after
+    sent = len(writes(fake))
+    assert (await run(fake, load(folder), state)).ok
+    assert len(writes(fake)) == sent
+    assert await converged(fake, load(folder), state)
 
 
 async def test_adopting_a_ports_change_of_side_keeps_the_edits_beside_it(
