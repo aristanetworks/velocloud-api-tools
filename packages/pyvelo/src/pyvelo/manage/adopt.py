@@ -209,20 +209,13 @@ def _gone_entries(
     """The outermost entries of *resource*'s maps that the VCO no longer has."""
     leaves = flatten(resource).leaves
     gone = {path for path, value in observed.items() if isinstance(value, Absent)}
-    return {
-        entry
-        for path in gone
-        if (
-            entry := next(
-                (
-                    entry
-                    for entry, _ in needy_entries(type(resource), path)
-                    if all(p in gone for p in leaves if starts_with(p, entry))
-                ),
-                None,
-            )
-        )
-    }
+    found: set[FieldPath] = set()
+    for path in gone:
+        for entry, _ in needy_entries(type(resource), path):
+            if all(p in gone for p in leaves if starts_with(p, entry)):
+                found.add(entry)
+                break
+    return found
 
 
 def _refitted(

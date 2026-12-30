@@ -11,6 +11,7 @@ from typing import Final
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
+from pyvelo.manage.model.edge import stays_on
 from pyvelo.manage.model.edge_overrides import (
     OWN_PORTS,
     PORT_OVERRIDES,
@@ -157,7 +158,7 @@ def _edge_changes(
                 render_path((*OWN_PORTS, port, "address")),
                 f"{port}: removing an edge interface address is not supported yet",
             )
-    if desired.profile == observed.profile:
+    if stays_on(desired.profile, observed, held):
         return
     stated_units = (
         ("while overriding", sorted(_taken_over(desired)), "no overrides or lags"),

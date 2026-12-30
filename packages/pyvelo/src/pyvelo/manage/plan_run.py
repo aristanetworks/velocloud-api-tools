@@ -384,9 +384,14 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         return RunReport(None, None, str(error), made, None, snapshot=snapshot)
     if found.refused:
         refused = "\n".join(r.render() for r in found.refused)
-        refusals = tuple(r for r in found.refused if isinstance(r, Refusal))
         return RunReport(
-            None, None, refused, made, None, refusals=refusals, snapshot=snapshot
+            None,
+            None,
+            refused,
+            made,
+            None,
+            refusals=tuple(r for r in found.refused if isinstance(r, Refusal)),
+            snapshot=snapshot,
         )
     for key, reading in found.fresh.items():
         store.write_building(key, reading)
@@ -402,7 +407,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     planned = plan_from(desired, previous, seen, state.unfinished, found.compared)
     managed = {key for key, _ in documents.resources()} | {*state.ids, *renames.moved}
     edges = EdgeReader(client, snapshot)
-    after = AfterRun.of_plan(planned, snapshot, seen)
+    after = AfterRun.of_plan(planned, desired, snapshot, seen)
     try:
         _check_plan(planned)
         await check_run(

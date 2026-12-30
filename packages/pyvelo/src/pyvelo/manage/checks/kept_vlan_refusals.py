@@ -1,6 +1,6 @@
 """Edges that cannot be written while their profile keeps a VLAN the files give up.
 
-kept VLAN = a profile VLAN that the files remove and the run leaves in place. The VCO
+kept VLAN = a profile VLAN whose removal or new VLAN ID the run cannot write. The VCO
 refuses an edge's settings while a VLAN with an address per edge has none on a port.
 """
 
@@ -16,6 +16,7 @@ from pyvelo.manage.local_vlan_waits import (
 )
 from pyvelo.manage.markers import map_keys
 from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.model.edge import stays_on
 from pyvelo.manage.model.edge_overrides import (
     LOCAL_VLANS,
     VLAN_ADDRESSES,
@@ -23,7 +24,6 @@ from pyvelo.manage.model.edge_overrides import (
 )
 from pyvelo.manage.model.vlan import PerEdge
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.schedule_cascade import held_removals
 
 
 def _addressed(run: ProposedRun, edge: ResourceKey, profile: str) -> set[str]:
@@ -35,7 +35,7 @@ def _addressed(run: ProposedRun, edge: ResourceKey, profile: str) -> set[str]:
     if (
         seen is None
         or not isinstance(seen.value, Edge)
-        or seen.value.profile != profile
+        or not stays_on(profile, seen.value, seen.held)
     ):
         return set()
     maps = (VLAN_ADDRESSES, VLAN_OVERRIDES)
@@ -55,9 +55,9 @@ def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
         profile, stored = comparisons.get(on), run.seen.get(on)
         if profile is None or stored is None or not isinstance(stored.value, Profile):
             continue
+        kept = kept_vlans(profile, wanted, run.seen)
         if key not in run.seen:
-            gives_up = kept_vlans(profile, wanted, run.seen)
-            for vlan, why in local_vlans_waiting(edge, gives_up, by_vlan_id(gives_up)):
+            for vlan, why in local_vlans_waiting(edge, kept, by_vlan_id(kept)):
                 yield Problem(
                     run.documents.files.get(key),
                     render_path((*LOCAL_VLANS, vlan)),
@@ -65,12 +65,12 @@ def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
                     f" {why.vlan.change} is held, and this edge is new; make the"
                     " profile readable first",
                 )
-        kept = held_removals(profile, wanted, run.seen, ("vlans",))
+        removed = {name for name, why in kept.items() if why.vlan.change == "removal"}
         written = run.after.moves(name) or run.after.changes_in(key, "deviceSettings")
-        if not kept or not written:
+        if not removed or not written:
             continue
         wire = run.snapshot.profiles[edge.profile]
-        for vlan in sorted(kept.keys() - _addressed(run, key, edge.profile)):
+        for vlan in sorted(removed - _addressed(run, key, edge.profile)):
             settings = stored.value.vlans[vlan]
             ports = profile_vlan_ports(wire, edge.model, settings.vlan_id)
             if isinstance(settings.addressing, PerEdge) and not (

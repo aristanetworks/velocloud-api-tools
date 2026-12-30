@@ -13,6 +13,7 @@ from typing import NamedTuple
 from pyvelo.manage.compare import FieldOutcome, ResourceComparison
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model import Edge, Profile, ResourceKey, Wanted
+from pyvelo.manage.model.edge import stays_on
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, PORT_OVERRIDES
 from pyvelo.manage.model.profile import vlans_carried
 from pyvelo.manage.read import Seen, held_in
@@ -38,11 +39,9 @@ type _Waiting = dict[FieldPath, KeptVlan]
 
 
 def kept_vlans(
-    comparison: ResourceComparison | None, wanted: Wanted, observed: Seen
+    comparison: ResourceComparison, wanted: Wanted, observed: Seen
 ) -> dict[str, KeptVlan]:
     """Each kept VLAN of the profile of *comparison*, by name."""
-    if comparison is None:
-        return {}
     key = comparison.key
     after, seen = wanted.get(key), observed.get(key)
     if not isinstance(after, Profile) or seen is None:
@@ -122,14 +121,23 @@ def waiting_changes(
 ) -> dict[ResourceKey, list[Hold]]:
     """The changes of each edge that wait for a kept VLAN of its profile, by edge."""
     found: dict[ResourceKey, list[Hold]] = {}
+    given_up = {
+        key.name: kept
+        for key, comparison in comparisons.items()
+        if key.kind == "Profile" and (kept := kept_vlans(comparison, wanted, observed))
+    }
     for key, comparison in comparisons.items():
         edge, seen = wanted.get(key), observed.get(key)
         if not isinstance(edge, Edge) or seen is None:
             continue
-        if not isinstance(seen.value, Edge) or seen.value.profile != edge.profile:
+        kept = given_up.get(edge.profile)
+        if (
+            kept is None
+            or not isinstance(seen.value, Edge)
+            or not stays_on(edge.profile, seen.value, seen.held)
+        ):
             continue
         profile = ResourceKey("Profile", edge.profile)
-        kept = kept_vlans(comparisons.get(profile), wanted, observed)
         waiting = _waiting(edge, seen.value, kept)
         reasons = held_in(observed, profile)
         for change in written_changes(comparison, seen.held):

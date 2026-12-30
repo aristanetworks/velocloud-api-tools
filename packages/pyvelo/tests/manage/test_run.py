@@ -77,6 +77,9 @@ from schedule_helpers import (
     SPOKE,
     SPOKE_1,
     SPOKE_2,
+    copy_hub_and_spokes,
+    edit,
+    load,
     planned_from,
 )
 from state_helpers import (
@@ -89,6 +92,7 @@ from state_helpers import (
     stored,
     unrecorded,
 )
+from vlan_override_helpers import SPOKE_2_FILE
 
 OF_ANOTHER: Final = (
     "lab: this state belongs to another enterprise; to configure this one, give the"
@@ -1107,3 +1111,18 @@ async def test_a_licence_that_cannot_be_read_does_not_stop_a_run(
     report = await run(fake, docs, tmp_path)
     assert report.refused is None
     assert "the files state one" in render_report(report)
+
+
+async def test_an_edge_whose_licence_cannot_be_read_takes_its_other_changes(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    assert (await run(fake, DOCS, tmp_path)).ok
+    for edge in fake.store.edges.values():
+        edge["licenses"] = [{"name": "first"}, {"name": "second"}]
+    since = len(fake.calls)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_2_FILE, "10.2.10.1/24", "10.2.11.1/24")
+    report = await run(fake, load(files), tmp_path)
+    assert report.refused is None
+    assert writes(fake, since) == [UPDATE]

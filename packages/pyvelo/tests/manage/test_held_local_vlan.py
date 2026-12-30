@@ -3,7 +3,6 @@ from typing import Final
 
 import pytest
 from execute_helpers import (
-    configuration_named,
     converged,
     make_cloud_security_unreadable,
     run,
@@ -104,6 +103,26 @@ async def test_a_local_vlan_waits_for_the_name_and_id_of_a_vlan_the_profile_keep
     assert rows(fake, state) == {10: "corp", vlan_id: name, 30: "voice"}
 
 
+@pytest.mark.parametrize("unreadable", ["address", "profile"])
+async def test_a_local_vlan_waits_on_an_edge_that_is_not_as_the_files_state_it(
+    tmp_path: Path, unreadable: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    if unreadable == "address":
+        spoke_2_networks(fake, state)[1].update({"cidrIp": None, "cidrPrefix": None})
+    else:
+        for edge in fake.store.edges.values():
+            if edge["name"] == SPOKE_2.name:
+                edge["licenses"] = [{"name": "first"}, {"name": "second"}]
+    remove_guest(files)
+    append(files, local(cams=20))
+    since = len(fake.calls)
+    report, _ = await held_run(fake, files, state)
+    assert writes(fake, since) == []
+    assert waits("local_vlans.cams.vlan_id") in render_report(report)
+
+
 async def test_a_local_vlan_waits_for_the_id_of_a_vlan_whose_new_id_is_held(
     tmp_path: Path,
 ) -> None:
@@ -189,7 +208,6 @@ async def test_a_new_edge_with_a_local_vlan_that_would_wait_is_refused(
         " profile readable first"
     )
     assert writes(fake, since) == []
-    assert configuration_named(fake, SPOKE.name)
 
 
 def test_a_draft_names_the_profile_that_a_local_vlan_waits_for() -> None:

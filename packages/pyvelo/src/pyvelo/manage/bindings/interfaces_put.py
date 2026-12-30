@@ -37,6 +37,7 @@ from pyvelo.manage.model.profile import (
     RoutedLan,
     RoutedPort,
     Trunk,
+    vlans_carried,
 )
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire import TemplateName
@@ -114,11 +115,12 @@ def set_switched(
     row: dict[str, Json], mode: Access | Trunk, ids: Mapping[str, int]
 ) -> None:
     """Make switched port row *row*, in place, carry *mode*'s VLANs by their *ids*."""
-    carried = (mode.vlan,) if isinstance(mode, Access) else mode.vlans
     row |= {
         "disabled": False,
         "portMode": mode.mode,
-        "vlanIds": list[Json](sorted(_vlan_id(ids, name) for name in carried)),
+        "vlanIds": list[Json](
+            sorted(_vlan_id(ids, name) for name in vlans_carried(mode))
+        ),
     }
     if isinstance(mode, Trunk):
         untagged = mode.untagged

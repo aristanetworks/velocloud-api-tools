@@ -36,20 +36,23 @@ ACCESS: Final = {"mode": "access", "vlan": "corp"}
 
 
 class Read(NamedTuple):
+    documents: Documents
     planned: Planned
     snapshot: Snapshot
     seen: Seen
 
     @property
     def after(self) -> AfterRun:
-        return AfterRun.of_plan(self.planned.plan, self.snapshot, self.seen)
+        return AfterRun.of_plan(
+            self.planned.plan, self.documents, self.snapshot, self.seen
+        )
 
 
 async def read(fake: FakeVco, docs: Documents, root: Path) -> Read:
     planned = await plan_unwritten(docs, fake.client(), stored(root))
     assert isinstance(planned, Planned)
     snapshot = planned.context.snapshot
-    return Read(planned, snapshot, read_snapshot(snapshot))
+    return Read(docs, planned, snapshot, read_snapshot(snapshot))
 
 
 def with_ge3_access(files: Path) -> Documents:
