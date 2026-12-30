@@ -106,6 +106,12 @@ def in_profile(wire: EdgeWire, port: str, change: Callable[[Row], None]) -> Edge
     return dataclasses.replace(wire, profile=edited(wire.profile, changed))
 
 
+def change(row: Row, changes: Changes) -> None:
+    changed = with_values(row, changes)
+    row.clear()
+    row.update(changed)
+
+
 def ge5_static_in_profile(wire: EdgeWire) -> EdgeWire:
     return in_profile(wire, "GE5", lambda row: row["addressing"].update(type="STATIC"))
 
@@ -382,10 +388,9 @@ def ge3_taken_over(changes: Changes) -> Read[PortOverride]:
     wire, edge = hub()
     after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
     row = routed(after, "GE3")
-    stored = with_values(row, changes)
-    assert stored != row
-    row.clear()
-    row.update(stored)
+    before = copy.deepcopy(row)
+    change(row, changes)
+    assert row != before
     return readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)["GE3"]
 
 
@@ -508,13 +513,10 @@ def test_an_override_does_not_take_the_profiles_settings() -> None:
 def test_an_override_holds_a_description_only_when_it_states_one(
     stated: str, inherited: Value, stored: str
 ) -> None:
-    def described(row: Row) -> None:
-        kept = with_values(row, {("description",): inherited})
-        row.clear()
-        row.update(kept)
-
     wire, edge = hub()
-    wire = in_profile(wire, "GE3", described)
+    wire = in_profile(
+        wire, "GE3", lambda row: change(row, {("description",): inherited})
+    )
     before = taking_over(edge, GE3=stating(UI_WAN_DHCP, description=stored))
     port = stating(UI_WAN_DHCP, description=stated)
     after = written_at(
@@ -534,6 +536,48 @@ def test_an_overrides_role_change_moves_the_settings_the_file_leaves_out() -> No
     row = routed(after, "GE3")
     assert [row[key] for key in ROLE_KEYS] == [False, True, True]
     assert ge3_read(after) == wan
+
+
+PASSPHRASE: Final = ("ospf", "authPassphrase")
+OSPF: Final[Changes] = {("ospf", "enabled"): True, PASSPHRASE: ""}
+OTHER_SECRETS: Final[dict[str, tuple[Changes, Changes, str]]] = {
+    "of both rows": (
+        {**OSPF, PASSPHRASE: "s3cret-profile"},
+        {**OSPF, PASSPHRASE: "s3cret-edge"},
+        "port GE3: ospf.authPassphrase differs (secret); an override that",
+    ),
+    "of the edge's row": (
+        OSPF,
+        {**OSPF, PASSPHRASE: "s3cret-edge"},
+        "port GE3: ospf.authPassphrase differs (secret); an override that",
+    ),
+    "of PPPoE": (
+        {},
+        {("addressing", "password"): "s3cret-edge"},
+        "port GE3: addressing.password differs (secret); an override that",
+    ),
+    "in a block of the edge's row": (
+        {},
+        {("cellular",): {"password": "s3cret-edge", "username": "sim"}},
+        "port GE3: cellular.password differs (secret); an override that",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("inherited", "stored", "reason"), OTHER_SECRETS.values(), ids=OTHER_SECRETS
+)
+def test_an_override_with_another_secret_is_held_without_showing_it(
+    inherited: Changes, stored: Changes, reason: str
+) -> None:
+    wire, edge = hub()
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
+    change(routed(after, "GE3"), {**inherited, **stored})
+    after = in_profile(after, "GE3", lambda row: change(row, inherited))
+    held = ge3_read(after)
+    assert isinstance(held, Unrepresentable)
+    assert reason in held.reason
+    assert "s3cret" not in held.reason
 
 
 UNTAKEABLE: Final[dict[str, tuple[str, dict[str, Json], str]]] = {

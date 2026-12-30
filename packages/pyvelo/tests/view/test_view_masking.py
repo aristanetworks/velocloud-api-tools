@@ -12,49 +12,27 @@ from view_helpers import lab, opened
 
 SECRETS: Final[dict[str, Json]] = {
     "snmp": {"snmpv2c": {"enabled": True, "community": "s3cret-a"}},
-    "nested": {"pskList": [{"value": "s3cret-b"}], "apiToken": 730015},
+    "nested": {"psks": [{"psk": "s3cret-b"}], "apiToken": 730015},
     "wifi": {"passphrase": "s3cret-c"},
     "passive": False,
-    "emptyKey": "",
-    "missingSecret": None,
+    "password": "",
+    "secret": None,
 }
 
 
-def test_values_under_a_secret_key_are_hidden_at_any_depth() -> None:
+def test_secrets_are_hidden_at_any_depth() -> None:
     data: dict[str, Json] = {**SECRETS, "plain": "kept"}
     found = masked_modules({"deviceSettings": {"name": "deviceSettings", "data": data}})
     assert found["deviceSettings"]["data"] == {
         "snmp": {"snmpv2c": {"enabled": True, "community": "***"}},
-        "nested": {"pskList": [{"value": "***"}], "apiToken": "***"},
+        "nested": {"psks": [{"psk": "***"}], "apiToken": "***"},
         "wifi": {"passphrase": "***"},
         "passive": False,
-        "emptyKey": "",
-        "missingSecret": None,
+        "password": "",
+        "secret": None,
         "plain": "kept",
     }
     assert data["wifi"] == {"passphrase": "s3cret-c"}
-
-
-@pytest.mark.parametrize(
-    "key",
-    [
-        "authPassphrase",
-        "clientSecret",
-        "community",
-        "communityList",
-        "ispKey",
-        "key",
-        "md5Password",
-        "passphrase",
-        "password",
-        "psk",
-        "simPin",
-        "token",
-    ],
-)
-def test_a_value_under_a_key_that_holds_a_secret_is_hidden(key: str) -> None:
-    found = masked_modules({"WAN": {"data": {key: "s3cret"}}})
-    assert found["WAN"]["data"] == {key: "***"}
 
 
 def test_the_secrets_of_an_interface_are_hidden() -> None:

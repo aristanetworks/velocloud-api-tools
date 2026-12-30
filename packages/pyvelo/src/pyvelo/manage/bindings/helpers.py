@@ -7,7 +7,17 @@ from typing import Final, NamedTuple, cast
 
 from pydantic import TypeAdapter, ValidationError
 
-from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_json
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    dig,
+    is_dict,
+    is_list,
+    same_json,
+)
+from pyvelo.core.masking import is_secret, masked
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.flatten import FieldPath, render_path, render_value
 from pyvelo.manage.identity import ConfiguredWire
@@ -111,7 +121,10 @@ def segment_name(segment: dict[str, Json]) -> str:
     """The name of the segment a module's segment entry embeds."""
     name = embedded_segment_name(segment)
     if name is None:
-        raise TypeError(f"a segment entry without a segment name: {segment!r}")
+        raise TypeError(
+            "a segment entry without a segment name, with the keys"
+            f" {', '.join(sorted(segment))}"
+        )
     return name
 
 
@@ -209,6 +222,19 @@ def typed[T](label: str, row: Mapping[str, Json], kind: type[T]) -> Read[T]:
     return cast("T", row)
 
 
+def _shown(path: FieldPath, value: Value) -> str:
+    """*value*, stored at *path*, as text that has none of its secrets."""
+    return render_value(value if isinstance(value, Absent) else masked(value, at=path))
+
+
+def _other_than(path: FieldPath, found: Value, wanted: Value) -> str:
+    """That *path* holds *found* and not *wanted*, without the secrets in them."""
+    shown, other = _shown(path, found), _shown(path, wanted)
+    if is_secret(path) or shown == other:
+        return f"{render_path(path)} differs (secret)"
+    return f"{render_path(path)} is {shown}, not {other}"
+
+
 def expect(
     item_label: str,
     row: Mapping[str, object],
@@ -225,10 +251,7 @@ def expect(
         if value is ABSENT and key in optional:
             continue
         if not same_json(value, made):
-            return Unrepresentable(
-                f"{item_label}: {key} is {render_value(value)},"
-                f" not {render_value(made)}"
-            )
+            return Unrepresentable(f"{item_label}: {_other_than((key,), value, made)}")
     return None
 
 
@@ -335,7 +358,7 @@ def listed(label: str, key: str, value: Json) -> Read[list[Json]]:
         return []
     if is_list(value):
         return value
-    return Unrepresentable(f"{label}: {key} is {render_value(value)}, not a list")
+    return Unrepresentable(f"{label}: {key} is {_shown((key,), value)}, not a list")
 
 
 def read_each[R, T](
@@ -386,6 +409,10 @@ class Difference(NamedTuple):
     wanted: Value
 
 
+def _is_nothing(value: Value) -> bool:
+    return value is None or value is ABSENT
+
+
 def first_difference(
     found: Value,
     wanted: Value,
@@ -393,7 +420,10 @@ def first_difference(
     ignored: Collection[str] = (),
     at: FieldPath = (),
 ) -> Difference | None:
-    """Where *found* first differs from *wanted*; *ignored* top-level keys skipped."""
+    """Where *found* first differs from *wanted*; *ignored* top-level keys skipped.
+
+    An object differs from an absent or null one by the first key it has.
+    """
     if is_dict(found) and is_dict(wanted):
         for key in sorted(found.keys() | wanted.keys()):
             if not at and key in ignored:
@@ -402,7 +432,14 @@ def first_difference(
             if difference := first_difference(*inner, at=(*at, key)):
                 return difference
         return None
-    return None if same_json(found, wanted) else Difference(at, found, wanted)
+    if same_json(found, wanted):
+        return None
+    inside = None
+    if is_dict(found) and _is_nothing(wanted):
+        inside = first_difference(found, {}, at=at)
+    elif is_dict(wanted) and _is_nothing(found):
+        inside = first_difference({}, wanted, at=at)
+    return inside or Difference(at, found, wanted)
 
 
 def override_change(
@@ -420,9 +457,7 @@ def override_change(
     if difference is None:
         return None
     return Unrepresentable(
-        f"{label}: {render_path(difference.path)} is"
-        f" {render_value(difference.found)}, not {render_value(difference.wanted)};"
-        f" an override that changes it {NOT_YET}"
+        f"{label}: {_other_than(*difference)}; an override that changes it {NOT_YET}"
     )
 
 
