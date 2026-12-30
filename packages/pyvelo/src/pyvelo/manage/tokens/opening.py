@@ -1,4 +1,4 @@
-"""What a token command does before it asks for a secret."""
+"""What a command does before it uses a saved token or asks for a secret."""
 
 import os
 from pathlib import Path

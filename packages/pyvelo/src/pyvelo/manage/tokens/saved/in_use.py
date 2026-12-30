@@ -2,13 +2,17 @@
 
 import os
 from collections.abc import Callable, Generator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 from typing import Final
 
 from pyvelo.manage.durable_folders import make_folder
-from pyvelo.manage.file_lock import LocksUnsupportedError, locked
+from pyvelo.manage.file_lock import (
+    LocksUnsupportedError,
+    locked,
+    locked_after_waiting,
+)
 from pyvelo.manage.tokens.messages import note, refusal
 from pyvelo.manage.tokens.saved.file import TokenFileError
 from pyvelo.manage.tokens.vco.levels import Level, OwnedLevel
@@ -35,18 +39,12 @@ def token_used(
     file = _lock_file(path, host, level)
     with ExitStack() as held:
         # Only taking the lock is excused, not an error of the command that holds it.
-        try:
-            try:
-                held.enter_context(
-                    locked(lambda: _opened(file), shared=True, wait=False)
+        with suppress(LocksUnsupportedError, OSError):
+            held.enter_context(
+                locked_after_waiting(
+                    lambda: _opened(file), shared=True, waiting=waiting
                 )
-            except BlockingIOError:
-                waiting()
-                held.enter_context(
-                    locked(lambda: _opened(file), shared=True, wait=True)
-                )
-        except (LocksUnsupportedError, OSError):
-            pass
+            )
         yield
 
 

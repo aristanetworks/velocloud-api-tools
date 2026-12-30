@@ -62,8 +62,9 @@ for example because a setting that is saved with it cannot be read. It also says
 changed in the VCO outside these commands and what cannot be read. A run that would be
 refused prints only why. It saves nothing, in the state folder either. Its exit status
 is that of `drift`: 0, also when there are changes to apply; 1 when no API token is
-found or the VCO does not answer; 3 when the run would be refused; 4 when something
-cannot be read; 5 when something changed outside.
+found, or the VCO does not answer while one is chosen; 3 when the run would be refused,
+also because the VCO cannot be read; 4 when a setting cannot be read; 5 when something
+changed outside.
 
 `apply` and `rollback` print their plan before they send the first change. They do
 not wait for an answer: to look first, run `plan --state`.
@@ -167,8 +168,8 @@ changes, for the others the rights to read. The rights of an operator's token, a
 the only token there is to try, are not compared first: the VCO refuses what it may
 not do.
 
-`plan --state`, `apply` and `rollback` start with a `token:` line that says whose token
-is used. When a token before it in the order was not used, or none is saved for the
+The plan of `plan --state`, `apply` and `rollback` starts with a `token:` line that says
+whose token is used. When a token before it in the order was not used, or none is saved for the
 enterprise, the lines below say why:
 
 ```
@@ -185,9 +186,12 @@ The other commands print these lines only in that case, to standard error.
   and does not read the file. Setting only one of them is an error.
 - **Renewing during a run.** `renew` ends the old token at once, so it refuses a token
   that a running command uses, with exit status 3, and does not wait. Run it again when
-  that command has ended. `renew --expiring` still renews the others. A run that starts
-  during a renewal waits for it and uses the new token. `revoke`, and `create` and `add`
-  with `--replace`, end a token even while a run uses it.
+  that command has ended. `renew --expiring` still renews the others and ends with 5, or
+  with 1 when it could renew none. A run that starts during a renewal waits for it and
+  uses the new token. `revoke`, and `create` and `add` with `--replace`, end a token even
+  while a run uses it. Two kinds of runs are not noticed by `renew`: one with the same
+  token in `VCO_TOKEN`, and one that cannot write in the folder of the tokens file, such
+  as in a container that has it read-only.
 
 ## Resolvers
 
