@@ -75,16 +75,24 @@ def same_json(a: object, b: object) -> bool:
     return a == b
 
 
+def json_nodes(value: Json, *, at: JsonPath = ()) -> Iterator[tuple[JsonPath, Json]]:
+    """*value*, which lies at *at*, and all in it with its path, containers first."""
+    yield at, value
+    if is_dict(value):
+        for key, item in value.items():
+            yield from json_nodes(item, at=(*at, key))
+    elif is_list(value):
+        for position, item in enumerate(value):
+            yield from json_nodes(item, at=(*at, position))
+
+
 def json_leaves(value: Json, *, at: JsonPath = ()) -> Iterator[tuple[JsonPath, Json]]:
     """Each scalar and empty container in *value*, which lies at *at*, with its path."""
-    if is_dict(value) and value:
-        for key, item in value.items():
-            yield from json_leaves(item, at=(*at, key))
-    elif is_list(value) and value:
-        for position, item in enumerate(value):
-            yield from json_leaves(item, at=(*at, position))
-    else:
-        yield at, value
+    return (
+        (path, node)
+        for path, node in json_nodes(value, at=at)
+        if not (node and (is_dict(node) or is_list(node)))
+    )
 
 
 def json_strings(value: Json) -> Iterator[str]:

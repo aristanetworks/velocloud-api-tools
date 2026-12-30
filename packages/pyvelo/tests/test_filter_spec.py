@@ -35,6 +35,7 @@ from pyvelo.core.filters import (
     SortKey,
     iter_conditions,
 )
+from pyvelo.core.json import Json, is_dict, json_nodes
 
 
 class Color(StrEnum):
@@ -235,15 +236,12 @@ def test_null_only_field_has_no_value_schema() -> None:
     assert "value" not in _schema(spec)["oneOf"][0]["properties"]
 
 
-def _resources(schema: object, found: dict[str, object]) -> None:
-    if isinstance(schema, dict):
-        if isinstance(schema.get("$id"), str):
-            found[schema["$id"]] = schema
-        for value in schema.values():
-            _resources(value, found)
-    elif isinstance(schema, list):
-        for value in schema:
-            _resources(value, found)
+def _resources(schema: Json) -> dict[str, object]:
+    return {
+        name: node
+        for _, node in json_nodes(schema)
+        if is_dict(node) and isinstance(name := node.get("$id"), str)
+    }
 
 
 def _valid(instance: object, schema: dict[str, Any], found: dict[str, object]) -> bool:  # noqa: C901, PLR0911, PLR0912
@@ -303,9 +301,7 @@ def _tool_schema() -> dict[str, Any]:
 
 def _accepts(filters: object) -> bool:
     tool = _tool_schema()
-    found: dict[str, object] = {}
-    _resources(tool, found)
-    return _valid({"limit": 5, "filters": filters}, tool, found)
+    return _valid({"limit": 5, "filters": filters}, tool, _resources(tool))
 
 
 def test_embedded_schema_validates_nested_groups() -> None:

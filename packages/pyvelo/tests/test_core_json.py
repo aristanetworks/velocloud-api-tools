@@ -6,6 +6,7 @@ from pyvelo.core.json import (
     JsonPath,
     JsonScalar,
     json_leaves,
+    json_nodes,
     json_strings,
     map_scalars,
 )
@@ -16,6 +17,18 @@ NESTED: Final[Json] = {
     "d": {},
     "e": {"f": [["y"]]},
 }
+
+
+def test_every_value_comes_with_its_path_after_the_container_it_is_in() -> None:
+    value: Json = {"a": [1, {"b": None}], "c": {}}
+    assert list(json_nodes(value, at=("top",))) == [
+        (("top",), value),
+        (("top", "a"), [1, {"b": None}]),
+        (("top", "a", 0), 1),
+        (("top", "a", 1), {"b": None}),
+        (("top", "a", 1, "b"), None),
+        (("top", "c"), {}),
+    ]
 
 
 def test_each_scalar_and_empty_container_is_a_leaf_with_its_path() -> None:
