@@ -9,7 +9,7 @@ from typing import Final, NamedTuple, Self
 from pydantic import ValidationError
 
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.manage.file_names import file_stem
+from pyvelo.manage.file_names import document_stems, told_file_names
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model import (
     RESOURCES,
@@ -45,9 +45,20 @@ def folder_of(kind: Kind) -> PurePosixPath:
     return _FOLDERS[kind]
 
 
-def document_file(key: ResourceKey) -> PurePosixPath:
-    """The file of the document of *key*, under the root."""
-    return folder_of(key.kind) / f"{file_stem(key.name)}.yaml"
+class DocumentFiles(NamedTuple):
+    """The files a document may be in, under the root."""
+
+    plain: PurePosixPath
+    hashed: PurePosixPath
+    """For when another document has the plain one."""
+
+
+def document_files(key: ResourceKey) -> DocumentFiles:
+    """The files the document of *key* may be in."""
+    folder = folder_of(key.kind)
+    return DocumentFiles(
+        *(folder / f"{stem}.yaml" for stem in document_stems(key.name))
+    )
 
 
 _MISPLACED = (
@@ -234,13 +245,13 @@ def _mapping(
 def _misfiled(name: str, file: PurePosixPath) -> Iterator[Problem]:
     """The problem of a *file* not named for *name*; none when no file can be."""
     try:
-        stem = file_stem(name)
+        stems = document_stems(name)
     except UnicodeEncodeError:
         return  # The model refuses such a name.
-    if stem != file.stem:
+    if file.stem not in stems:
         message = (
-            f"{name!r} belongs in {stem}.yaml, found in {file.name};"
-            " rename the file or change the name"
+            f"{name!r} belongs in {told_file_names(name)};"
+            f" found in {file.name}; rename the file or change the name"
         )
         yield Problem(file, "name", message)
 
@@ -297,8 +308,11 @@ def load_documents(root: Path) -> Documents:
             key = ResourceKey(resource.kind, resource.name)
             folded = (key.kind, key.name.casefold())
             if folded in first_by_folded:
+                first = first_by_folded[folded]
                 message = (
-                    f"{key.name!r} differs only in case from {first_by_folded[folded]}"
+                    f"{key.name!r} is in {first} already"
+                    if key in found
+                    else f"{key.name!r} differs only in case from {first}"
                 )
                 problems.append(Problem(file, "name", message))
                 continue

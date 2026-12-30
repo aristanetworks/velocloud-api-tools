@@ -5,6 +5,7 @@ the file to the new name with `renamed_from` and rewrites references to it.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -19,7 +20,7 @@ from pyvelo.manage.adopt_edits import (
 )
 from pyvelo.manage.compare import OUTSIDE, ResourceComparison
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with, tagged_member
-from pyvelo.manage.load import Documents, document_file
+from pyvelo.manage.load import Documents, document_files
 from pyvelo.manage.model import RESOURCES, Resource, ResourceKey
 from pyvelo.manage.model.common import NAME, RENAMED_FROM
 from pyvelo.manage.model_path import known_steps, retagged
@@ -96,6 +97,7 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
     comparisons = {comparison.key: comparison for comparison in plan.resources}
     moved = _renames(plan, picked)
     checked: list[_Checked] = []
+    taken = set(documents.files.values())
     for key, resource in documents.resources():
         paths = picked.fields.get(key, frozenset())
         if not paths and renamed_value(resource, moved) is resource:
@@ -113,7 +115,8 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
         edits = with_references_renamed(model, stated, edits, moved)
         if edits:
             text = checked_text(written, model, edits)
-            destination = _destination(directory, file, moved.get(key))
+            destination = _destination(directory, file, moved.get(key), taken)
+            taken.add(destination)
             new = moved.get(key, key)
             checked.append(_Checked(new, file, destination, text, tuple(edits)))
     _refuse_unfit(documents, checked, moved, directory)
@@ -231,13 +234,21 @@ def _emptied(stated: dict[str, Json], path: FieldPath) -> FieldPath:
 
 
 def _destination(
-    directory: Path, file: PurePosixPath, new: ResourceKey | None
+    directory: Path,
+    file: PurePosixPath,
+    new: ResourceKey | None,
+    taken: AbstractSet[PurePosixPath],
 ) -> PurePosixPath:
-    """*file*, or its path under *new*'s name, which must not hold another file."""
+    """*file*, or its path under *new*'s name, which must not hold another file.
+
+    *taken* has the file of every resource, and those that renamed ones move to.
+    """
     if new is None:
         return file
-    moved = document_file(new)
+    others = taken - {file}
+    plain, hashed = document_files(new)
+    moved = hashed if plain in others else plain
     target = directory / moved
-    if target.exists() and not target.samefile(directory / file):
+    if moved in others or (target.exists() and not target.samefile(directory / file)):
         raise WriteRefused(target, (NAME,), _TAKEN)
     return moved
