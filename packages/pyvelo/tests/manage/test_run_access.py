@@ -220,15 +220,29 @@ def test_a_token_in_the_environment_can_be_of_any_level(
     )
 
 
-def test_a_token_in_the_environment_that_the_vco_does_not_place_is_explained(
-    runs: Runs, in_variables: Callable[[LevelName], Token]
+@pytest.mark.parametrize("command", ["plan", "apply", "rollback", *READING])
+@pytest.mark.parametrize("dead", [False, True])
+def test_the_run_tells_why_the_token_in_the_environment_does_not_work(
+    runs: Runs,
+    in_variables: Callable[[LevelName], Token],
+    command: str,
+    *,
+    dead: bool,
 ) -> None:
-    in_variables("enterprise").rights = frozenset()
-    ran = runs("apply")
-    assert (ran.status, ran.out) == (1, "")
-    assert "the token in VCO_TOKEN" in ran.err
-    assert "READ:ENTERPRISE" in ran.err
-    assert OPERATOR_LIST in ran.err
+    token = in_variables("enterprise")
+    if dead:
+        token.dead = REVOKED
+    else:
+        token.rights = frozenset()
+    ran = runs(command)
+    only_err = command == "observe"
+    assert ran.status == (1 if only_err else 3)
+    told, silent = (ran.err, ran.out) if only_err else (ran.out, ran.err)
+    assert silent == ""
+    assert told.startswith("cannot read the enterprise: ")
+    assert (REVOKED.message if dead else "[READ:ENTERPRISE]") in told
+    assert OPERATOR_LIST not in told
+    assert "MSP" not in told
 
 
 @pytest.mark.parametrize(

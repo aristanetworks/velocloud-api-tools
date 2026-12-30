@@ -147,16 +147,14 @@ def _from_variables(enterprise: str) -> Access:
 
 
 async def _enterprise_to_name(host: str, token: SecretStr, name: str) -> int | None:
-    """The ID of the enterprise *name*; None if the token is an enterprise's own."""
+    """The ID of the enterprise *name*; None if the token is not one of a level above.
+
+    None too for a token that does not work: the run's own first read tells why.
+    """
     async with signed_in(host, token, verify=True, read_only=True) as sender:
-        try:
-            kind, _ = await own_owner(sender, (ENTERPRISE, MSP))
-        except NoOwnerError as error:
-            rows = await _listed_for_the_operator(sender, error)
-        else:
-            if kind is ENTERPRISE:
-                return None
-            rows = await listed_enterprises(sender, "msp")
+        rows = await _seen_from_above(sender)
+    if rows is None:
+        return None
     found = enterprise_named(rows, name)
     if found is None:
         raise refusal(
@@ -165,20 +163,20 @@ async def _enterprise_to_name(host: str, token: SecretStr, name: str) -> int | N
     return found.enterprise_id
 
 
-async def _listed_for_the_operator(
-    sender: Sender, no_owner: NoOwnerError
-) -> list[ListedEnterprise]:
-    """Every enterprise of the VCO; *no_owner* is why the token is of no other level."""
+async def _seen_from_above(sender: Sender) -> list[ListedEnterprise] | None:
+    """The enterprises that an MSP or an operator sees; None for any other sender."""
     try:
-        return await listed_enterprises(sender, "operator")
-    except VcoOperationError as error:
-        if not is_access_refusal(error):
+        kind, _ = await own_owner(sender, (ENTERPRISE, MSP))
+    except NoOwnerError:
+        try:
+            return await listed_enterprises(sender, "operator")
+        except VcoOperationError as error:
+            if is_access_refusal(error):
+                return None
             raise
-        reasons = "\n  ".join([*no_owner.refusals, told(error)])
-        raise CommandEndedError(
-            FAILED,
-            f"the VCO does not tell whose the token in VCO_TOKEN is:\n  {reasons}",
-        ) from error
+    except VCO_FAILURES:
+        return None
+    return None if kind is ENTERPRISE else await listed_enterprises(sender, "msp")
 
 
 def _from_file(target: Target, trial: Trial | None) -> Access:
