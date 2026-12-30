@@ -16,12 +16,10 @@ from pyvelo.client import VcoClient
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.exit_codes import FAILED, REFUSED
 from pyvelo.manage.load import Documents
-from pyvelo.manage.needed_rights import EVERY_RIGHT, READ_RIGHTS, rights_of
-from pyvelo.manage.plan_run import Planned, plan_unwritten, selected
+from pyvelo.manage.needed_rights import EVERY_RIGHT, READ_RIGHTS
 from pyvelo.manage.rights import Right
-from pyvelo.manage.run import full_schedule
-from pyvelo.manage.run_report import RunReport
-from pyvelo.manage.selection import NOTHING_CHOSEN, Named
+from pyvelo.manage.run import tried_rights
+from pyvelo.manage.selection import Named
 from pyvelo.manage.state import State
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.tokens.messages import CommandEndedError
@@ -168,20 +166,7 @@ class Tried:
         self.needed: list[frozenset[Right]] = []
 
     async def __call__(self, client: VcoClientProtocol) -> frozenset[Right]:
-        rolled_back = NOTHING_CHOSEN
-        if self.named:
-            found = await selected(
-                self.docs, client, self.state, self.named, verb="rollback"
-            )
-            if isinstance(found, RunReport):
-                return frozenset()
-            rolled_back = found.chosen
-        planned = await plan_unwritten(
-            self.docs, client, self.state, rolled_back=rolled_back
-        )
-        needed = frozenset[Right]()
-        if isinstance(planned, Planned):
-            needed = rights_of(full_schedule(planned).steps)
+        needed = await tried_rights(self.docs, client, self.state, self.named or None)
         self.needed.append(needed)
         return needed
 

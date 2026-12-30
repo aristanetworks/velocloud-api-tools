@@ -79,7 +79,8 @@ class Target(UserModel):
     name: FolderName
     """A short name for this target."""
     vco: str
-    """The VCO host name, as a label for readers; it is not checked."""
+    """The VCO's host name. It selects the saved tokens; with VCO_HOST set it is only \
+a label."""
     enterprise: str
     """The enterprise name as the VCO shows it."""
     licence: str | None = None

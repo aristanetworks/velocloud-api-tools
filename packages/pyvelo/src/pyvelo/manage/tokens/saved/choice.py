@@ -5,7 +5,8 @@ from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import NamedTuple
+from datetime import datetime, timedelta
+from typing import Final, NamedTuple
 
 from pyvelo.manage.tokens.messages import (
     CommandEndedError,
@@ -34,6 +35,9 @@ from pyvelo.manage.tokens.vco.levels import (
     token_of,
     who_has,
 )
+
+SOON_DAYS: Final = 7
+"""A token that expires within so many days is to be renewed."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -111,6 +115,20 @@ def tokens_of_every_host(tokens: TokenFile) -> list[tuple[str, ChosenToken]]:
         for host, kept in sorted(tokens.vcos.items())
         for one in saved_tokens(kept)
     ]
+
+
+def expires_soon(token: SavedToken, now: datetime) -> bool:
+    """Whether *token* has at most `SOON_DAYS` left, or has expired."""
+    return token.expires <= now + timedelta(days=SOON_DAYS)
+
+
+def renew_command(host: str, level: Level, kept: VcoTokens) -> str:
+    """The command for the token of *level*, with the ID if *kept* has several."""
+    command = f"token renew {shlex.quote(host)} {level.word}"
+    same = [one for one in saved_tokens(kept) if one.level.word == level.word]
+    if isinstance(level, OwnedLevel) and len(same) > 1:
+        return f"{command} {level.owner_id}"
+    return command
 
 
 def _chosen_token(

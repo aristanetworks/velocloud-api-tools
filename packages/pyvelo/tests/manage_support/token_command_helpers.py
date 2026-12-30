@@ -147,8 +147,11 @@ class Commands:
         self._monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(content)))
 
     def run(self, *words: str) -> Ran:
+        return self.manage("token", *words)
+
+    def manage(self, *words: str) -> Ran:
         try:
-            status = main(["token", *words])
+            status = main(words)
         except SystemExit as ended:
             status = ended.code if isinstance(ended.code, int) else -1
         out, err = self._capsys.readouterr()

@@ -268,18 +268,25 @@ def _rolled_back(
 
 
 async def _comment_stamp(
-    client: VcoClientProtocol, planned: Plan, scheduled: Collection[ResourceKey]
+    client: VcoClientProtocol,
+    planned: Plan,
+    scheduled: Collection[ResourceKey],
+    author: str | None,
 ) -> CommentStamp | None:
-    """The stamp of the comments the run adds, or None when it adds none."""
+    """The stamp of the comments the run adds, or None when it adds none.
+
+    Without an *author*, it is the user of the *client*'s token, who is looked up.
+    """
     if not adds_comments(planned.resources, scheduled):
         return None
-    try:
-        owner = await token_owner(client)
-    except VcoError as error:
-        raise CommentsRefused(
-            f"the author of the comments the run adds is not found: {error}"
-        ) from error
-    return CommentStamp.at(datetime.now(UTC), owner.username)
+    if author is None:
+        try:
+            author = (await token_owner(client)).username
+        except VcoError as error:
+            raise CommentsRefused(
+                f"the author of the comments the run adds is not found: {error}"
+            ) from error
+    return CommentStamp.at(datetime.now(UTC), author)
 
 
 def _unheld(seen: Seen, released: Mapping[ResourceKey, frozenset[FieldPath]]) -> Seen:
@@ -327,6 +334,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     complete: bool = False,
     rolled_back: Chosen = NOTHING_CHOSEN,
     stamps_comments: bool = False,
+    author: str | None = None,
     takes_roles: Collection[ResourceKey] | None = None,
     checks_values: bool = True,
     before_writes: BeforeWrites | None = None,
@@ -337,10 +345,11 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     its guarded resources' readings as their building files, before planning; the
     store keeps those building files, and forgets the objects no longer managed,
     only when the run is not refused. With *stamps_comments*, a run that adds a
-    comment looks up its author first. Hub role calls are planned only for the profiles
-    in *takes_roles*, or for every profile when it is None. *checks_values* refuses a
-    write whose value would not be valid with what the VCO holds. *before_writes* gets
-    a run that is not refused before the store changes for it, and can refuse it.
+    comment names *author*, or looks up the token's user first. Hub role calls are
+    planned only for the profiles in *takes_roles*, or for every profile when it is
+    None. *checks_values* refuses a write whose value would not be valid with what the
+    VCO holds. *before_writes* gets a run that is not refused before the store changes
+    for it, and can refuse it.
     """
     renaming: dict[ResourceKey, PendingRename] = {}
     try:
@@ -456,7 +465,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         check_merged(scheduled.steps if checks_values else (), prepared.context)
         if stamps_comments:
             prepared.context.comment_stamp = await _comment_stamp(
-                client, planned, prepared.context.scheduled
+                client, planned, prepared.context.scheduled, author
             )
         run = Planned(
             planned,
@@ -508,6 +517,7 @@ async def plan_unwritten(  # noqa: PLR0913 (the run's inputs and what it checks)
     complete: bool = False,
     rolled_back: Chosen = NOTHING_CHOSEN,
     stamps_comments: bool = False,
+    author: str | None = None,
     checks_values: bool = True,
 ) -> Planned | RunReport:
     """Plan a run on *state* held in memory, which saves nothing (see `plan_run`)."""
@@ -519,6 +529,7 @@ async def plan_unwritten(  # noqa: PLR0913 (the run's inputs and what it checks)
         complete=complete,
         rolled_back=rolled_back,
         stamps_comments=stamps_comments,
+        author=author,
         checks_values=checks_values,
     )
 
