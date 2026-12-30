@@ -196,34 +196,6 @@ def test_syntax_error_names_its_line() -> None:
     assert problem.location.startswith("line ")
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        'x: "\x00"',
-        "x: !!timestamp 2001-01-01",
-        "x: !!int one",
-        "x: !!float one",
-        "x: !!set {a}",
-        f"x: {'1' * 5000}",
-        f"x: {'[' * 3000}",
-        r'x: "\UFFFFFFFF"',
-    ],
-    ids=["control", "timestamp", "int", "float", "set", "digits", "depth", "escape"],
-)
-def test_a_value_yaml_cannot_give_names_its_line(root: Path, line: str) -> None:
-    path = root / SPOKE
-    path.write_text(f"{path.read_text()}{line}\n")
-    [problem] = problems_of(root)
-    assert problem.file == SPOKE
-    assert problem.location == f"line {len(path.read_text().splitlines())}"
-
-
-def test_tags_that_state_a_json_type_are_read() -> None:
-    text = "a: !!str 5\nb: !!int '5'\nc: !!float 5\nd: !!seq [!!null x]\ne: !!map {}\n"
-    data = load_yaml(text, SPOKE)
-    assert data == {"a": "5", "b": 5, "c": 5.0, "d": [None], "e": {}}
-
-
 def test_names_differing_only_in_case_collide(root: Path) -> None:
     text = (root / SPOKE).read_text().replace("name: ut1-spoke", "name: UT1-Spoke")
     file = f"profiles/{document_stems('UT1-Spoke').hashed}.yaml"

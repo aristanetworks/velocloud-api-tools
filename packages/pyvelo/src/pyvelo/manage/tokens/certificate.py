@@ -1,6 +1,7 @@
 """Which certificate to accept from a VCO, as a person decides it."""
 
 import asyncio
+from typing import Final
 
 import httpx2
 
@@ -11,6 +12,7 @@ from pyvelo.client.certificates import (
     same_fingerprint,
     untrusted_certificate,
 )
+from pyvelo.manage.exit_codes import FAILED
 from pyvelo.manage.tokens.messages import (
     CommandEndedError,
     note,
@@ -19,29 +21,33 @@ from pyvelo.manage.tokens.messages import (
 )
 from pyvelo.manage.tokens.vco.calls import CertificateCheck
 
+_AGAIN: Final = "the command again"
+
 
 def accepted_certificate(
-    host: str, *, saved: str | None, given: str | None
+    host: str, *, saved: str | None, given: str | None, again: str = _AGAIN
 ) -> str | None:
     """The one certificate to accept from *host*, as PEM; None for normal checking.
 
-    *saved* is the one in the tokens file, *given* a fingerprint. Contacts *host*, and
-    raises `CommandEndedError` when a person must decide or *host* cannot be reached.
+    *saved* is the one kept, *given* a fingerprint; a refusal says to run *again*.
     """
     try:
-        return asyncio.run(_accepted(host, saved=saved, given=given))
+        return asyncio.run(_accepted(host, saved=saved, given=given, again=again))
     except OSError as error:
-        raise CommandEndedError(1, told(error)) from error
+        raise CommandEndedError(FAILED, told(error)) from error
     except ImportError as error:
-        raise CommandEndedError(1, f"the proxy cannot be used: {error}") from error
+        raise CommandEndedError(FAILED, f"the proxy cannot be used: {error}") from error
     except (ValueError, httpx2.InvalidURL) as error:
         # Its text can quote the password of the proxy.
         raise CommandEndedError(
-            1, "the proxy cannot be used: HTTPS_PROXY or ALL_PROXY is not its address"
+            FAILED,
+            "the proxy cannot be used: HTTPS_PROXY or ALL_PROXY is not its address",
         ) from error
 
 
-async def _accepted(host: str, *, saved: str | None, given: str | None) -> str | None:
+async def _accepted(
+    host: str, *, saved: str | None, given: str | None, again: str
+) -> str | None:
     shown = await untrusted_certificate(host)
     if shown is None:
         if given is not None:
@@ -56,15 +62,19 @@ async def _accepted(host: str, *, saved: str | None, given: str | None) -> str |
                 shown,
                 f"the certificate of {host} does not have the fingerprint that"
                 " --trust-certificate gives",
+                again,
             )
     elif saved is None:
         raise _undecided(
             shown,
             f"the certificate of {host} is not one that normal checking accepts",
+            again,
         )
     elif saved.split() != shown.pem.split():
         raise _undecided(
-            shown, f"the certificate of {host} has changed since it was accepted"
+            shown,
+            f"the certificate of {host} has changed since it was accepted",
+            again,
         )
     reason = await refusal_of_accepted(host, shown.pem)
     if reason is not None:
@@ -75,12 +85,12 @@ async def _accepted(host: str, *, saved: str | None, given: str | None) -> str |
     return shown.pem
 
 
-def _undecided(shown: ShownCertificate, why: str) -> CommandEndedError:
+def _undecided(shown: ShownCertificate, why: str, again: str) -> CommandEndedError:
     return refusal(
         f"{why}\n"
         f"its SHA-256 fingerprint is {shown.fingerprint}\n"
-        "compare it with the one the VCO's administrator gives you, then run the"
-        " command again with\n"
+        "compare it with the one the VCO's administrator gives you, then run"
+        f" {again} with\n"
         f"  --trust-certificate {shown.fingerprint}"
     )
 

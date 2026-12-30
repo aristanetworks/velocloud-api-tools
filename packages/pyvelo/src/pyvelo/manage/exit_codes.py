@@ -1,7 +1,9 @@
-"""The exit statuses of `python -m pyvelo.manage` beside 0 and 1."""
+"""The exit statuses of `python -m pyvelo.manage` beside 0."""
 
 from typing import Final
 
+FAILED: Final = 1
+"""An error ended the command, or it found problems."""
 REFUSED: Final = 3
 """Refused before anything changed."""
 HELD: Final = 4

@@ -8,10 +8,10 @@ stale version.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from typing import Any, Final, cast
+from typing import Any, Final, Literal
 
 from pyvelo.core.errors import VcoError
+from pyvelo.core.json import Json, dig, is_dict, is_list
 
 
 class VcoClientNotInitializedError(VcoError):
@@ -141,26 +141,23 @@ class VcoOperationError(VcoError):
         super().__init__(detail)
 
 
-def _format_validation_data(data: dict[str, Any]) -> str:
-    """Format VCO validation error data for readable output."""
-    errors = data.get("error", [])
-    warnings = data.get("warning", [])
-    if not errors and not warnings:
-        return f" ({data})"
-
-    parts: list[str] = []
+def _format_validation_data(data: dict[str, Json]) -> str:
+    """The errors and warnings in *data* a line each, after all of it if one is odd."""
+    errors, warnings = _listed(data, "error"), _listed(data, "warning")
+    lines: list[str] = []
     for err in errors:
-        msg = err.get("message", "")
         path = f"{found}: " if (found := err.get("path")) else ""
         code = f"[{found}] " if (found := err.get("code")) else ""
-        parts.append(f"  - {code}{path}{msg}")
+        lines.append(f"  - {code}{path}{err.get('message', '')}")
     for warn in warnings:
-        msg = warn.get("message", "")
-        path = warn.get("path", "")
-        parts.append(f"  - [warning] {path}: {msg}")
-    if parts:
-        return "\n" + "\n".join(parts)
-    return f" ({data})"
+        path, message = warn.get("path", ""), warn.get("message", "")
+        lines.append(f"  - [warning] {path}: {message}")
+    complete = all(
+        not data.get(kind) or data[kind] == listed
+        for kind, listed in (("error", errors), ("warning", warnings))
+    )
+    whole = "" if lines and complete else f" ({data})"
+    return whole + "".join(f"\n{line}" for line in lines)
 
 
 class VcoHttpError(VcoError):
@@ -279,13 +276,19 @@ class ConfigConflictError(VcoError):
 
 
 _DEAD_TOKEN_CODE: Final = -32000
+_CREDENTIAL_REFUSED: Final = "tokenError"
 _DEAD_TOKEN_TEXTS: Final = frozenset(
     {
-        "tokenError [api token invalid]",  # it was refreshed
-        "tokenError [Invalid API Token]",  # it was revoked
-        "tokenError [API Token has expired]",
+        f"{_CREDENTIAL_REFUSED} [api token invalid]",  # it was refreshed
+        f"{_CREDENTIAL_REFUSED} [Invalid API Token]",  # it was revoked
+        f"{_CREDENTIAL_REFUSED} [API Token has expired]",
     }
 )
+
+
+def is_credential_refusal(error: VcoOperationError) -> bool:
+    """Whether *error* is about the API token or the login's session, not the call."""
+    return error.error.startswith(_CREDENTIAL_REFUSED)
 
 
 def is_dead_token(error: VcoOperationError) -> bool:
@@ -308,7 +311,7 @@ def is_revoke_of_ended_token(error: VcoOperationError) -> bool:
 
     It was revoked before, or the VCO has no record of it.
     """
-    listed = _listed_errors(cast("object", error.data))
+    listed = _listed(error.data, "error")
     return (
         error.code == _VALIDATION_ERROR_CODE
         and bool(listed)
@@ -321,27 +324,19 @@ PRECONDITION_FAILED: Final = "UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED"
 ``error.data.error[]``."""
 
 
-def _listed_errors(data: object) -> list[Mapping[str, object]]:
-    """The entries of ``error[]`` in a JSON-RPC error's ``data``."""
-    if not isinstance(data, Mapping):
-        return []
-    entries = cast("Mapping[str, object]", data).get("error")
-    if not isinstance(entries, list):
-        return []
-    return [
-        cast("Mapping[str, object]", entry)
-        for entry in cast("list[object]", entries)
-        if isinstance(entry, Mapping)
-    ]
+def _listed(data: Json, kind: Literal["error", "warning"]) -> list[dict[str, Json]]:
+    """The entries of ``error[]`` or ``warning[]`` in a JSON-RPC error's ``data``."""
+    entries = data.get(kind) if is_dict(data) else None
+    return [entry for entry in entries if is_dict(entry)] if is_list(entries) else []
 
 
-def _lists_precondition(data: object) -> bool:
+def _lists_precondition(data: Json) -> bool:
     """Whether a JSON-RPC error's ``data`` lists a ``PRECONDITION_FAILED`` entry.
 
     The entry is one of ``error[]`` with the code ``PRECONDITION_FAILED``.
     """
     return any(
-        entry.get("code") == PRECONDITION_FAILED for entry in _listed_errors(data)
+        entry.get("code") == PRECONDITION_FAILED for entry in _listed(data, "error")
     )
 
 
@@ -352,7 +347,7 @@ def is_precondition_failure(error: VcoOperationError) -> bool:
     not the module's current one with a ``validationError`` whose data lists an
     error with the code ``PRECONDITION_FAILED``, and writes nothing.
     """
-    return _lists_precondition(cast("object", error.data))
+    return _lists_precondition(error.data)
 
 
 def is_precondition_answer(text: str) -> bool:
@@ -364,15 +359,10 @@ def is_precondition_answer(text: str) -> bool:
     object whose data lists the code.
     """
     try:
-        answer = cast("object", json.loads(text))
+        answer: Json = json.loads(text)
     except ValueError:
         return False
-    if not isinstance(answer, Mapping):
-        return False
-    error = cast("Mapping[str, object]", answer).get("error")
-    if not isinstance(error, Mapping):
-        return False
-    return _lists_precondition(cast("Mapping[str, object]", error).get("data"))
+    return _lists_precondition(dig(answer, "error", "data"))
 
 
 def is_version_conflict(*, error: str | None, rows: int | None) -> bool:

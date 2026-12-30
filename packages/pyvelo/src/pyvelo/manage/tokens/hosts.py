@@ -5,7 +5,7 @@ from typing import Final
 
 import httpx2
 
-from pyvelo.manage.tokens.messages import refusal
+from pyvelo.manage.tokens.messages import CommandEndedError, refusal
 
 _HOST: Final = re.compile(r"([a-z0-9._-]+|\[[0-9a-f:.]+\])(:[0-9]+)?")
 _DEFAULT_PORT: Final = 443
@@ -19,6 +19,31 @@ def vco_host(text: str) -> str:
 
     Raises `CommandEndedError` when it is more than a name, or malformed.
     """
+    name = _name_in(text, "HOST")
+    if text.lower() not in (name, f"{name}:{_DEFAULT_PORT}"):
+        raise _more_than_a_name("HOST", name)
+    return name
+
+
+def client_host(text: str, *, variable: str) -> str:
+    """*text*, which *variable* has, as the tokens file names that VCO.
+
+    Refuses what `VcoClient` cannot use as a host; a slash at its end is no reason.
+    """
+    name = _name_in(text, variable)
+    if "://" in text or httpx2.URL(f"https://{text}").raw_path != b"/":
+        raise _more_than_a_name(variable, name)
+    return name
+
+
+def _more_than_a_name(what: str, name: str) -> CommandEndedError:
+    return refusal(
+        f"{what} is the name of the VCO and nothing else; write it as {name}"
+    )
+
+
+def _name_in(text: str, what: str) -> str:
+    """The name, with a port if it has one, in *text*, which can be a URL."""
     try:
         url = httpx2.URL(text if "://" in text else f"https://{text}")
     except (httpx2.InvalidURL, UnicodeError):
@@ -31,12 +56,8 @@ def vco_host(text: str) -> str:
         or _too_long(url.raw_host.decode("ascii"))
     ):
         raise refusal(
-            "HOST is not the name of a VCO; write it like vco.example.net, or"
+            f"{what} is not the name of a VCO; write it like vco.example.net, or"
             " vco.example.net:8443 when it has a port"
-        )
-    if text.lower() not in (name, f"{name}:{_DEFAULT_PORT}"):
-        raise refusal(
-            f"HOST is the name of the VCO and nothing else; write it as {name}"
         )
     return name
 

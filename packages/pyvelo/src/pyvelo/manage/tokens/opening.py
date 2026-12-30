@@ -1,7 +1,6 @@
 """What a token command does before it asks for a secret."""
 
 import os
-from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -15,6 +14,23 @@ from pyvelo.manage.tokens.saved.file import (
 )
 
 
+class KnownHost(NamedTuple):
+    """A VCO as the tokens file has it, before it is contacted."""
+
+    host: str
+    path: Path
+    """The tokens file."""
+    kept: VcoTokens
+    """What the file has for the host."""
+
+    def opened(self, *, trust: str | None) -> "Opening":
+        """The host with its certificate, for which *trust* is the fingerprint given."""
+        certificate = accepted_certificate(
+            self.host, saved=self.kept.certificate, given=trust
+        )
+        return Opening(self.host, self.path, certificate)
+
+
 class Opening(NamedTuple):
     """What a command that contacts a VCO knows before it asks for a secret."""
 
@@ -24,24 +40,10 @@ class Opening(NamedTuple):
     """The one certificate to accept, as PEM; None for normal checking."""
 
 
-def opened(
-    host: str,
-    *,
-    trust: str | None,
-    changes: bool = True,
-    check: Callable[[str, VcoTokens], None] | None = None,
-) -> Opening:
-    """The opening steps for *host* as typed: the tokens file, then the certificate.
-
-    *trust* is the fingerprint given, *changes* whether the file will be changed.
-    *check* gets the host and what is kept for it, and can refuse before any contact.
-    """
+def looked_up(host: str, *, changes: bool = True) -> KnownHost:
+    """*host* as typed in the tokens file, which must be writable if it *changes*."""
     name = vco_host(host)
     path = tokens_path(os.environ)
     if changes:
         prove_changeable(path)
-    kept = read_tokens(path).kept_for(name)
-    if check is not None:
-        check(name, kept)
-    certificate = accepted_certificate(name, saved=kept.certificate, given=trust)
-    return Opening(name, path, certificate)
+    return KnownHost(name, path, read_tokens(path).kept_for(name))

@@ -40,6 +40,88 @@ is empty, or has a line break, a tab, another control character or a non-ASCII
 character in it, raises `VcoCredentialsError` when the client is built; the
 message does not show the token.
 
+## API tokens
+
+`python -m pyvelo.manage token` makes, saves, renews and revokes API tokens of a
+VCO. It keeps one token for the operator and one for each MSP and enterprise of a
+VCO, in `~/.config/pyvelo/tokens.yaml` (or under `$XDG_CONFIG_HOME`). The file holds
+the tokens as plain text and is private: only its owner can read it, and a file
+that others have rights on is refused. The other commands of `pyvelo.manage` do not
+read it; they take `VCO_HOST` and `VCO_TOKEN`.
+
+A token has all the rights of the user it was made for. For a token that may do
+little, make a user that may do little first.
+
+```bash
+# Log in with a password, which is asked for, and make a token for 30 days.
+# Leave out --operator for a user of an MSP or an enterprise.
+python -m pyvelo.manage token create vco.example.net --username pat@example.net --operator
+
+# Save a token that was made in the VCO's web interface.
+python -m pyvelo.manage token add vco.example.net
+
+# Show whose tokens are saved and until when they work, without their values.
+python -m pyvelo.manage token list
+
+# Replace a token by a new one, without a password. The old one is revoked.
+python -m pyvelo.manage token renew vco.example.net operator
+
+# End a token in the VCO and take it out of the file. The name can be left out
+# when only one enterprise has a token.
+python -m pyvelo.manage token revoke vco.example.net enterprise "Example Bakery"
+```
+
+- **Single sign-on.** A user who signs in through an identity provider has no
+  password that `create` could use. Make the token in the VCO's web interface and
+  save it with `add`. `renew` works for it as for any other.
+- **A certificate that is not trusted**, such as a self-signed one, stops a command
+  before it sends a password or a token, and its fingerprint is shown. Compare that
+  with the one from the VCO's administrator, then run the command again with
+  `--trust-certificate FINGERPRINT`. That one certificate is saved with the token and
+  accepted from then on. When it changes, the commands stop again.
+- **A timer.** `renew --expiring` renews every saved token that expires within
+  7 days. Run it once a day, as the user who saved the tokens and with the same
+  `XDG_CONFIG_HOME` if that is set, for example from that user's crontab:
+
+  ```
+  0 6 * * *  cd /srv/network && .venv/bin/python -m pyvelo.manage token renew --expiring
+  ```
+
+  What was renewed goes to standard output, and what needs a person to standard
+  error. A token that has expired cannot be renewed; the message has the command
+  that makes a new one.
+- **A build server** keeps its token in a secret store, not in the file.
+  `renew --print` renews the token in `VCO_HOST` and `VCO_TOKEN` and writes the new
+  one, and nothing else, to standard output. The old one is revoked right after
+  that, so store the output at once; a pipe that loses it loses the token:
+
+  ```bash
+  status=0
+  new_token=$(python -m pyvelo.manage token renew --print) || status=$?
+  [ -z "$new_token" ] || printf %s "$new_token" | your-secret-store put VCO_TOKEN || status=1
+  exit "$status"
+  ```
+
+  `create --print` makes the first one. `--print` saves nothing, the certificate
+  included, so one that is not trusted needs `--trust-certificate` on every run.
+
+  Never run two renewals of one secret at the same time: each job would make a token,
+  and the store keeps only one of them.
+
+The exit status is
+
+- 0 when all is done;
+- 1 when something failed;
+- 2 for a wrong argument, or one that is missing;
+- 3 when the command was refused and nothing changed;
+- 5 when something is left for you to do, and the message says what: a token to
+  revoke, a token that does not work any more and could not be taken out of the file,
+  tokens that `--expiring` could not renew beside those that it did, or an old token
+  that somebody else ended during its renewal;
+- 128 plus the signal's number when the command was stopped: 130 for Ctrl-C, 143 for
+  SIGTERM. It first revokes a token that it made and did not save, and names what is
+  left.
+
 ## Resolvers
 
 A key is an `IdentityKey` of an identity type: `SegmentId`, `SegmentName` and

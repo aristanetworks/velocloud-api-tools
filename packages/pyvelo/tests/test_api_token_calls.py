@@ -9,6 +9,7 @@ from manage_testing import RpcError
 from pydantic import SecretStr
 from pyvelo.client import VcoClient
 from pyvelo.client.exceptions import (
+    VcoApiError,
     VcoOperationError,
     VcoReadOnlyError,
     VcoTokenOwnerError,
@@ -25,6 +26,7 @@ from pyvelo.client.schemas.api_token import (
 )
 from pyvelo.client.token_owner import token_details, token_owner
 from pyvelo.core import RowsModifiedConfirmation
+from pyvelo.core.errors import VcoError
 from pyvelo.testing import make_jsonrpc_response
 from token_vco import CREATED, EXPIRED, LEVELS, REFRESHED, REVOKED, LevelName, TokenVco
 
@@ -223,6 +225,52 @@ def test_a_refusal_shows_only_what_its_entry_has(
     entry: dict[str, str], shown: str
 ) -> None:
     error = VcoOperationError("m", "validationError", data={"error": [entry]})
+    assert str(error) == f"m failed: validationError{shown}"
+
+
+TAKEN: Final[JsonObject] = {"message": "taken"}
+OLD: Final[JsonObject] = {"path": "a.b", "message": "old"}
+
+
+@pytest.mark.parametrize(
+    "make", [partial(VcoOperationError, "m"), partial(VcoApiError, 1)]
+)
+@pytest.mark.parametrize(
+    ("data", "lines"),
+    [
+        ({"error": TAKEN}, ""),
+        ({"error": "taken"}, ""),
+        ({"error": True}, ""),
+        ({"error": ["taken", None, 7]}, ""),
+        ({"error": None, "warning": "old"}, ""),
+        ({"warning": OLD}, ""),
+        ({"error": ["odd", TAKEN]}, "\n  - taken"),
+        ({"error": [TAKEN], "warning": "old"}, "\n  - taken"),
+        ({"error": "taken", "warning": [OLD]}, "\n  - [warning] a.b: old"),
+    ],
+)
+def test_data_of_any_shape_is_shown_whole_beside_the_entries_it_has(
+    make: Callable[..., VcoError], data: JsonObject, lines: str
+) -> None:
+    assert str(make("validationError", data=data)).endswith(
+        f": validationError ({data}){lines}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("data", "shown"),
+    [
+        ({"error": [], "warning": None}, " ({'error': [], 'warning': None})"),
+        ({"error": [{}]}, "\n  - "),
+        ({"error": [TAKEN], "warning": [OLD]}, "\n  - taken\n  - [warning] a.b: old"),
+        ({"error": None, "warning": [OLD]}, "\n  - [warning] a.b: old"),
+        ({"error": [TAKEN], "warning": None}, "\n  - taken"),
+    ],
+)
+def test_data_with_entries_alone_is_shown_as_a_list(
+    data: JsonObject, shown: str
+) -> None:
+    error = VcoOperationError("m", "validationError", data=data)
     assert str(error) == f"m failed: validationError{shown}"
 
 

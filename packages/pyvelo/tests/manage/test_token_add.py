@@ -1,9 +1,8 @@
-import getpass
 import os
 import signal
 import stat
-import warnings
 from datetime import timedelta
+from typing import Final
 from uuid import UUID
 
 import pytest
@@ -17,22 +16,33 @@ from tls_support import (
 )
 from token_command_helpers import (
     ALL_LEVELS,
+    CHANGED,
     CLOSED,
     DEAD,
+    MISTAKE,
+    NO_LONGER_THERE,
     NOT_REVOKED,
     OPERATOR_READ,
     REVOKE,
     USER,
     WHO,
     WHOSE_ID,
+    WRONG_ID,
     Commands,
+    cannot_hide,
     cannot_save,
+    edit_by_hand,
+    fail_second_operator_read,
     folders_cannot_be_synced,
     interrupt,
+    may_be_saved,
     old_revoked,
     old_was_dead,
+    one_of_two_saved,
     signers_of_revokes,
+    stopped_at_the_prompt,
     stopped_in_the_save,
+    write_by_hand,
 )
 from token_vco import (
     EXPIRED,
@@ -49,6 +59,8 @@ from token_vco import (
     TokenVco,
     as_json,
 )
+
+FILE_LEFT: Final = "this command did not change the file; the token still works\n"
 
 
 def logins(commands: Commands) -> list[str]:
@@ -171,9 +183,6 @@ def test_blanks_alone_are_an_empty_token(commands: Commands, *, piped: bool) -> 
 def test_add_asks_without_showing_the_token(commands: Commands) -> None:
     token = commands.vco.add_token("operator")
 
-    def cannot_hide() -> None:
-        warnings.warn("cannot hide it", getpass.GetPassWarning, stacklevel=2)
-
     commands.at_prompt = cannot_hide
     assert commands.add(token.value) == (
         3,
@@ -269,6 +278,44 @@ def test_add_replace_of_a_dead_token_has_nothing_left_to_do(
     assert was_dead == old_was_dead(old)
 
 
+@WRONG_ID
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_add_replace_revokes_the_old_token_whatever_id_is_saved(
+    commands: Commands, level: LevelName, *, of_other: bool
+) -> None:
+    old, others = commands.save_old_with_wrong_id(level, of_other=of_other)
+    ran = commands.add(commands.vco.add_token(level).value, "--replace")
+    assert ran[::2] == (0, "")
+    assert ran.out.endswith(" was revoked\n")
+    assert signers_of_revokes(commands) == [(old.value, old.id_)]
+    assert commands.live == [*others, commands.new]
+
+
+@NO_LONGER_THERE
+def test_add_replace_does_not_call_a_token_dead_that_the_vco_accepted(
+    commands: Commands, why: RpcError
+) -> None:
+    old = commands.save_old("operator")
+    commands.vco.failing(REVOKE, why)
+    ran = commands.add(commands.vco.add_token("operator").value, "--replace")
+    assert ran.status == 5
+    assert f"the old token (ID {old.id_}, made for {USER}, valid" in ran.out
+    assert "may still work" in ran.out
+
+
+@pytest.mark.parametrize("how", ["refused", "lost", "HTTP error"])
+def test_add_replace_names_an_old_token_that_the_vco_tells_nothing_about(
+    commands: Commands, how: Failure
+) -> None:
+    old = commands.save_old("operator")
+    fail_second_operator_read(commands, how)
+    ran = commands.add(commands.vco.add_token("operator").value, "--replace")
+    assert ran.status == 5
+    assert f"the old token (ID {old.id_}, " in ran.out
+    assert signers_of_revokes(commands) == []
+    assert commands.live == [old, commands.new]
+
+
 @WHOSE_ID
 @pytest.mark.parametrize("level", ALL_LEVELS)
 def test_add_replace_leaves_the_token_that_has_the_old_ones_id_now(
@@ -294,11 +341,11 @@ def test_add_replace_leaves_the_token_that_has_the_old_ones_id_now(
     ("value", "why"),
     [
         ("hidden-wörd", "The API token has a character that cannot be sent"),
-        ("hidden-word", None),
+        ("hidden-word", "The API token has no tokenUuid claim that is a UUID."),
     ],
 )
 def test_add_replaces_a_saved_text_that_is_no_token(
-    commands: Commands, value: str, why: str | None
+    commands: Commands, value: str, why: str
 ) -> None:
     old = commands.save_old("operator")
     commands.secrets.append(value)
@@ -309,13 +356,11 @@ def test_add_replaces_a_saved_text_that_is_no_token(
     new = commands.vco.add_token("operator")
     ran = commands.add(new.value, "--replace")
     left = ran.out.splitlines()[1]
-    if why is None:
-        assert (ran.status, left) == (0, old_was_dead(old))
-    else:
-        assert ran.status == 5
-        assert f"may still work: revoke it in the VCO's web interface; {why}" in (
-            left.replace("the command could not: ", "")
-        )
+    assert ran.status == 5
+    assert (
+        "may still work: revoke it in the VCO's web interface; the command could not:"
+        f" {why}"
+    ) in left
     assert commands.live == [old, new]
 
 
@@ -349,12 +394,8 @@ def test_an_added_token_that_cannot_be_saved_still_works(
     new = old if again else commands.vco.add_token("operator")
     commands.at[OPERATOR_READ] = lambda: monkeypatch.setattr(os, "fsync", cannot_save)
     ran = commands.add(new.value, "--replace")
-    kept = (
-        "the file keeps this token as it was saved before"
-        if again
-        else "the token is not saved; it still works"
-    )
-    told = f"{commands.path}: cannot be saved: No space left on device\n{kept}\n"
+    kept = FILE_LEFT if again else "the token is not saved; it still works\n"
+    told = f"{commands.path}: cannot be saved: No space left on device\n{kept}"
     assert ran == (1, "", told)
     assert not [one for one in commands.vco.methods if "revoke" in one]
     assert commands.path.read_bytes() == before
@@ -426,10 +467,7 @@ def test_add_to_a_host_that_cannot_be_reached_saves_nothing(
 
 
 def test_ctrl_c_at_the_prompt_of_add_saves_nothing(commands: Commands) -> None:
-    def stopped() -> None:
-        raise KeyboardInterrupt
-
-    commands.at_prompt = stopped
+    commands.at_prompt = stopped_at_the_prompt
     assert commands.add("") == (130, "", "stopped: nothing was saved\n")
     assert commands.vco.arrived == []
 
@@ -562,18 +600,29 @@ def test_what_the_vco_says_of_an_added_token_is_escaped(commands: Commands) -> N
 
 @pytest.mark.usefixtures("interrupts")
 @pytest.mark.parametrize("replaced", [True, False])
+@pytest.mark.parametrize("has_old", [True, False])
 def test_an_added_token_that_may_be_saved_is_told(
-    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, replaced: bool
+    commands: Commands,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    replaced: bool,
+    has_old: bool,
 ) -> None:
-    old = commands.save_old("operator")
+    olds = [commands.save_old("operator")] if has_old else []
+    if not has_old:
+        commands.keep(VcoTokens(certificate="invented"))
     new = commands.vco.add_token("operator")
     stopped_in_the_save(monkeypatch, replaced=replaced, readable=False)
     ran = commands.add(new.value, "--replace")
     assert ran[:2] == (130, "")
-    first, left = ran.err.splitlines()
-    assert first == "stopped: the new token may be saved: see token list"
-    assert left.startswith(f"the old token (ID {old.id_}, ")
-    assert commands.live == [old, new]
+    named = "the new token"
+    told = (
+        one_of_two_saved(commands, new, olds[0], named)
+        if olds
+        else may_be_saved(commands, named)
+    )
+    assert ran.err == f"stopped: {told}"
+    assert commands.live == [*olds, new]
 
 
 def test_a_signal_that_ends_add_saves_nothing(commands: Commands) -> None:
@@ -620,3 +669,51 @@ def test_ctrl_c_during_the_revoke_of_add_tells_what_was_saved(
     entry = commands.entry("operator")
     assert entry is not None
     assert entry.token.get_secret_value() == new.value
+
+
+def test_an_entry_added_by_hand_during_add_is_kept(commands: Commands) -> None:
+    _ = commands.save_old("operator")
+    new = commands.vco.add_token("operator")
+    _ = edit_by_hand(commands, OPERATOR_READ, lambda: commands.save_old("msp"))
+    assert commands.add(new.value, "--replace").status == 0
+    assert commands.entry("msp") is not None
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == new.value
+
+
+def test_add_does_not_overwrite_an_entry_changed_by_hand(commands: Commands) -> None:
+    old = commands.save_old("operator")
+    new = commands.vco.add_token("operator")
+    changed = edit_by_hand(
+        commands, OPERATOR_READ, lambda: commands.save_old("operator")
+    )
+    by_hand = commands.new
+    ran = commands.add(new.value, "--replace")
+    assert ran == (1, "", CHANGED + "the token is not saved; it still works\n")
+    assert commands.path.read_text(encoding="utf-8") == changed
+    assert commands.live == [old, new, by_hand]
+
+
+def test_a_mistake_made_by_hand_during_add_ends_it_like_a_failed_save(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("operator")
+    new = commands.vco.add_token("operator")
+    commands.at[OPERATOR_READ] = lambda: write_by_hand(commands, MISTAKE)
+    ran = commands.add(new.value, "--replace")
+    assert ran[:2] == (1, "")
+    assert ran.err.startswith(f"{commands.path}: ")
+    assert ran.err.endswith("\n" + "the token is not saved; it still works\n")
+    assert commands.path.read_text(encoding="utf-8") == MISTAKE
+    assert commands.live == [old, new]
+
+
+def test_adding_the_saved_token_again_does_not_overwrite_a_change_by_hand(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("operator")
+    at = OPERATOR_READ
+    changed = edit_by_hand(commands, at, lambda: commands.save_old("operator"))
+    assert commands.add(old.value) == (1, "", CHANGED + FILE_LEFT)
+    assert commands.path.read_text(encoding="utf-8") == changed

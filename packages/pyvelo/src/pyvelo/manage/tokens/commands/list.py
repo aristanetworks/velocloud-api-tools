@@ -2,18 +2,13 @@
 
 import os
 import sys
-from collections import Counter
-from collections.abc import Iterator
 from datetime import UTC, datetime
 
+from pyvelo.manage.exit_codes import FAILED
 from pyvelo.manage.tokens.endings import Progress, carried_out
 from pyvelo.manage.tokens.messages import CommandEndedError, printable, unwritten
-from pyvelo.manage.tokens.saved.file import (
-    SavedToken,
-    VcoTokens,
-    read_tokens,
-    tokens_path,
-)
+from pyvelo.manage.tokens.saved.choice import tokens_of_every_host
+from pyvelo.manage.tokens.saved.file import SavedToken, read_tokens, tokens_path
 
 
 def list_tokens() -> int:
@@ -25,17 +20,16 @@ def _show() -> None:
     failure = unwritten(sys.stdout, f"{_table() or 'no tokens are saved'}\n")
     if failure is not None and not failure.reader_gone:
         raise CommandEndedError(
-            1, f"the list cannot be written to standard output: {failure.reason}"
+            FAILED, f"the list cannot be written to standard output: {failure.reason}"
         )
 
 
 def _table() -> str:
     now = datetime.now(UTC)
-    vcos = sorted(read_tokens(tokens_path(os.environ)).vcos.items())
+    tokens = read_tokens(tokens_path(os.environ))
     rows = [
-        (host, whose, printable(token.user), _validity(token, now))
-        for host, kept in vcos
-        for whose, token in _by_level(kept)
+        (host, one.whose, printable(one.token.user), _validity(one.token, now))
+        for host, one in tokens_of_every_host(tokens)
     ]
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     return "\n".join(
@@ -44,19 +38,6 @@ def _table() -> str:
         ).rstrip()
         for row in rows
     )
-
-
-def _by_level(kept: VcoTokens) -> Iterator[tuple[str, SavedToken]]:
-    """The tokens of one VCO, each with whose it is."""
-    if kept.operator is not None:
-        yield "operator", kept.operator
-    for level, tokens in (("MSP", kept.msps), ("enterprise", kept.enterprises)):
-        times = Counter(token.name for token in tokens.values())
-        for owner_id, token in sorted(
-            tokens.items(), key=lambda item: (item[1].name.casefold(), item[0])
-        ):
-            by_id = f" (ID {owner_id})" if times[token.name] > 1 else ""
-            yield f"{level} {printable(token.name)}{by_id}", token
 
 
 def _validity(token: SavedToken, now: datetime) -> str:

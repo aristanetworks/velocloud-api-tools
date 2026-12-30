@@ -8,9 +8,15 @@ import ssl
 import stat
 import subprocess
 import sys
+import threading
+import traceback
+import warnings
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NamedTuple, final
+from types import ModuleType
+from typing import Final, NamedTuple, final
 
 import httpx2
 import pytest
@@ -42,14 +48,12 @@ from token_vco import (
     REFRESHED,
     REVOKED,
     SALT,
+    Failure,
     LevelName,
     Token,
     TokenVco,
     leaked,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 ALL_LEVELS: Final = tuple(LEVELS)
 USER: Final = LEVELS["operator"].username
@@ -129,22 +133,42 @@ class Commands:
         self.shown += [out, err]
         return Ran(status, out, err)
 
+    def run_into(self, error: type[Exception], *words: str) -> tuple[str, str]:
+        with pytest.raises(error) as raised:
+            _ = main(["token", *words])
+        shown = self._capsys.readouterr()
+        self.shown += [*shown, *traceback.format_exception(raised.value)]
+        return shown.out, shown.err
+
     def create(
         self, *words: str, level: LevelName = "operator", trust: str | None = None
     ) -> Ran:
-        accepted = self.trusted if trust is None else trust
         return self.run(
             *("create", self.host, "--username", LEVELS[level].username),
             *(["--operator"] if level == "operator" else []),
-            *(["--trust-certificate", accepted] if accepted else []),
+            *self._trusting(trust),
             *words,
         )
 
     def add(self, token: str, *words: str, trust: str | None = None) -> Ran:
         self.typed = token
+        return self.run("add", self.host, *self._trusting(trust), *words)
+
+    def revoke(self, level: LevelName, *words: str, trust: str | None = None) -> Ran:
+        return self.run("revoke", self.host, level, *words, *self._trusting(trust))
+
+    def renew(self, level: LevelName, *words: str, trust: str | None = None) -> Ran:
+        return self.run("renew", self.host, level, *words, *self._trusting(trust))
+
+    def print_renewed(self, token: str, *words: str, host: str | None = None) -> Ran:
+        self.secrets.append(token)
+        self._monkeypatch.setenv("VCO_HOST", self.host if host is None else host)
+        self._monkeypatch.setenv("VCO_TOKEN", token)
+        return self.run("renew", "--print", *self._trusting(None), *words)
+
+    def _trusting(self, trust: str | None) -> list[str]:
         accepted = self.trusted if trust is None else trust
-        trusting = ["--trust-certificate", accepted] if accepted else []
-        return self.run("add", self.host, *trusting, *words)
+        return ["--trust-certificate", accepted] if accepted else []
 
     def process(self, redirected: str, *words: str, before: str = "") -> Ran:
         return self.command(
@@ -202,12 +226,13 @@ class Commands:
         *,
         certificate: str | None = None,
         token: Token | None = None,
+        saved_id: int | None = None,
     ) -> Token:
         old = self.vco.add_token(level) if token is None else token
         self.secrets += old.values
         fields = {
             "token": SecretStr(old.value),
-            "token_id": old.id_,
+            "token_id": old.id_ if saved_id is None else saved_id,
             "user": LEVELS[level].username,
             "user_id": LEVELS[level].user_id,
             "expires": old.expires,
@@ -224,6 +249,15 @@ class Commands:
             kept = kept.with_owned(scope, owner_id, owned)
         self.keep(kept)
         return old
+
+    def save_old_with_wrong_id(
+        self, level: LevelName, *, of_other: bool
+    ) -> tuple[Token, list[Token]]:
+        """An old token and, if *of_other*, the live one whose ID is saved for it."""
+        others = [self.vco.add_token(level)] if of_other else []
+        old = self.vco.add_token(level)
+        wrong = others[0].id_ if of_other else 999
+        return self.save_old(level, token=old, saved_id=wrong), others
 
     def keep(self, kept: VcoTokens) -> None:
         with changing_tokens(self.path) as file:
@@ -246,8 +280,69 @@ class Commands:
         return [token for token in self.vco.tokens.values() if token.dead is None]
 
 
+MSP_ID: Final = LEVELS["msp"].owner_id
+OTHER_ID: Final = 99
+
+
+def save_other_msp(commands: Commands, name: str) -> Token:
+    token = commands.vco.add_token("msp")
+    commands.secrets += token.values
+    kept = commands.tokens
+    changes = {"token": SecretStr(token.value), "token_id": token.id_, "name": name}
+    other = kept.msps[MSP_ID].model_copy(update=changes)
+    commands.keep(kept.with_owned("msps", OTHER_ID, other))
+    return token
+
+
+CHANGED: Final = "the saved tokens changed meanwhile: run the command again\n"
+MISTAKE: Final = "vcos: [hidden-word]\n"
+
+
+def write_by_hand(commands: Commands, text: str) -> None:
+    commands.path.write_text(text, encoding="utf-8")
+
+
+def edit_by_hand(commands: Commands, at: str, change: Callable[[], object]) -> str:
+    before = commands.path.read_text(encoding="utf-8")
+    change()
+    after = commands.path.read_text(encoding="utf-8")
+    write_by_hand(commands, before)
+    commands.at[at] = lambda: write_by_hand(commands, after)
+    return after
+
+
+def not_saved(name: str) -> str:
+    return f'; the new token "{name}" is not saved\n'
+
+
 def interrupt() -> None:
     os.kill(os.getpid(), signal.SIGINT)
+
+
+def stopped_at_the_prompt() -> None:
+    raise KeyboardInterrupt
+
+
+def cannot_hide() -> None:
+    warnings.warn("cannot hide it", getpass.GetPassWarning, stacklevel=2)
+
+
+def one_of_two_saved(commands: Commands, new: Token, old: Token, named: str) -> str:
+    return (
+        f"{commands.path} has one of these two tokens, and which one is not known:\n"
+        f"  {named} (ID {new.id_}, valid until {new.expires.date()})\n"
+        f"  the old token (ID {old.id_}, valid until {old.expires.date()})\n"
+        "look for the token_id in the file, and revoke the one that is not there in the"
+        " VCO's web interface\n"
+    )
+
+
+def may_be_saved(commands: Commands, named: str) -> str:
+    return f"{named} may be saved in {commands.path}: see token list\n"
+
+
+def kill(token: Token) -> None:
+    token.dead = REVOKED
 
 
 def old_revoked(old: Token) -> str:
@@ -286,11 +381,20 @@ def stopped_in_the_save(
 needs_full = pytest.mark.skipif(
     not Path("/dev/full").exists(), reason="needs /dev/full"
 )
+CREATE: Final = "network/createApiToken"
+FETCH: Final = "network/downloadApiToken"
 REVOKE: Final = "network/revokeApiToken"
+TOKEN_ROWS: Final = "network/getApiTokens"
 DEAD: Final = pytest.mark.parametrize(
     "why",
-    [REFRESHED, REVOKED, EXPIRED, ALREADY_REVOKED, NO_SUCH_TOKEN],
-    ids=["refreshed", "revoked", "expired", "revoked before", "unknown"],
+    [REFRESHED, REVOKED, EXPIRED],
+    ids=["refreshed", "revoked", "expired"],
+)
+NO_LONGER_THERE: Final = pytest.mark.parametrize(
+    "why", [ALREADY_REVOKED, NO_SUCH_TOKEN], ids=["revoked before", "unknown"]
+)
+WRONG_ID: Final = pytest.mark.parametrize(
+    "of_other", [True, False], ids=["ID of another live token", "unknown ID"]
 )
 WHOSE_ID: Final = pytest.mark.parametrize(
     "of_new", [True, False], ids=["ID of the new token", "ID of another user's token"]
@@ -308,17 +412,53 @@ def cannot_save(_descriptor: int) -> None:
     raise OSError(errno.ENOSPC, "No space left on device")
 
 
+_SYNC: Final = os.fsync
+
+
+def folders_fail(descriptor: int) -> None:
+    if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+        raise OSError(errno.EIO, "Input/output error")
+    _SYNC(descriptor)
+
+
 def folders_cannot_be_synced(
-    commands: Commands, monkeypatch: pytest.MonkeyPatch
+    commands: Commands, monkeypatch: pytest.MonkeyPatch, *, at: str = OPERATOR_READ
 ) -> None:
-    sync = os.fsync
+    commands.at[at] = lambda: monkeypatch.setattr(os, "fsync", folders_fail)
 
-    def folders_fail(descriptor: int) -> None:
-        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
-            raise OSError(errno.EIO, "Input/output error")
-        sync(descriptor)
 
-    commands.at[OPERATOR_READ] = lambda: monkeypatch.setattr(os, "fsync", folders_fail)
+def fail_second_operator_read(commands: Commands, how: Failure) -> None:
+    def first() -> None:
+        commands.at[OPERATOR_READ] = lambda: commands.vco.failing(OPERATOR_READ, how)
+
+    commands.at[OPERATOR_READ] = first
+
+
+@contextmanager
+def when_the_lock_is_waited_for(
+    commands: Commands,
+    monkeypatch: pytest.MonkeyPatch,
+    command: ModuleType,
+    act: Callable[[], None],
+) -> Generator[None]:
+    called: list[bool] = []
+    with ExitStack() as held:
+        held.enter_context(changing_tokens(commands.path))
+
+        def waiting() -> None:
+            called.append(True)
+            held.close()
+            act()
+
+        monkeypatch.setattr(command, "tell_waiting", waiting)
+        release = threading.Timer(LIMIT / 2, held.close)
+        release.start()
+        try:
+            yield
+        finally:
+            release.cancel()
+            release.join(LIMIT)
+    assert called
 
 
 CLOSED_OUTPUT: Final = ">&-"

@@ -14,10 +14,10 @@ import math
 import re
 import ssl
 import uuid
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
-from functools import cache, lru_cache
+from functools import cache, lru_cache, partial
 from pathlib import Path
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Protocol, Self, cast, runtime_checkable
@@ -73,8 +73,8 @@ from pyvelo.client.groups.system import SystemGroup
 from pyvelo.client.groups.system_property import SystemPropertyGroup
 from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
 from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
+from pyvelo.client.owner_probes import OWNER_PROBES
 from pyvelo.client.paged import Paged
-from pyvelo.client.schemas.enterprise import GetEnterprise
 from pyvelo.client.schemas.generic import GenericRequest, GenericResult
 from pyvelo.client.schemas.network import GetNetworkEnterprises
 from pyvelo.client.schemas.search import SearchReply, search_method
@@ -652,27 +652,24 @@ class VcoClientProtocol(Protocol):
         The first success determines UserType. If all probes fail, the token may
         be invalid or expired and VcoUserTypeUnknownError is raised.
         """
-        try:
-            await self.network.get_network_enterprises.send(GetNetworkEnterprises())
-        except VcoError:
-            pass
-        else:
-            return UserType.OPERATOR
-
-        try:
-            await self.enterprise_proxy.get_enterprise_proxy()
-        except VcoError:
-            pass
-        else:
-            return UserType.MSP
-
-        try:
-            await EnterpriseGroup.get_enterprise.unscoped(self, GetEnterprise())
-        except VcoError:
-            pass
-        else:
-            return UserType.ENTERPRISE
-
+        probes: tuple[tuple[UserType, Callable[[], Awaitable[object]]], ...] = (
+            (
+                UserType.OPERATOR,
+                partial(
+                    self.network.get_network_enterprises.send, GetNetworkEnterprises()
+                ),
+            ),
+            *(
+                (probe.user_type, partial(probe.answered, self))
+                for probe in OWNER_PROBES
+            ),
+        )
+        for user_type, answered in probes:
+            try:
+                _ = await answered()
+            except VcoError:
+                continue
+            return user_type
         raise VcoUserTypeUnknownError
 
     @helper(OperationAttributes(kind="action", effect="dynamic"))

@@ -3,7 +3,10 @@
 import argparse
 import re
 from collections.abc import Sequence
-from typing import NoReturn, override
+from typing import Final, NoReturn, override
+
+PROGRAM: Final = "python -m pyvelo.manage"
+"""How the command line is started, for its usage and for commands to copy."""
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -27,8 +30,8 @@ class CommandParser(argparse.ArgumentParser):
     @override
     def error(self, message: str) -> NoReturn:
         """End with status 2 and *message*, up to where it quotes what was typed."""
-        told, quote, _ = re.split(r"(['\"]|$)", message, maxsplit=1)
-        super().error(f"{told}…" if quote and self.hides_typing else message)
+        before, quote, _ = re.split(r"(['\"]|$)", message, maxsplit=1)
+        super().error(f"{before}…" if quote and self.hides_typing else message)
 
 
 class SecretiveParser(CommandParser):

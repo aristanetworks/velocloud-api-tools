@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.core.errors import VcoError
 from pyvelo.core.json import Json
+from pyvelo.manage.command_line import PROGRAM
 from pyvelo.manage.exit_codes import REFUSED
 from pyvelo.manage.tokens.vco.calls import UnreadableAnswerError
 
@@ -26,6 +27,11 @@ class CommandEndedError(Exception):
 def refusal(message: str) -> CommandEndedError:
     """The end of a command that is refused before anything changed."""
     return CommandEndedError(REFUSED, f"refused: {message}")
+
+
+def to_copy(command: str) -> str:
+    """*command* of this command line as a line of its own that can be run as it is."""
+    return f"  {PROGRAM} {command}"
 
 
 VCO_FAILURES: Final = (

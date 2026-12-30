@@ -2,7 +2,7 @@
 
 import asyncio
 import ssl
-from collections.abc import AsyncGenerator, Awaitable, Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Final, Literal, Protocol, final
 
@@ -11,6 +11,7 @@ from anyio import CancelScope
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from pyvelo.client import VcoClient
+from pyvelo.client.connection_errors import connection_error
 from pyvelo.client.endpoints import Call
 from pyvelo.client.token_owner import ApiTokenDetails, token_details
 from pyvelo.core import VcoModel
@@ -33,16 +34,17 @@ class UnreadableAnswerError(Exception):
 
 
 class Sender(Protocol):
-    """Sends calls to one VCO, signed with a login's session or with an API token."""
+    """Sends calls to one VCO, signed with a login's session or with an API token.
+
+    Raises `VcoEmptyResultError`, `VcoHttpError`, `UnreadableAnswerError` or `OSError`.
+    """
 
     async def send[Req: VcoModel, Res: BaseModel](
         self, call: Call[..., Req, Res], request: Req
     ) -> Res:
         """The result of *call*.
 
-        Raises `VcoOperationError` when the VCO refused it. After any other error it may
-        have worked: `VcoEmptyResultError`, `VcoHttpError`, `UnreadableAnswerError`, and
-        `OSError` when no answer came.
+        Raises `VcoOperationError` if it was refused; after others it may have worked.
         """
         ...
 
@@ -104,35 +106,33 @@ async def signed_in(
         yield TokenSession(host, client)
 
 
-_CLOSED: Final = "Server disconnected without sending a response."
-"""What httpcore2 says of a connection that ended before an answer began."""
+async def ended_in_order[T](
+    work: Coroutine[object, object, T],
+    *,
+    patience: float = 0,
+    stopping: Callable[[], None] | None = None,
+) -> T:
+    """The result of *work*; if cancelled, it is cancelled too and waited for.
 
-
-def connection_error(host: str, error: httpx2.RequestError) -> OSError:
-    """*error* of a request to *host*, without the request that it holds."""
-    if isinstance(error, httpx2.TimeoutException):
-        return TimeoutError(f"{host} did not answer in time")
-    if isinstance(error, httpx2.ReadError | httpx2.WriteError) or str(error) == _CLOSED:
-        return OSError(f"{host} closed the connection before it answered")
-    # Any other text can quote a header, and so the cookie.
-    connecting = isinstance(error, httpx2.ConnectError | httpx2.ProxyError)
-    told = str(error) if connecting else ""
-    return OSError(f"{host}: {told or type(error).__name__}")
-
-
-async def seen_through[T](work: Coroutine[object, object, T]) -> T:
-    """The result of *work*; if cancelled, first give it `_PATIENCE` seconds to end.
-
-    A login cut off halfway would leave a session that nobody can close, and the
-    creation of a token would leave a token whose ID nobody knows.
+    *stopping* is called first, and *work* gets *patience* seconds to end by itself.
     """
     task = asyncio.create_task(work)
     try:
         _ = await asyncio.wait({task})
     except asyncio.CancelledError:
+        if stopping is not None:
+            stopping()
         with CancelScope(shield=True):
-            _ = await asyncio.wait({task}, timeout=_PATIENCE)
+            if patience:
+                _ = await asyncio.wait({task}, timeout=patience)
             _ = task.cancel()
             _ = await asyncio.gather(task, return_exceptions=True)
         raise
     return task.result()
+
+
+async def seen_through[T](work: Coroutine[object, object, T]) -> T:
+    """The result of *work*; if cancelled, first give it `_PATIENCE` seconds to end."""
+    # Cut off halfway, a login leaves a session that nobody can close, and a creation
+    # a token whose ID nobody knows.
+    return await ended_in_order(work, patience=_PATIENCE)

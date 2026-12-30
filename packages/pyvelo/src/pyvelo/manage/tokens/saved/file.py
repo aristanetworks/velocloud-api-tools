@@ -78,7 +78,7 @@ class SavedToken(_Entry):
     token: Annotated[SecretStr, PlainSerializer(_token_text)]
     """Its value; shown in the file only."""
     token_id: int
-    """Its own ID in the VCO."""
+    """Its own ID in the VCO, for messages only: it can be out of date."""
     user: str
     """The name of the user it was made for."""
     user_id: int
@@ -87,6 +87,10 @@ class SavedToken(_Entry):
     """When it stops working, in UTC to the second."""
     lifetime_days: int = Field(ge=1, le=LONGEST_DAYS)
     """How many days it was made for."""
+
+    def owned_by(self, name: str) -> "OwnedToken":
+        """This token as that of a user of the MSP or enterprise *name*."""
+        return OwnedToken(**dict(self), name=name)
 
 
 class OwnedToken(SavedToken):
@@ -108,6 +112,10 @@ class VcoTokens(_Entry):
     enterprises: dict[int, OwnedToken] = {}
     """The token of each enterprise, by the enterprise's ID."""
 
+    def owned(self, section: OwnedSection) -> Mapping[int, OwnedToken]:
+        """The tokens in *section*, by the ID of their owner."""
+        return {"msps": self.msps, "enterprises": self.enterprises}[section]
+
     def with_operator(self, token: SavedToken | None) -> "VcoTokens":
         """This VCO with *token* as the operator's, or with none."""
         return self.model_copy(update={"operator": token})
@@ -116,7 +124,7 @@ class VcoTokens(_Entry):
         self, section: OwnedSection, owner_id: int, token: OwnedToken | None
     ) -> "VcoTokens":
         """This VCO with *token* as the one of *owner_id* in *section*, or with none."""
-        kept = {"msps": self.msps, "enterprises": self.enterprises}[section]
+        kept = self.owned(section)
         others = {key: value for key, value in kept.items() if key != owner_id}
         changed = others if token is None else {**kept, owner_id: token}
         return self.model_copy(update={section: changed})
@@ -190,22 +198,22 @@ def read_tokens(path: Path) -> TokenFile:
 class OpenTokenFile:
     """The tokens file while no other command can change it."""
 
+    path: Path
     tokens: TokenFile
 
-    def __init__(self, file: Path, tokens: TokenFile) -> None:
-        """Hold what *file* has now."""
-        self._file = file
+    def __init__(self, path: Path, tokens: TokenFile) -> None:
+        """Hold what *path*, which is no link, has now."""
+        self.path = path
         self.tokens = tokens
 
     def read_again(self) -> None:
-        """Take what the file has now, for when a save was interrupted."""
-        self.tokens = read_tokens(self._file)
+        """Take what the file has now: a save was interrupted, or time has passed."""
+        self.tokens = read_tokens(self.path)
 
     def save(self, tokens: TokenFile) -> None:
         """Replace the file with *tokens*, whole or not at all.
 
-        Raises `TokenFileError`; `tokens` then tells which of the two the file has.
-        It can be the new one, when only a power loss could still undo it.
+        After a `TokenFileError`, `self.tokens` is what the file has: perhaps the new.
         """
         content = dump_yaml(
             tokens.model_dump(
@@ -214,17 +222,17 @@ class OpenTokenFile:
         )
         # A copied entry was never validated, and a file that cannot be read back
         # would lose every token in it.
-        saved = _parsed(content.encode(), self._file)
+        saved = _parsed(content.encode(), self.path)
         try:
-            write_file(self._file, content)
+            write_file(self.path, content)
         except UnsyncedError as error:
             self.tokens = saved
             raise TokenFileError(
-                f"{self._file}: was replaced, but may not survive a power loss:"
+                f"{self.path}: was replaced, but may not survive a power loss:"
                 f" {error.strerror}"
             ) from error
         except OSError as error:
-            raise _failed(self._file, "saved", error) from error
+            raise _failed(self.path, "saved", error) from error
         self.tokens = saved
 
 
@@ -249,8 +257,7 @@ def changing_tokens(
 ) -> Generator[OpenTokenFile]:
     """Hold the tokens file for a change; another command waits until this one ends.
 
-    Calls *waiting* before it waits for another command. Raises `TokenFileError` at once
-    when its folder cannot be written.
+    Calls *waiting* before it waits. Raises `TokenFileError` if it cannot be changed.
     """
     file = path.resolve()
 

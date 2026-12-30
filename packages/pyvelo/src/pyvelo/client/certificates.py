@@ -10,6 +10,8 @@ from typing import Final, NamedTuple, Protocol, final, runtime_checkable
 import httpx2
 from anyio import CancelScope
 
+from pyvelo.client.connection_errors import connection_error, no_answer
+
 _TIME_LIMIT: Final = 10.0
 
 
@@ -80,7 +82,7 @@ async def _in_time(host: str) -> AsyncGenerator[None]:
         async with asyncio.timeout(_TIME_LIMIT):
             yield
     except TimeoutError as error:
-        raise TimeoutError(f"{host} did not answer in time") from error
+        raise no_answer(host) from error
 
 
 async def _presented(
@@ -97,7 +99,7 @@ async def _presented(
             raise ssl.SSLError(f"{host} presented no certificate") from None
         return ended.outcome
     except httpx2.TransportError as error:
-        raise OSError(f"{host}: {str(error) or type(error).__name__}") from error
+        raise connection_error(host, error) from error
     finally:
         await handshake.close()
     raise ssl.SSLError(f"{host} was reached without a TLS handshake")

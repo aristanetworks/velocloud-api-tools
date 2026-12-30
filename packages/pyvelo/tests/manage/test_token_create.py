@@ -1,5 +1,4 @@
 import asyncio
-import getpass
 import io
 import os
 import re
@@ -7,7 +6,6 @@ import signal
 import stat
 import threading
 import time
-import warnings
 from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
@@ -18,8 +16,8 @@ from uuid import UUID
 import pytest
 from api_tokens import jwt_with
 from manage_testing import RpcError
-from pyvelo.manage.tokens.commands import create
 from pyvelo.manage.tokens.saved.file import OwnedToken, VcoTokens, changing_tokens
+from pyvelo.manage.tokens.vco import making
 from tls_support import (
     LIMIT,
     CertificateFiles,
@@ -30,26 +28,40 @@ from tls_support import (
 )
 from token_command_helpers import (
     ALL_LEVELS,
+    CHANGED,
     CLOSED,
     CLOSED_OUTPUT,
+    CREATE,
     DEAD,
+    FETCH,
+    MISTAKE,
+    NO_LONGER_THERE,
     NOT_REVOKED,
     OPERATOR_READ,
     REVOKE,
     USER,
     WHO,
     WHOSE_ID,
+    WRONG_ID,
     Commands,
     Ran,
+    cannot_hide,
     cannot_save,
+    edit_by_hand,
+    fail_second_operator_read,
     fingerprint,
     folders_cannot_be_synced,
     interrupt,
+    may_be_saved,
     needs_full,
+    not_saved,
     old_revoked,
     old_was_dead,
+    one_of_two_saved,
     signers_of_revokes,
+    stopped_at_the_prompt,
     stopped_in_the_save,
+    write_by_hand,
 )
 from token_vco import (
     LEVELS,
@@ -151,12 +163,6 @@ def test_a_wrong_option_is_an_argument_error(
 def test_create_asks_without_showing_the_password(commands: Commands) -> None:
     assert commands.create().status == 0
     assert commands.prompts == ["Password: "]
-    typed: list[str] = []
-
-    def cannot_hide() -> None:
-        warnings.warn("cannot hide it", getpass.GetPassWarning, stacklevel=2)
-        typed.append("in the open")
-
     commands.vco.arrived.clear()
     commands.at_prompt = cannot_hide
     ran = commands.create("--replace")
@@ -165,7 +171,6 @@ def test_create_asks_without_showing_the_password(commands: Commands) -> None:
         "refused: this terminal would show the password while it is typed; use another"
         " one, or --password-stdin\n"
     )
-    assert typed == []
     assert commands.vco.arrived == []
 
 
@@ -550,6 +555,44 @@ def test_replace_of_a_dead_token_has_nothing_left_to_do(
     assert was_dead == old_was_dead(old)
 
 
+@WRONG_ID
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_create_replace_revokes_the_old_token_whatever_id_is_saved(
+    commands: Commands, level: LevelName, *, of_other: bool
+) -> None:
+    old, others = commands.save_old_with_wrong_id(level, of_other=of_other)
+    ran = commands.create("--replace", level=level)
+    assert ran[::2] == (0, "")
+    assert ran.out.endswith(" was revoked\n")
+    assert signers_of_revokes(commands) == [(old.value, old.id_)]
+    assert commands.live == [*others, commands.new]
+
+
+@NO_LONGER_THERE
+def test_create_replace_does_not_call_a_token_dead_that_the_vco_accepted(
+    commands: Commands, why: RpcError
+) -> None:
+    old = commands.save_old("operator")
+    commands.vco.failing(REVOKE, why)
+    ran = commands.create("--replace", level="operator")
+    assert ran.status == 5
+    assert f"the old token (ID {old.id_}, made for {USER}, valid" in ran.out
+    assert "may still work" in ran.out
+
+
+@pytest.mark.parametrize("how", ["refused", "lost", "HTTP error"])
+def test_create_replace_names_an_old_token_that_the_vco_tells_nothing_about(
+    commands: Commands, how: Failure
+) -> None:
+    old = commands.save_old("operator")
+    fail_second_operator_read(commands, how)
+    ran = commands.create("--replace", level="operator")
+    assert ran.status == 5
+    assert f"the old token (ID {old.id_}, " in ran.out
+    assert signers_of_revokes(commands) == []
+    assert commands.live == [old, commands.new]
+
+
 @WHOSE_ID
 @pytest.mark.parametrize("level", ALL_LEVELS)
 def test_replace_leaves_the_token_that_has_the_old_ones_id_now(
@@ -578,6 +621,17 @@ def test_replace_that_is_refused_for_another_reason_names_the_old_token(
     assert ran.out.endswith(
         f"the command could not: {REVOKE} failed: {REFUSED_ON_PURPOSE}\n"
     )
+
+
+@NO_LONGER_THERE
+def test_a_new_token_that_is_gone_already_leaves_nothing_to_do(
+    commands: Commands, why: RpcError
+) -> None:
+    commands.vco.failing(FETCH, "refused")
+    commands.vco.failing(REVOKE, why)
+    ran = commands.create("--name", "mine")
+    assert ran.status == 1
+    assert ran.err.endswith('\nthe new token "mine" was revoked\n')
 
 
 @pytest.mark.parametrize("revoked", [True, False])
@@ -624,7 +678,6 @@ def test_a_saved_token_that_may_not_last_is_kept_with_the_old_one(
 
 
 STOPPING: Final = "stopping: the session is being closed, which can take 15 seconds\n"
-CREATE: Final = "network/createApiToken"
 
 
 @pytest.mark.parametrize(
@@ -648,7 +701,7 @@ def test_a_lost_answer_to_create_names_the_token_to_look_for(
 
 
 @pytest.mark.parametrize("how", ["refused", "lost"])
-@pytest.mark.parametrize("method", ["network/downloadApiToken", OPERATOR_READ])
+@pytest.mark.parametrize("method", [FETCH, OPERATOR_READ])
 def test_a_new_token_that_cannot_be_fetched_or_checked_is_revoked(
     commands: Commands, method: str, how: Failure
 ) -> None:
@@ -705,7 +758,7 @@ def test_a_new_token_of_another_owner_is_revoked(
     [
         ("login/operatorLogin", "stopped: no token was made\n"),
         (CREATE, 'stopped: the new token "mine" was revoked\n'),
-        ("network/downloadApiToken", 'stopped: the new token "mine" was revoked\n'),
+        (FETCH, 'stopped: the new token "mine" was revoked\n'),
     ],
 )
 def test_ctrl_c_logs_out_and_leaves_no_token(
@@ -734,7 +787,7 @@ def test_ctrl_c_while_the_creation_is_lost_names_the_token(commands: Commands) -
 def test_a_second_ctrl_c_during_the_clean_up_names_the_token(
     commands: Commands,
 ) -> None:
-    commands.at["network/downloadApiToken"] = interrupt
+    commands.at[FETCH] = interrupt
     commands.at[REVOKE] = interrupt
     commands.vco.failing(REVOKE, "lost")
     ran = commands.create("--name", "mine")
@@ -763,11 +816,11 @@ def test_ctrl_c_while_the_old_token_is_revoked_tells_what_was_saved(
 
 
 @pytest.mark.usefixtures("interrupts")
-@pytest.mark.parametrize("method", ["network/downloadApiToken", OPERATOR_READ])
+@pytest.mark.parametrize("method", [FETCH, OPERATOR_READ])
 def test_ctrl_c_does_not_wait_for_a_revoke_without_an_answer(
     commands: Commands, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
-    monkeypatch.setattr(create, "_REVOKE_LIMIT", 0.1)
+    monkeypatch.setattr(making, "_REVOKE_LIMIT", 0.1)
     ended = threading.Event()
 
     def held() -> None:
@@ -787,9 +840,6 @@ def test_ctrl_c_does_not_wait_for_a_revoke_without_an_answer(
         " no answer in time\n"
     )
     assert commands.vco.sessions == {}
-
-
-FETCH: Final = "network/downloadApiToken"
 
 
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])
@@ -894,19 +944,18 @@ def test_a_new_token_that_may_be_saved_is_not_revoked(
     stopped_in_the_save(monkeypatch, replaced=replaced, readable=False)
     ran = commands.create("--replace", "--name", "mine")
     assert ran[:2] == (130, "")
-    first, *left = ran.err.removeprefix(STOPPING).splitlines()
-    assert first == 'stopped: the new token "mine" may be saved: see token list'
-    assert [line.partition(",")[0] for line in left] == [
-        f"the old token (ID {old.id_}" for old in olds
-    ]
+    named = 'the new token "mine"'
+    told = (
+        one_of_two_saved(commands, commands.new, olds[0], named)
+        if olds
+        else may_be_saved(commands, named)
+    )
+    assert ran.err.removeprefix(STOPPING) == f"stopped: {told}"
     assert commands.live == [*olds, commands.new]
 
 
 def test_ctrl_c_at_the_prompt_sends_nothing(commands: Commands) -> None:
-    def stopped() -> None:
-        raise KeyboardInterrupt
-
-    commands.at_prompt = stopped
+    commands.at_prompt = stopped_at_the_prompt
     assert commands.create() == (130, "", "stopped: nothing was sent\n")
     assert commands.vco.arrived == []
 
@@ -964,7 +1013,7 @@ def test_print_writes_the_token_alone_and_saves_nothing(commands: Commands) -> N
     assert ran.out == f"{commands.new.value}\n"
     assert ran.err == (
         f"made a token for the operator {USER} on {commands.host}, valid until"
-        " 2027-01-28; it is not saved\n"
+        " 2027-01-28" + not_saved(commands.new.name)
     )
     assert not commands.path.parent.exists()
 
@@ -1057,7 +1106,7 @@ def test_a_name_the_terminal_cannot_show_is_escaped(
 ) -> None:
     shown = io.BytesIO()
     monkeypatch.setattr("sys.stderr", io.TextIOWrapper(shown, encoding="ascii"))
-    commands.vco.failing("network/downloadApiToken", "refused")
+    commands.vco.failing(FETCH, "refused")
     assert commands.create("--name", "Zürich").status == 1
     assert b'the new token "Z\\xfcrich" was revoked' in shown.getvalue()
 
@@ -1154,3 +1203,61 @@ def test_the_host_is_stored_in_lowercase(commands: Commands) -> None:
     commands.host = f"LocalHost:{port}"
     assert commands.create().status == 0
     assert [*commands.saved.vcos] == [f"localhost:{port}"]
+
+
+def test_an_entry_added_by_hand_during_create_is_kept(commands: Commands) -> None:
+    _ = commands.save_old("operator")
+    _ = edit_by_hand(commands, FETCH, lambda: commands.save_old("msp"))
+    assert commands.create("--replace").status == 0
+    assert commands.entry("msp") is not None
+    entry = commands.entry("operator")
+    assert entry is not None
+    assert entry.token.get_secret_value() == commands.new.value
+
+
+def test_create_does_not_overwrite_an_entry_changed_by_hand(commands: Commands) -> None:
+    old = commands.save_old("operator")
+    changed = edit_by_hand(commands, FETCH, lambda: commands.save_old("operator"))
+    by_hand = commands.new
+    ran = commands.create("--replace")
+    assert ran == (
+        1,
+        "",
+        CHANGED + f'the new token "{commands.new.name}" was revoked\n',
+    )
+    assert commands.path.read_text(encoding="utf-8") == changed
+    assert commands.live == [old, by_hand]
+
+
+def test_a_mistake_made_by_hand_during_create_ends_it_like_a_failed_save(
+    commands: Commands,
+) -> None:
+    old = commands.save_old("operator")
+    commands.at[FETCH] = lambda: write_by_hand(commands, MISTAKE)
+    ran = commands.create("--replace")
+    assert ran[:2] == (1, "")
+    assert ran.err.startswith(f"{commands.path}: ")
+    assert ran.err.endswith("\n" + f'the new token "{commands.new.name}" was revoked\n')
+    assert commands.path.read_text(encoding="utf-8") == MISTAKE
+    assert commands.live == [old]
+
+
+def test_create_refuses_another_token_than_the_one_it_made(commands: Commands) -> None:
+    old = commands.save_old("operator")
+
+    def another() -> None:
+        values = commands.new.value.encode(), old.value.encode()
+        commands.rewritten[FETCH] = values
+
+    commands.at[FETCH] = another
+    ran = commands.create("--replace")
+    assert ran == (
+        1,
+        "",
+        (
+            "the new token cannot be used: the VCO handed out another one\n"
+            f'the new token "{commands.new.name}" was revoked\n'
+        ),
+    )
+    assert commands.live == [old]
+    assert commands.entry("operator") is not None
