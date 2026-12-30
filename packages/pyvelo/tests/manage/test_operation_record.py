@@ -1,7 +1,7 @@
 import ast
 from ipaddress import IPv4Network
 from pathlib import Path
-from typing import Final, Literal, NamedTuple, TypeAliasType, get_args
+from typing import Final, Literal, NamedTuple, get_args
 
 import pytest
 from lab_stages import snapshot
@@ -25,6 +25,7 @@ from pyvelo.manage.operations import (
     Operation,
     Outcomes,
     Refused,
+    classes_of,
     describe,
     is_create,
     is_delete,
@@ -199,14 +200,7 @@ FIELD_PAIRS: Final[dict[tuple[Kind, str], tuple[object, object]]] = {
 CALLS_TESTS: Final = Path(__file__).with_name("test_operation_calls.py")
 
 
-def members(alias: TypeAliasType) -> set[type[Operation]]:
-    found: set[type[Operation]] = set()
-    for arg in get_args(alias.__value__):
-        found |= members(arg) if isinstance(arg, TypeAliasType) else {arg}
-    return found
-
-
-OPERATIONS: Final = members(Operation)
+OPERATIONS: Final = classes_of(Operation)
 ORDERED: Final = sorted(OPERATIONS, key=lambda c: c.__name__)
 
 
@@ -239,10 +233,10 @@ def test_the_record_states_the_row(cls: type[Operation]) -> None:
 
 def test_families_partition_the_operations() -> None:
     families = {
-        "create": members(Create),
-        "change": members(Change),
-        "rename": members(Rename),
-        "delete": members(Delete),
+        "create": classes_of(Create),
+        "change": classes_of(Change),
+        "rename": classes_of(Rename),
+        "delete": classes_of(Delete),
     }
     assert set(CREATES) == families["create"]
     assert set(DELETES) == families["delete"]

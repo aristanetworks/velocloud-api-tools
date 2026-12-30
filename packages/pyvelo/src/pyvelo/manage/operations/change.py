@@ -16,6 +16,7 @@ from pyvelo.manage.operations.record import (
     Shown,
     VerifiedBy,
 )
+from pyvelo.manage.rights import Right
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,9 @@ class SetDeviceSecretsOff(OperationRecord):
     writes: ClassVar[FieldPath | None] = None
     created: ClassVar[Created | None] = None
     verified_by: ClassVar[VerifiedBy] = "unread"
+    rights: ClassVar[frozenset[Right]] = frozenset(
+        {Right("UPDATE", "EDGE"), Right("UPDATE", "ENTERPRISE_KEYS")}
+    )
     resource: ResourceKey
 
     @override
@@ -49,6 +53,9 @@ class AssignProfile(OperationRecord):
     writes: ClassVar[FieldPath | None] = ("profile",)
     created: ClassVar[Created | None] = None
     verified_by: ClassVar[VerifiedBy] = "written"
+    rights: ClassVar[frozenset[Right]] = frozenset(
+        {Right("UPDATE", "EDGE"), Right("UPDATE", "ENTERPRISE_PROFILE")}
+    )
     resource: ResourceKey
     profile: ResourceKey
 
@@ -70,6 +77,7 @@ class _UpdateObjectGroup(OperationRecord, ABC):
     phase: ClassVar[Phase] = "build"
     created: ClassVar[Created | None] = None
     verified_by: ClassVar[VerifiedBy] = "written"
+    rights: ClassVar[frozenset[Right]] = frozenset({Right("UPDATE", "OBJECT_GROUP")})
     resource: ResourceKey
 
     @override

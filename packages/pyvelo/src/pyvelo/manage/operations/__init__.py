@@ -6,7 +6,7 @@ of its record (record.py); none has a default.
 """
 
 from dataclasses import dataclass
-from typing import Final, TypeIs
+from typing import Final, TypeAliasType, TypeIs, get_args
 
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations.change import (
@@ -53,6 +53,14 @@ type Operation = Create | Change | Rename | Delete
 type Outcomes = list[Operation | Refused]
 
 _RENAMES: Final = tuple(RENAMES.values())
+
+
+def classes_of(family: TypeAliasType) -> frozenset[type[Operation]]:
+    """The operation classes that *family*, a union of operations, names."""
+    found = set[type[Operation]]()
+    for member in get_args(family.__value__):
+        found |= classes_of(member) if isinstance(member, TypeAliasType) else {member}
+    return frozenset(found)
 
 
 def is_create(op: Operation) -> TypeIs[Create]:

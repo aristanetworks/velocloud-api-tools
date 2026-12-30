@@ -11,10 +11,12 @@ from pyvelo.client.schemas.role import (
     GetEligiblePrivilegesForCustomization,
     GetRoleCustomizationPrivileges,
     GetRoleCustomizations,
+    GetSessionPrivileges,
     GetUserTypeRoles,
     RoleCustomizationPrivilegeResult,
     RoleCustomizationResult,
     RoleResult,
+    SessionPrivileges,
 )
 
 
@@ -61,3 +63,11 @@ class RoleGroup(Group):
     """Inspect the action and grant status of each privilege in a role customization
     package.
     """
+
+    get_session_privileges = Call(
+        method="role/getSessionPrivileges",
+        request=GetSessionPrivileges,
+        attributes=read("access"),
+        result=SessionPrivileges,
+    )
+    """Read what the session's own user or API token may do, by application."""

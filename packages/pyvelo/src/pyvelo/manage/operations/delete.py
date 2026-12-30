@@ -1,5 +1,6 @@
 """Operations that delete their resource; every one states the same record."""
 
+from abc import ABC
 from dataclasses import dataclass
 from typing import ClassVar, Final, override
 
@@ -12,10 +13,11 @@ from pyvelo.manage.operations.record import (
     Shown,
     VerifiedBy,
 )
+from pyvelo.manage.rights import Right
 
 
 @dataclass(frozen=True)
-class _Delete(OperationRecord):
+class _Delete(OperationRecord, ABC):
     phase: ClassVar[Phase] = "remove"
     writes: ClassVar[FieldPath | None] = None
     created: ClassVar[Created | None] = None
@@ -39,20 +41,30 @@ class _Delete(OperationRecord):
 class DeleteEdge(_Delete):
     """Delete the edge."""
 
+    rights: ClassVar[frozenset[Right]] = frozenset({Right("DELETE", "EDGE")})
+
 
 @dataclass(frozen=True)
 class DeleteProfile(_Delete):
     """Delete the profile."""
+
+    rights: ClassVar[frozenset[Right]] = frozenset(
+        {Right("DELETE", "ENTERPRISE_PROFILE")}
+    )
 
 
 @dataclass(frozen=True)
 class DeleteAddressGroup(_Delete):
     """Delete the address group."""
 
+    rights: ClassVar[frozenset[Right]] = frozenset({Right("DELETE", "OBJECT_GROUP")})
+
 
 @dataclass(frozen=True)
 class DeleteServiceGroup(_Delete):
     """Delete the service group."""
+
+    rights: ClassVar[frozenset[Right]] = frozenset({Right("DELETE", "OBJECT_GROUP")})
 
 
 type Delete = DeleteEdge | DeleteProfile | DeleteAddressGroup | DeleteServiceGroup

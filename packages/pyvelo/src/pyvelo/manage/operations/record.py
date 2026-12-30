@@ -2,14 +2,16 @@
 
 Record: phase (build or remove), writes (the binding field the call sets),
 created (what a create leaves: empty, the record fields, or the whole resource),
-verified_by (how the re-read checks the call), needs, describe, and done (whether
-the operations a reading shows, `shown`, already hold its effect).
+verified_by (how the re-read checks the call), rights (what the VCO asks of
+the token for every call of the step), needs, describe, and done (whether the
+operations a reading shows, `shown`, already hold its effect).
 """
 
 from typing import ClassVar, Literal, Protocol
 
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.rights import Right
 
 type Phase = Literal["build", "remove"]
 type Created = Literal["empty", "record", "whole"]
@@ -24,6 +26,7 @@ class OperationRecord(Protocol):
     writes: ClassVar[FieldPath | None]
     created: ClassVar[Created | None]
     verified_by: ClassVar[VerifiedBy]
+    rights: ClassVar[frozenset[Right]]
     resource: ResourceKey
 
     def needs(self) -> frozenset[ResourceKey]:
