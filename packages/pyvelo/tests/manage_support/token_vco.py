@@ -83,6 +83,7 @@ NO_SUCH_ENTERPRISE: Final = RpcError(
     -32603, "unable to find enterprise for operator enterprise context"
 )
 OWN_ENTERPRISE: Final = "enterprise/getEnterprise"
+SESSION_RIGHTS: Final = "role/getSessionPrivileges"
 OPERATOR_LIST: Final = "network/getNetworkEnterprises"
 MSP_LIST: Final = "enterpriseProxy/getEnterpriseProxyEnterprises"
 APPLICATIONS: Final = "configuration/getIdentifiableApplications"
@@ -214,6 +215,36 @@ OWNER_NAMES: Final[Mapping[LevelName, str]] = {
 }
 
 
+TOKEN_ACTIONS: Final = (
+    "getApiTokens",
+    "createApiToken",
+    "downloadApiToken",
+    "revokeApiToken",
+    "refreshApiToken",
+)
+OF_NO_ENTERPRISE: Final = frozenset(
+    {
+        SESSION_RIGHTS,
+        OPERATOR_LIST,
+        MSP_LIST,
+        *(level.read_user for level in LEVELS.values()),
+        *(level.read_owner for level in LEVELS.values() if level.read_owner),
+        *(
+            f"{level.scope}/{action}"
+            for level in LEVELS.values()
+            for action in TOKEN_ACTIONS
+        ),
+    }
+)
+"""The methods that no enterprise's ID is sent with."""
+
+
+class Msp(NamedTuple):
+    name: str
+    hidden: set[int]
+    """The IDs of the enterprises that are not its own."""
+
+
 class Arrived(NamedTuple):
     method: str
     """The JSON-RPC method, or the path after /portal/rest/."""
@@ -225,11 +256,17 @@ class Arrived(NamedTuple):
 @final
 class Token:
     def __init__(
-        self, id_: int, name: str, level: LevelName, lifetime: timedelta
+        self,
+        id_: int,
+        name: str,
+        level: LevelName,
+        lifetime: timedelta,
+        owner_id: int,
     ) -> None:
         self.id_ = id_
         self.name = name
         self.level: LevelName = level
+        self.owner_id = owner_id
         self.uuid = str(UUID(int=next(UUID_NUMBERS)))
         self.expires = CREATED + lifetime
         self.downloaded = False
@@ -256,7 +293,7 @@ class Token:
             "created": CREATED.isoformat(),
             "expiration": self.expires.isoformat(),
             "networkId": 1,
-            **LEVELS[self.level].token_owner,
+            **LEVELS[self.level]._replace(owner_id=self.owner_id).token_owner,
         }
 
 
@@ -266,7 +303,9 @@ class TokenVco:
 
     def __init__(self, *enterprises: FakeVco) -> None:
         self.enterprises = {one.enterprise_id: one for one in enterprises}
-        self.not_of_the_msp: set[int] = set()
+        self.msps = {LEVELS["msp"].owner_id: Msp(OWNER_NAMES["msp"], set())}
+        self.probed_for_an_enterprise = False
+        """Whether a token of another level may ask for its own enterprise."""
         self.closed_to_the_operator: set[int] = set()
         self.arrived: list[Arrived] = []
         self.sessions: dict[str, LevelName] = {}
@@ -289,8 +328,10 @@ class TokenVco:
         *,
         name: str = "made elsewhere",
         lifetime: timedelta = LIFETIME,
+        owner_id: int | None = None,
     ) -> Token:
-        token = Token(101 + len(self.tokens), name, level, lifetime)
+        owner = LEVELS[level].owner_id if owner_id is None else owner_id
+        token = Token(101 + len(self.tokens), name, level, lifetime, owner)
         self.tokens[token.id_] = token
         return token
 
@@ -356,9 +397,15 @@ class TokenVco:
                 token = self._token_with(credential)
                 level = token.level
             asked = None if token is None else self._enterprise(token, method, params)
+            owner_id = LEVELS[level].owner_id if token is None else token.owner_id
             answered = (
                 httpx2.Response(
-                    200, json=make_jsonrpc_response(self._result(level, method, params))
+                    200,
+                    json=make_jsonrpc_response(
+                        _privileges(token)
+                        if token is not None and method == SESSION_RIGHTS
+                        else self._result(level, owner_id, method, params)
+                    ),
                 )
                 if asked is None
                 else asked(request)
@@ -369,19 +416,29 @@ class TokenVco:
             raise LostAnswerError
         return answered
 
-    def _enterprise(self, token: Token, method: str, params: Params) -> FakeVco | None:
-        if not self.enterprises or method not in NEEDED:
+    def _asked_id(self, token: Token, method: str, params: Params) -> int | None:
+        """The ID of the enterprise of a call; None for a call of none."""
+        if not self.enterprises:
             return None
-        id_ = params.get("enterpriseId")
+        if method not in NEEDED:
+            assert method in OF_NO_ENTERPRISE, f"{method} is not in NEEDED"
+            return None
         if token.level == "enterprise":
-            id_ = LEVELS["enterprise"].owner_id
-        elif method == VERSION_READ:
-            id_ = next(iter(self.enterprises))
-        elif method == OWN_ENTERPRISE and id_ is None:
+            return token.owner_id
+        if method == VERSION_READ:
+            return next(iter(self.enterprises))
+        id_ = params.get("enterpriseId")
+        if method == OWN_ENTERPRISE and id_ is None and self.probed_for_an_enterprise:
             return None
         assert type(id_) is int, f"{method} without the enterprise's ID"
+        return id_
+
+    def _enterprise(self, token: Token, method: str, params: Params) -> FakeVco | None:
+        id_ = self._asked_id(token, method, params)
+        if id_ is None:
+            return None
         if token.level == "msp" and (
-            id_ in self.not_of_the_msp or id_ not in self.enterprises
+            id_ in self.msps[token.owner_id].hidden or id_ not in self.enterprises
         ):
             raise NOT_OF_THE_MSP
         if id_ not in self.enterprises:
@@ -412,21 +469,24 @@ class TokenVco:
                 return token
         raise REVOKED
 
-    def _result(self, name: LevelName, method: str, params: Params) -> Json:
+    def _result(
+        self, name: LevelName, owner_id: int, method: str, params: Params
+    ) -> Json:
         level = LEVELS[name]
         if (name, method) in OTHER_LEVEL:
             raise OTHER_LEVEL[name, method]
         if (name, method) in (("operator", OPERATOR_LIST), ("msp", MSP_LIST)):
-            hidden = self.not_of_the_msp if name == "msp" else ()
+            hidden = self.msps[owner_id].hidden if name == "msp" else ()
             return [
                 one.enterprise_row
                 for id_, one in self.enterprises.items()
                 if id_ not in hidden
             ]
         if method == level.read_owner:
+            owner = self.msps[owner_id].name if name == "msp" else OWNER_NAMES[name]
             return {
-                "id": level.owner_id,
-                "name": OWNER_NAMES[name],
+                "id": owner_id,
+                "name": owner,
                 "created": CREATED.isoformat(),
             }
         if method == level.read_user:
@@ -495,6 +555,15 @@ class TokenVco:
                 token.renew()
                 return {"token": token.value}
         raise NOT_ALLOWED
+
+
+def _privileges(token: Token) -> Json:
+    return {
+        "SDWAN": [
+            {"object": right.object, "action": right.action, "isDeny": False}
+            for right in sorted(token.rights)
+        ]
+    }
 
 
 def as_json(text: str) -> str:

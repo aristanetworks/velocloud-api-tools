@@ -113,6 +113,11 @@ class VcoClient(VcoClientProtocol):
         self._window_start: float = time.monotonic()
         self._window_count: int = 0
 
+    @property
+    def host(self) -> str:
+        """The host name of the VCO, as given."""
+        return self._vco_fqdn
+
     # -- Retry / rate-limit infrastructure ----------------------------------
 
     async def _apply_rate_limit(self) -> None:

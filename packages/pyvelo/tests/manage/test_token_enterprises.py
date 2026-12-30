@@ -17,7 +17,7 @@ from pyvelo.client.exceptions import (
 )
 from pyvelo.core.json import Json
 from pyvelo.manage.load import Documents
-from pyvelo.manage.rights import Right
+from pyvelo.manage.rights import Right, held_rights
 from pyvelo.manage.run import apply
 from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.tokens.runs.enterprises import (
@@ -29,7 +29,7 @@ from pyvelo.manage.tokens.runs.enterprises import (
 )
 from pyvelo.manage.tokens.vco import levels
 from pyvelo.manage.tokens.vco.calls import TokenSession
-from pyvelo.manage.tokens.vco.levels import NoOwnerError, own_owner
+from pyvelo.manage.tokens.vco.levels import NoOwnerError, Owner, own_owner
 from schedule_documents import DOCS, retiring
 from schedule_helpers import load
 from token_vco import (
@@ -39,6 +39,7 @@ from token_vco import (
     OWNER_NAMES,
     REVOKED,
     LevelName,
+    Msp,
     Token,
     TokenVco,
 )
@@ -46,6 +47,8 @@ from wire_approx import comparable
 
 ID: Final = LEVELS["enterprise"].owner_id
 OTHER_ID: Final = 9
+OTHER_MSP_ID: Final = 17
+MSP_ID: Final = LEVELS["msp"].owner_id
 READ_PROFILE: Final = Right("READ", "ENTERPRISE_PROFILE")
 
 
@@ -120,7 +123,7 @@ async def test_an_enterprise_of_the_same_name_that_the_state_does_not_know_is_no
 
 async def test_an_msp_lists_only_its_own_enterprises() -> None:
     vco = two_of_one_name()
-    vco.not_of_the_msp.add(ID)
+    vco.msps[MSP_ID].hidden.add(ID)
     rows = await listed_enterprises(session(vco, vco.add_token("msp")), "msp")
     assert [row.enterprise_id for row in rows] == [OTHER_ID]
 
@@ -139,7 +142,7 @@ def without_the_right(_vco: TokenVco, token: Token) -> None:
 
 
 def of_another_msp(vco: TokenVco, _token: Token) -> None:
-    vco.not_of_the_msp.add(ID)
+    vco.msps[MSP_ID].hidden.add(ID)
 
 
 def not_opened_to_the_operator(vco: TokenVco, _token: Token) -> None:
@@ -215,12 +218,16 @@ def test_a_refusal_of_access_is_told_by_its_text(
 
 async def test_the_owner_is_that_of_the_first_kind_that_answers() -> None:
     vco = TokenVco(FakeVco(enterprise_id=ID))
+    vco.probed_for_an_enterprise = True
     kinds = (levels.ENTERPRISE, levels.MSP)
     own = await own_owner(session(vco, vco.add_token("enterprise")), kinds)
-    assert (own.kind, own.owner) == (levels.ENTERPRISE, (ID, ENTERPRISE))
+    assert (own.kind, own.owner) == (
+        levels.ENTERPRISE,
+        Owner(ID, ENTERPRISE, LOGICAL_ID),
+    )
     own = await own_owner(session(vco, vco.add_token("msp")), kinds)
     assert own.kind is levels.MSP
-    assert own.owner == (LEVELS["msp"].owner_id, OWNER_NAMES["msp"])
+    assert own.owner == Owner(MSP_ID, OWNER_NAMES["msp"])
 
 
 async def test_a_token_of_no_owner_tells_why_each_kind_was_refused() -> None:
@@ -249,5 +256,37 @@ async def test_a_configuration_call_is_refused_without_naming_the_right() -> Non
 async def test_the_fake_vco_needs_the_enterprise_in_a_call(level: LevelName) -> None:
     vco = two_of_one_name()
     client = vco.client(vco.add_token(level))
-    with pytest.raises(AssertionError, match="without the enterprise's ID"):
-        _ = await client.enterprise.get_enterprise_configurations()
+    for read in (
+        client.enterprise.get_enterprise_configurations,
+        client.enterprise.get_enterprise,
+    ):
+        with pytest.raises(AssertionError, match="without the enterprise's ID"):
+            _ = await read()
+
+
+async def test_the_fake_vco_answers_no_call_whose_rights_it_does_not_know() -> None:
+    vco = two_of_one_name()
+    client = vco.client(vco.add_token("msp"), enterprise_id=ID)
+    with pytest.raises(AssertionError, match="is not in NEEDED"):
+        _ = await client.role.get_user_type_roles()
+
+
+@pytest.mark.parametrize("level", ["enterprise", "msp", "operator"])
+async def test_every_token_is_told_its_own_rights(level: LevelName) -> None:
+    vco = two_of_one_name()
+    token = vco.add_token(level)
+    token.rights = frozenset({READ_PROFILE})
+    assert held_rights(await vco.client(token).role.get_session_privileges()) == {
+        READ_PROFILE
+    }
+
+
+async def test_each_msp_has_its_own_name_and_enterprises() -> None:
+    vco = two_of_one_name()
+    vco.msps[OTHER_MSP_ID] = Msp("Other Partner", {ID})
+    sender = session(vco, vco.add_token("msp", owner_id=OTHER_MSP_ID))
+    own = await own_owner(sender, (levels.MSP,))
+    assert own.owner == Owner(OTHER_MSP_ID, "Other Partner")
+    rows = await listed_enterprises(sender, "msp")
+    assert [row.enterprise_id for row in rows] == [OTHER_ID]
+    assert not await can_read(sender, ID)

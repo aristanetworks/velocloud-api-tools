@@ -49,6 +49,16 @@ class Sender(Protocol):
         ...
 
 
+async def reached[T](host: str, answer: Awaitable[T]) -> T:
+    """The *answer* of *host*; raises an `OSError` when no whole answer came."""
+    try:
+        return await answer
+    except httpx2.RequestError as error:
+        failure = connection_error(host, error)
+    # Raised outside the handler: httpx2's error holds the request with the token.
+    raise failure
+
+
 @final
 class TokenSession:
     """Sends calls with an API token; `signed_in` makes it."""
@@ -63,7 +73,7 @@ class TokenSession:
     ) -> Res:
         """The result of *call*; its errors are those of `Sender.send`."""
         try:
-            return await self._reached(call.unscoped(self._client, request))
+            return await reached(self._host, call.unscoped(self._client, request))
         except ValidationError:
             pass
         # Raised outside the handler: the validation error holds the whole answer.
@@ -74,15 +84,7 @@ class TokenSession:
 
         Raises `VcoError`, `OSError`, or `ValidationError` for an unreadable answer.
         """
-        return await self._reached(token_details(self._client))
-
-    async def _reached[T](self, answer: Awaitable[T]) -> T:
-        try:
-            return await answer
-        except httpx2.RequestError as error:
-            failure = connection_error(self._host, error)
-        # Raised outside the handler: httpx2's error holds the request with the token.
-        raise failure
+        return await reached(self._host, token_details(self._client))
 
 
 @asynccontextmanager

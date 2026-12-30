@@ -506,6 +506,7 @@ async def plan_unwritten(  # noqa: PLR0913 (the run's inputs and what it checks)
     *,
     version: Callable[[], str] = unix_ms,
     complete: bool = False,
+    rolled_back: Chosen = NOTHING_CHOSEN,
     stamps_comments: bool = False,
     checks_values: bool = True,
 ) -> Planned | RunReport:
@@ -516,6 +517,7 @@ async def plan_unwritten(  # noqa: PLR0913 (the run's inputs and what it checks)
         Store(state),
         version=version,
         complete=complete,
+        rolled_back=rolled_back,
         stamps_comments=stamps_comments,
         checks_values=checks_values,
     )

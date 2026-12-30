@@ -195,16 +195,10 @@ def _renew_saved(
 ) -> None:
     """Put a new token in the *place* of the *chosen* one."""
     host = place.host
-    by_id = chosen._replace(by_id=True)
 
     def check(level: Level, user: str) -> None:
         if not _same_owner(level, chosen.level):
-            raise refusal(
-                f"the token saved for {by_id.who} on {host} is one for"
-                f" {who_has(level, user, by_id=True)}; save it under its present owner"
-                " with:\n"
-                f"{to_copy(f'token add {shlex.quote(host)}')}"
-            )
+            raise chosen.misfiled(host, who_has(level, user, by_id=True))
 
     def hand_over(new: Entry) -> None:
         made = described(host, new.level, new.token, by_id=chosen.by_id)

@@ -1,12 +1,18 @@
 """The saved tokens of a VCO with their levels, and the choice of one of them."""
 
+import shlex
 from collections import Counter
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from pyvelo.manage.tokens.messages import printable, refusal
+from pyvelo.manage.tokens.messages import (
+    CommandEndedError,
+    printable,
+    refusal,
+    to_copy,
+)
 from pyvelo.manage.tokens.opening import looked_up
 from pyvelo.manage.tokens.saved.file import (
     SavedToken,
@@ -64,6 +70,14 @@ class ChosenToken(NamedTuple):
     def named(self, host: str) -> str:
         """The token, saved for *host*, as a message names it."""
         return f"the {token_of(self.level, self.token.user, host, by_id=self.by_id)}"
+
+    def misfiled(self, host: str, owner: str) -> CommandEndedError:
+        """The refusal of the token, saved for *host*, as one for *owner* in truth."""
+        who = who_has(self.level, self.token.user, by_id=True)
+        return refusal(
+            f"the token saved for {who} on {host} is one for {owner}; save it under its"
+            f" present owner with:\n{to_copy(f'token add {shlex.quote(host)}')}"
+        )
 
 
 def saved_tokens(kept: VcoTokens) -> list[ChosenToken]:

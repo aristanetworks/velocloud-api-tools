@@ -24,7 +24,6 @@ from pydantic import SecretStr
 from pyvelo.core.json import Json, dig
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.tokens.saved.file import (
-    OwnedToken,
     SavedToken,
     TokenFile,
     VcoTokens,
@@ -77,6 +76,29 @@ class Ran(NamedTuple):
 def fingerprint(files: CertificateFiles) -> str:
     der = ssl.PEM_cert_to_DER_cert(files.pem)
     return sha256(der).digest().hex(":").upper()
+
+
+def with_saved(  # noqa: PLR0913 (what an entry says)
+    kept: VcoTokens,
+    level: LevelName,
+    token: Token,
+    *,
+    owner_id: int,
+    name: str,
+    saved_id: int | None = None,
+) -> VcoTokens:
+    entry = SavedToken(
+        token=SecretStr(token.value),
+        token_id=token.id_ if saved_id is None else saved_id,
+        user=LEVELS[level].username,
+        user_id=LEVELS[level].user_id,
+        expires=token.expires,
+        lifetime_days=30,
+    )
+    if level == "operator":
+        return kept.with_operator(entry)
+    section = "msps" if level == "msp" else "enterprises"
+    return kept.with_owned(section, owner_id, entry.owned_by(name))
 
 
 @final
@@ -230,24 +252,18 @@ class Commands:
     ) -> Token:
         old = self.vco.add_token(level) if token is None else token
         self.secrets += old.values
-        fields = {
-            "token": SecretStr(old.value),
-            "token_id": old.id_ if saved_id is None else saved_id,
-            "user": LEVELS[level].username,
-            "user_id": LEVELS[level].user_id,
-            "expires": old.expires,
-            "lifetime_days": 30,
-        }
         there = self.saved.vcos.get(self.host, VcoTokens())
         kept = there.model_copy(update={"certificate": certificate})
-        owner_id = LEVELS[level].owner_id
-        if level == "operator":
-            kept = kept.with_operator(SavedToken.model_validate(fields))
-        else:
-            owned = OwnedToken.model_validate({**fields, "name": OWNER_NAMES[level]})
-            scope = "msps" if level == "msp" else "enterprises"
-            kept = kept.with_owned(scope, owner_id, owned)
-        self.keep(kept)
+        self.keep(
+            with_saved(
+                kept,
+                level,
+                old,
+                owner_id=LEVELS[level].owner_id,
+                name=OWNER_NAMES[level],
+                saved_id=saved_id,
+            )
+        )
         return old
 
     def save_old_with_wrong_id(
