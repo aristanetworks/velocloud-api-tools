@@ -8,6 +8,7 @@ stale version.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Final, Literal
 
 from pyvelo.core.errors import VcoError
@@ -298,6 +299,27 @@ def is_dead_token(error: VcoOperationError) -> bool:
     session is another error.
     """
     return error.code == _DEAD_TOKEN_CODE and error.error in _DEAD_TOKEN_TEXTS
+
+
+_ACCESS_REFUSED_CODE: Final = -32603
+_ACCESS_REFUSED: Final = re.compile(
+    r"user does not have privilege(?:s| \[[^]]*\]) required to access \[[^]]*\]"
+    r"|user type \[[^]]*\] not allowed to method \[[^]]*\]"
+    r"|MSP user does not have permission to access requested enterprise"
+)
+
+
+def is_access_refusal(error: VcoOperationError) -> bool:
+    """Whether *error* says that the caller may not make the call.
+
+    It lacks a privilege, the method is closed to its type of user, or the enterprise
+    is not one of the MSP's. An MSP is told the same of an enterprise that does not
+    exist; an operator is told that it does not exist, which is no refusal of access.
+    """
+    return (
+        error.code == _ACCESS_REFUSED_CODE
+        and _ACCESS_REFUSED.fullmatch(error.error) is not None
+    )
 
 
 _VALIDATION_ERROR_CODE: Final = -32003
