@@ -40,6 +40,31 @@ is empty, or has a line break, a tab, another control character or a non-ASCII
 character in it, raises `VcoCredentialsError` when the client is built; the
 message does not show the token.
 
+## Configuration files
+
+`python -m pyvelo.manage` works on a directory of configuration files. `STATE` is
+the folder in which it keeps what it last applied.
+
+```bash
+# Show what the files call for, without a VCO.
+python -m pyvelo.manage plan DIR
+
+# Show what an apply would change in the VCO. This only reads.
+python -m pyvelo.manage plan DIR --state STATE
+
+# Print that same plan, then apply it and report what was done.
+python -m pyvelo.manage apply DIR --state STATE --commit COMMIT
+```
+
+`plan --state` also says what changed in the VCO outside these commands and what
+cannot be read. A run that would be refused prints only why. It saves nothing, in the
+state folder either. Its exit status is that of `drift`: 0, also when there are changes
+to apply; 3 when the run would be refused; 4 when something cannot be read; 5 when
+something changed outside.
+
+`apply` and `rollback` print their plan before they send the first change. They do
+not wait for an answer: to look first, run `plan --state`.
+
 ## API tokens
 
 `python -m pyvelo.manage token` makes, saves, renews and revokes API tokens of a

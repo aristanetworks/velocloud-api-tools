@@ -14,7 +14,13 @@ from pyvelo.manage.high_availability_report import (
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.plan import resource_order
-from pyvelo.manage.plan_run import Planned, plan_run, selected, unix_ms
+from pyvelo.manage.plan_run import (
+    BeforeWrites,
+    Planned,
+    plan_run,
+    selected,
+    unix_ms,
+)
 from pyvelo.manage.run_report import (
     RunReport,
     removable_entries,
@@ -57,12 +63,14 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     version: Callable[[], str] = unix_ms,
     complete: bool = False,
     rolled_back: Chosen = NOTHING_CHOSEN,
+    before_writes: BeforeWrites | None = None,
 ) -> RunReport:
     """Apply *documents* to the VCO; record *commit* if the run did all and changed.
 
     *complete* also completes each profile module in the files that lacks a block
     of the release's fill, with a write of the module as read when it has no other.
-    *rolled_back* is what a roll back writes back over (see `roll_back`). State that
+    *rolled_back* is what a roll back writes back over (see `roll_back`).
+    *before_writes* is not called for a run that its plan refuses. State that
     cannot be saved raises `StateError`; once steps are run, always `StateSaveError`.
     """
     before = store.state.contents()
@@ -74,6 +82,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         complete=complete,
         rolled_back=rolled_back,
         stamps_comments=True,
+        before_writes=before_writes,
     )
     if isinstance(planned, RunReport):
         return planned
@@ -124,12 +133,14 @@ async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, tes
     commit: str,
     limit: int | None = None,
     version: Callable[[], str] = unix_ms,
+    before_writes: BeforeWrites | None = None,
 ) -> RunReport:
     """Apply *documents* over the VCO's changes *selection* names, state in *store*.
 
     The selection is checked against a plan that saves nothing; a selection it
     refuses raises `SelectionRefused`, and a run refused before planning is returned.
-    State that cannot be saved raises `StateError`.
+    *before_writes* gets the plan of the run, not that check's. State that cannot be
+    saved raises `StateError`.
     """
     found = await selected(
         documents, client, store.state, selection, verb="rollback", version=version
@@ -144,4 +155,5 @@ async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, tes
         limit=limit,
         version=version,
         rolled_back=found.chosen,
+        before_writes=before_writes,
     )

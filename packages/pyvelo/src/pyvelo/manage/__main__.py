@@ -15,21 +15,17 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.adopt import adopt
 from pyvelo.manage.command_line import PROGRAM, CommandParser
 from pyvelo.manage.compliance import observed_compliance, render_compliance
-from pyvelo.manage.drift_report import drift_lines, role_lines, unread_lines
 from pyvelo.manage.exit_codes import FAILED, HELD, NOT_DONE, REFUSED
 from pyvelo.manage.flatten import render_path
-from pyvelo.manage.high_availability_report import (
-    changed_high_availability,
-    planned_lines,
-)
 from pyvelo.manage.load import Documents, load_documents
 from pyvelo.manage.model import json_schemas
 from pyvelo.manage.observe import ObserveError, observe
 from pyvelo.manage.plan import holds_refusals, plan_offline, render_plan
-from pyvelo.manage.plan_run import Planned, plan_unwritten
+from pyvelo.manage.plan_run import BeforeWrites, Planned, plan_unwritten
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.read import read_snapshot, render_observations
 from pyvelo.manage.run import apply, roll_back
+from pyvelo.manage.run_plan import render_drift, render_run_plan, run_plan_status
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.selection import (
     EVERYTHING,
@@ -80,6 +76,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     plan = commands.add_parser("plan", help="print the changes the files call for")
     plan.add_argument("directory", type=Path)
+    plan.add_argument(
+        "--state",
+        type=Path,
+        help="compare with the VCO as well, as an apply with this state would",
+    )
     observed = commands.add_parser(
         "observe", help="print what the VCO holds for the resources the files name"
     )
@@ -174,6 +175,14 @@ def _reported(report: RunReport | None, *, show_defaults: bool = False) -> int:
     return REFUSED if report.refused is not None else NOT_DONE
 
 
+def _printing_plan(documents: Documents) -> BeforeWrites:
+    def show(planned: Planned) -> None:
+        sys.stdout.write(render_run_plan(planned, documents))
+        sys.stdout.flush()
+
+    return show
+
+
 def _apply(
     documents: Documents,
     state: Path,
@@ -185,7 +194,13 @@ def _apply(
     with opened_store(state, documents.target.name) as store:
         report = _reached(
             client,
-            lambda vco: apply(documents, vco, store, commit=commit),
+            lambda vco: apply(
+                documents,
+                vco,
+                store,
+                commit=commit,
+                before_writes=_printing_plan(documents),
+            ),
             read_only=False,
         )
     return _reported(report, show_defaults=show_defaults)
@@ -223,7 +238,14 @@ def _rollback(
 ) -> int:
     async def act(vco: VcoClientProtocol, selection: Selection) -> RunReport:
         with opened_store(state, documents.target.name) as store:
-            return await roll_back(documents, vco, store, selection, commit=commit)
+            return await roll_back(
+                documents,
+                vco,
+                store,
+                selection,
+                commit=commit,
+                before_writes=_printing_plan(documents),
+            )
 
     report = _settled(documents, named, client, act, read_only=False)
     return report if isinstance(report, int) else _reported(report)
@@ -263,7 +285,13 @@ def _adopt(
     return 0
 
 
-def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) -> int:
+def _show_run(
+    documents: Documents,
+    state: Path,
+    client: VcoClientProtocol | None,
+    render: Callable[[Planned | RunReport, Documents], str],
+) -> int:
+    """Print the next apply's plan as *render* says it; nothing is sent or saved."""
     planned = _reached(
         client,
         lambda vco: plan_unwritten(
@@ -273,33 +301,8 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     )
     if planned is None:
         return FAILED
-    lines = [*drift_lines(planned.plan, planned.guarded, documents.files)]
-    seen = {} if planned.snapshot is None else read_snapshot(planned.snapshot)
-    files = documents.files
-    if isinstance(planned, Planned):
-        lines += role_lines(planned.plan, planned.scheduled, seen, files)
-    else:
-        # A run refused before its renames were applied has the objects' old names.
-        files = {r.old: files[r.new] for r in documents.renames()} | dict(files)
-    unread = [*unread_lines(seen, files)]
-    status = NOT_DONE if lines else HELD if unread else 0
-    lines += unread
-    if isinstance(planned, Planned):
-        lines += (
-            f"{key.label}: listed under stop_managing; the next apply stops managing it"
-            " and sends nothing for it"
-            for key in planned.forgotten
-        )
-    elif planned.refused is not None:
-        lines.insert(0, planned.refused)
-        status = REFUSED
-    if isinstance(planned, Planned):
-        pairs = changed_high_availability(
-            planned.plan, planned.scheduled, planned.snapshot
-        )
-        lines += planned_lines(documents.edges, pairs)
-    sys.stdout.write("".join(f"{line}\n" for line in lines))
-    return status
+    sys.stdout.write(render(planned, documents))
+    return run_plan_status(planned)
 
 
 def _explained(command: Callable[[], int]) -> int:
@@ -345,14 +348,18 @@ def main(
             client,
             show_defaults=args.show_defaults,
         ),
-        "drift": lambda: _drift(documents, args.state, client),
+        "drift": lambda: _show_run(documents, args.state, client, render_drift),
         "rollback": lambda: _rollback(
             documents, args.state, _named(args), args.commit, client
         ),
         "adopt": lambda: _adopt(
             documents, args.directory, args.state, _named(args), client
         ),
-        "plan": lambda: _print_plan(documents),
+        "plan": lambda: (
+            _print_plan(documents)
+            if args.state is None
+            else _show_run(documents, args.state, client, render_run_plan)
+        ),
     }
     return _explained(commands[args.command])
 

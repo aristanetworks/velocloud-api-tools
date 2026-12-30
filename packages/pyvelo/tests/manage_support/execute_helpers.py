@@ -311,6 +311,14 @@ async def rename_group(fake: FakeVco, new: str) -> None:
     )
 
 
+async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
+    number, data = await group_row(fake, GROUP.name)
+    edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
+    _ = await fake.client().enterprise.update_object_group.send(
+        UpdateObjectGroup(id_=number, name=name, data=edited, enterprise_id=1)
+    )
+
+
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
 GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
 

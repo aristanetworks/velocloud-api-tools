@@ -72,7 +72,7 @@ from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import Building, State, StateError, taken_at
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, holding
-from pyvelo.manage.unmanaged import UnfinishedError, unmanaged
+from pyvelo.manage.unmanaged import UnfinishedError, Unmanaged, unmanaged
 from pyvelo.manage.wan_link_waits import with_waiting_links
 
 _NO_CLAIMS: Final = Claims({}, frozenset())
@@ -93,6 +93,8 @@ class Planned:
     """The listed objects the run stops managing."""
     edges: EdgeReader
     """The plan's reads of edges, with each edge that a check read."""
+    files: Mapping[ResourceKey, PurePosixPath]
+    """The file each resource the files state came from."""
 
     @property
     def context(self) -> Context:
@@ -103,6 +105,10 @@ class Planned:
     def snapshot(self) -> Snapshot:
         """What the run read from the VCO, by the names the files state."""
         return self.context.snapshot
+
+
+type BeforeWrites = Callable[[Planned], str | None]
+"""Gets the plan before anything is sent; a text it returns refuses the run."""
 
 
 def unix_ms() -> str:
@@ -296,6 +302,24 @@ def _check_plan(planned: Plan) -> None:
     check_comments(planned.resources)
 
 
+def _save_before_steps(
+    forgotten: Unmanaged, rebuilt: Mapping[ResourceKey, Building], store: Store
+) -> None:
+    """Save what a run that nothing refused changes in the state before its steps."""
+    forgotten.forget_in(store)
+    for key, building in rebuilt.items():
+        store.write_building(key, building)
+
+
+class _RefusedBeforeWritesError(Exception):
+    """The text with which `BeforeWrites` refused the run."""
+
+
+def _ask(before_writes: BeforeWrites | None, run: Planned) -> None:
+    if before_writes is not None and (refusal := before_writes(run)) is not None:
+        raise _RefusedBeforeWritesError(refusal)
+
+
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
@@ -307,6 +331,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     stamps_comments: bool = False,
     takes_roles: Collection[ResourceKey] | None = None,
     checks_values: bool = True,
+    before_writes: BeforeWrites | None = None,
 ) -> Planned | RunReport:
     """Plan a run of *documents*, or the report that refuses it.
 
@@ -316,7 +341,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     only when the run is not refused. With *stamps_comments*, a run that adds a
     comment looks up its author first. Hub role calls are planned only for the profiles
     in *takes_roles*, or for every profile when it is None. *checks_values* refuses a
-    write whose value would not be valid with what the VCO holds.
+    write whose value would not be valid with what the VCO holds. *before_writes* gets
+    a run that is not refused before the store changes for it, and can refuse it.
     """
     renaming: dict[ResourceKey, PendingRename] = {}
     try:
@@ -371,8 +397,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     )
     seen = with_waiting_links(seen, desired, previous)
     planned = plan_from(desired, previous, seen, state.unfinished, found.compared)
-    stated = {key for key, _ in documents.resources()}
-    managed = stated | {*state.ids, *renames.moved}
+    managed = {key for key, _ in documents.resources()} | {*state.ids, *renames.moved}
     edges = EdgeReader(client, snapshot)
     try:
         _check_plan(planned)
@@ -435,7 +460,26 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             prepared.context.comment_stamp = await _comment_stamp(
                 client, planned, prepared.context.scheduled
             )
-    except (ScheduleRefused, CompletionError, CommentsRefused, ObserveError) as error:
+        run = Planned(
+            planned,
+            scheduled,
+            prepared,
+            made,
+            guarded,
+            renames,
+            found,
+            forgotten.keys,
+            edges,
+            documents.files,
+        )
+        _ask(before_writes, run)
+    except (
+        ScheduleRefused,
+        CompletionError,
+        CommentsRefused,
+        ObserveError,
+        _RefusedBeforeWritesError,
+    ) as error:
         return RunReport(
             planned,
             None,
@@ -446,21 +490,9 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             files=documents.files,
             snapshot=snapshot,
         )
-    forgotten.forget_in(store)
-    for key, building in rebuilt.items():
-        store.write_building(key, building)
+    _save_before_steps(forgotten, rebuilt, store)
     renaming.update(sending)
-    return Planned(
-        planned,
-        scheduled,
-        prepared,
-        made,
-        guarded,
-        renames,
-        found,
-        forgotten.keys,
-        edges,
-    )
+    return run
 
 
 class Selected(NamedTuple):

@@ -141,6 +141,7 @@ def test_rollback_selected_with_service_group_writes_the_files_back(
     back = ["rollback", *common, "service-group", "web", "--commit", "c2"]
     assert main(back, client=fake.client()) == 0
     assert capsys.readouterr().out == (
+        "update ServiceGroup web\n  + icmp = []\n  + udp = [53]\n"
         "build\n  1. update ServiceGroup web icmp\n  2. update ServiceGroup web udp\n"
         "changed\n  ServiceGroup web\n"
         "    - icmp: type 8\n    + udp: 53\n"
@@ -179,7 +180,7 @@ def test_rollback_of_one_field_keeps_drift_on_another(
     udp = ["rollback", *common, "service-group", "web", "udp", "--commit", "c2"]
     assert main(udp, client=fake.client()) == 5
     out = capsys.readouterr().out
-    assert out.startswith("build\n  1. update ServiceGroup web udp\n")
+    assert "\nbuild\n  1. update ServiceGroup web udp\n" in out
     assert f"{WEB_FILE} icmp: " in out
     assert asyncio.run(port_groups(fake)) == [("web", [TCP_443, UDP_53, ECHO])]
 
@@ -193,7 +194,7 @@ def test_apply_of_one_field_keeps_drift_on_another(
     _ = capsys.readouterr()
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 5
     out = capsys.readouterr().out
-    assert out.startswith("build\n  1. update ServiceGroup web tcp\n")
+    assert "\nbuild\n  1. update ServiceGroup web tcp\n" in out
     assert f"{WEB_FILE} icmp: " in out
     tcp = {**TCP_443, "port_low": 8443, "port_high": 8443}
     assert asyncio.run(port_groups(fake)) == [("web", [tcp, UDP_53, ECHO])]

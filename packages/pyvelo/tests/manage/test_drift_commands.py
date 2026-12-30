@@ -9,9 +9,9 @@ from execute_helpers import (
     GROUP_FILE,
     GROUP_X,
     U1,
+    edit_group,
     fail_read_after,
     group_folder,
-    group_row,
     record_all,
     rename_group,
     shorten_guest_lease,
@@ -21,25 +21,23 @@ from execute_helpers import (
 from fake_vco import ENABLE_BACKHAUL, UPDATE, FakeVco
 from hub_role_ways import own_backhaul_rule
 from lab_stages import SPOKE_EDGES_STAGE
-from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.state_files import opened_store
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE, copy_hub_and_spokes, edit
 from state_helpers import AFTER_FIRST_SAVE, needs_permissions, stopped_before, stored
 
-APPLIED: Final = (
+PLANNED: Final = (
+    "create AddressGroup ut1-dc-servers\n"
+    '  + kind = "AddressGroup"\n'
+    '  + name = "ut1-dc-servers"\n'
+    '  + prefixes["10.99.0.0/16"] = true\n'
+    "  + version = 1\n"
+)
+REPORTED: Final = (
     "build\n  1. create AddressGroup ut1-dc-servers\n"
     "changed\n  AddressGroup ut1-dc-servers\n    + created\n"
 )
-
-
-async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
-    number, data = await group_row(fake, "ut1-dc-servers")
-    edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
-    _ = await fake.client().enterprise.update_object_group.send(
-        UpdateObjectGroup(id_=number, name=name, data=edited, enterprise_id=1)
-    )
 
 
 def test_drift_prints_each_outside_change_and_writes_nothing(
@@ -48,7 +46,7 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
     common = [str(folder), "--state", str(state)]
     assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
-    assert capsys.readouterr().out == APPLIED
+    assert capsys.readouterr().out == PLANNED + REPORTED
     assert stored(state).applied == "c1"
     assert main(["drift", *common], client=fake.client()) == 0
     assert capsys.readouterr().out == ""
@@ -162,6 +160,10 @@ def test_rollback_writes_the_files_back_over_the_vco_changes_named(
     back = ["rollback", *common, GROUP_FILE, "--commit", "c2"]
     assert main(back, client=fake.client()) == 0
     assert capsys.readouterr().out == (
+        "update AddressGroup ut1-dc-servers\n"
+        '  + name = "ut1-dc-servers"\n'
+        '  - prefixes["10.7.0.0/16"] (was true)\n'
+        '  + prefixes["10.99.0.0/16"] = true\n'
         "build\n"
         "  1. rename AddressGroup elsewhere to ut1-dc-servers\n"
         "  2. update AddressGroup ut1-dc-servers prefixes\n"
@@ -237,7 +239,7 @@ def test_a_failed_save_is_explained(
     with stopped_before(AFTER_FIRST_SAVE, OSError("disk full")):
         assert main([*command, "--commit", "c1"], client=fake.client()) == 5
     out, err = capsys.readouterr()
-    assert out == (
+    assert out == PLANNED + (
         "the state could not be saved: disk full\n"
         "what was sent before that is in the VCO; run the command again to continue\n"
     )
