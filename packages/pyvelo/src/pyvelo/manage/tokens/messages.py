@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.core.errors import VcoError
-from pyvelo.core.json import Json
+from pyvelo.core.json import map_scalars
 from pyvelo.manage.command_line import PROGRAM
 from pyvelo.manage.exit_codes import REFUSED
 from pyvelo.manage.tokens.vco.calls import UnreadableAnswerError
@@ -56,21 +56,14 @@ def told(error: Exception) -> str:
                 error.operation,
                 printable(error.error),
                 code=error.code,
-                data=_printable_json(error.data),
+                data=map_scalars(
+                    error.data,
+                    lambda _, one: printable(one) if isinstance(one, str) else one,
+                ),
             )
             return str(shown)
         case _:
             return printable(str(error))
-
-
-def _printable_json(value: Json) -> Json:
-    if isinstance(value, str):
-        return printable(value)
-    if isinstance(value, list):
-        return [_printable_json(one) for one in value]
-    if isinstance(value, dict):
-        return {name: _printable_json(one) for name, one in value.items()}
-    return value
 
 
 def printable(name: str) -> str:
