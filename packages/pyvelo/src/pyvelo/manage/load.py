@@ -308,8 +308,11 @@ def load_documents(root: Path) -> Documents:
             key = ResourceKey(resource.kind, resource.name)
             folded = (key.kind, key.name.casefold())
             if folded in first_by_folded:
+                first = first_by_folded[folded]
                 message = (
-                    f"{key.name!r} differs only in case from {first_by_folded[folded]}"
+                    f"{key.name!r} is in {first} already"
+                    if key in found
+                    else f"{key.name!r} differs only in case from {first}"
                 )
                 problems.append(Problem(file, "name", message))
                 continue

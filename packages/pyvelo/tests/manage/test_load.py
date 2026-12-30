@@ -206,6 +206,13 @@ def test_names_differing_only_in_case_collide(root: Path) -> None:
     assert file in problem.message
 
 
+def test_one_name_in_both_of_its_files_collides(root: Path) -> None:
+    file = f"profiles/{document_stems('ut1-spoke').hashed}.yaml"
+    shutil.copy(root / SPOKE, root / file)
+    [problem] = problems_of(root)
+    assert problem == Problem(SPOKE, "name", f"'ut1-spoke' is in {file} already")
+
+
 def test_yml_extension_is_refused(root: Path) -> None:
     shutil.copy(root / SPOKE, root / "profiles" / "ut1-spoke.yml")
     [problem] = problems_of(root)
