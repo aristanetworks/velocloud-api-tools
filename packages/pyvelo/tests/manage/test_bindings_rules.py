@@ -16,6 +16,7 @@ from lab_stages import (
     snapshot,
 )
 from manage_segment_helpers import default_rule, unreadable_default_rule
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names, Unrepresentable
 from pyvelo.manage.bindings.business_policy_get import (
     BUSINESS_POLICY,
@@ -32,6 +33,8 @@ from pyvelo.manage.bindings.policy_action_get import (
     SERVICE_CLASSES,
 )
 from pyvelo.manage.bindings.policy_steering_get import LINK_POLICIES, SERVICE_GROUPS
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.manage.bindings.rules_put import drop_unused_group_refs
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
@@ -974,3 +977,13 @@ def test_the_uncaptured_transport_groups_read_by_their_wire_names(
 def test_a_business_policy_rule_matching_any_traffic_reads(name: str) -> None:
     rule = rules_of(policy(profile_at("38-transport-groups")))[name]
     assert rule.match == PolicyMatch()
+
+
+@pytest.mark.parametrize("data", [{}, None])
+def test_a_module_without_data_keeps_no_group_reference(data: Json) -> None:
+    module: dict[str, Json] = {
+        "data": data,
+        "refs": {ADDRESS_GROUP_REF: {"logicalId": "group-1"}},
+    }
+    drop_unused_group_refs(module)
+    assert module == {"data": data, "refs": None}

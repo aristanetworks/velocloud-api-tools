@@ -1,10 +1,10 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Mapping
 from ipaddress import IPv4Network
 from typing import Final
 
-from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.core.json import Json, copy_json, json_leaves
 from pyvelo.manage.bindings.desired import Desired, PutError, named_or_refused
 from pyvelo.manage.bindings.helpers import module_refs
 from pyvelo.manage.bindings.put_helpers import put_refs, ref_row, required
@@ -109,22 +109,14 @@ def write_traffic(
         match |= {keys.port_low: low, keys.port_high: high}
 
 
-def _used_groups(node: Json, keys: frozenset[str]) -> Iterator[str]:
-    if is_dict(node):
-        for key, value in node.items():
-            if key in keys and value is not None:
-                yield str(value)
-            else:
-                yield from _used_groups(value, keys)
-    elif isinstance(node, list):
-        for item in node:
-            yield from _used_groups(item, keys)
-
-
 def _used(module: dict[str, Json], family: GroupKind) -> dict[str, None]:
     """The logical ID of each group of *family* that *module*'s data names."""
     keys = frozenset(family.match_keys)
-    return dict.fromkeys(_used_groups(module.get("data"), keys))
+    return dict.fromkeys(
+        str(value)
+        for path, value in json_leaves(module.get("data"))
+        if value is not None and path and path[-1] in keys
+    )
 
 
 def _used_refs(
