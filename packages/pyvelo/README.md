@@ -61,11 +61,15 @@ python -m pyvelo.manage apply DIR --state STATE --commit COMMIT
 for example because a setting that is saved with it cannot be read. It also says what
 changed in the VCO outside these commands and what cannot be read. A run that would be
 refused prints only why. It saves nothing, in the state folder either. Its exit status
-is that of `drift`: 0, also when there are changes to apply; 3 when the run would be
-refused; 4 when something cannot be read; 5 when something changed outside.
+is that of `drift`: 0, also when there are changes to apply; 1 when no API token is
+found or the VCO does not answer; 3 when the run would be refused; 4 when something
+cannot be read; 5 when something changed outside.
 
 `apply` and `rollback` print their plan before they send the first change. They do
 not wait for an answer: to look first, run `plan --state`.
+
+Every command that contacts the VCO needs an API token: see
+[Which token a run uses](#which-token-a-run-uses).
 
 ## API tokens
 
@@ -73,8 +77,7 @@ not wait for an answer: to look first, run `plan --state`.
 VCO. It keeps one token for the operator and one for each MSP and enterprise of a
 VCO, in `~/.config/pyvelo/tokens.yaml` (or under `$XDG_CONFIG_HOME`). The file holds
 the tokens as plain text and is private: only its owner can read it, and a file
-that others have rights on is refused. The other commands of `pyvelo.manage` do not
-read it; they take `VCO_HOST` and `VCO_TOKEN`.
+that others have rights on is refused.
 
 A token has all the rights of the user it was made for. For a token that may do
 little, make a user that may do little first.
@@ -148,6 +151,43 @@ The exit status is
 - 128 plus the signal's number when the command was stopped: 130 for Ctrl-C, 143 for
   SIGTERM. It first revokes a token that it made and did not save, and names what is
   left.
+
+### Which token a run uses
+
+`plan --state`, `apply`, `rollback`, `observe`, `drift` and `adopt` take the tokens
+saved for the `vco` in `target.yaml`, and try them in this order:
+
+1. the token of the enterprise in `target.yaml`;
+2. those of the MSPs;
+3. the operator's.
+
+The first one that works, sees the enterprise and has the rights for the run is used.
+For `plan --state`, `apply` and `rollback` these are the rights to make the planned
+changes, for the others the rights to read. The rights of an operator's token, and of
+the only token there is to try, are not compared first: the VCO refuses what it may
+not do.
+
+`plan --state`, `apply` and `rollback` start with a `token:` line that says whose token
+is used. When a token before it in the order was not used, or none is saved for the
+enterprise, the lines below say why:
+
+```
+token: the MSP Example Partner (kim@example.net), because
+  the enterprise Example Bakery (pat@example.net): lacks CREATE:OBJECT_GROUP
+```
+
+The other commands print these lines only in that case, to standard error.
+
+- **Least privilege starts with the users.** A run can choose only between the tokens
+  that are saved. Make the enterprise's token for a user that may do no more than your
+  files need, and save an MSP's or an operator's only where runs need it.
+- **With `VCO_HOST` and `VCO_TOKEN` set**, as on a build server, a run uses that token
+  and does not read the file. Setting only one of them is an error.
+- **Renewing during a run.** `renew` ends the old token at once, so it refuses a token
+  that a running command uses, with exit status 3, and does not wait. Run it again when
+  that command has ended. `renew --expiring` still renews the others. A run that starts
+  during a renewal waits for it and uses the new token. `revoke`, and `create` and `add`
+  with `--replace`, end a token even while a run uses it.
 
 ## Resolvers
 

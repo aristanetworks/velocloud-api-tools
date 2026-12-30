@@ -49,6 +49,7 @@ from pyvelo.manage.tokens.saved.file import (
     read_tokens,
     tokens_path,
 )
+from pyvelo.manage.tokens.saved.in_use import token_not_used
 from pyvelo.manage.tokens.saved.saving import (
     Place,
     described,
@@ -218,7 +219,8 @@ def _renew_saved(
         malformed=f"what is saved as {named} is no API token; {anew}",
         command=renew_command(host, chosen.level, place.file.tokens.kept_for(host)),
     )
-    _renewed(old, progress, check=check, hand_over=hand_over)
+    with token_not_used(place.file.path, host, chosen.level, named=named):
+        _renewed(old, progress, check=check, hand_over=hand_over)
 
 
 def _same_owner(one: Level, other: Level) -> bool:

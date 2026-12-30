@@ -12,6 +12,7 @@ from hub_role_ways import Start, WayName, started
 from hypothesis import settings
 from lab_stages import SPOKE_EDGES_STAGE
 from manage_testing import MockVcoClientFactory
+from saved_token_runs import Runs
 from tls_support import Certificates, tls_server
 from token_command_helpers import Commands, fingerprint
 
@@ -54,6 +55,18 @@ def commands(
     formatter = logging.Formatter()
     logged = [formatter.format(record) for record in caplog.get_records("call")]
     made.assert_secrets_hidden(logged)
+
+
+@pytest.fixture
+def runs(
+    commands: Commands,
+    certificates: Certificates,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Runs:
+    for name in ("VCO_HOST", "VCO_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    return Runs(commands, certificates, tmp_path)
 
 
 @pytest.fixture

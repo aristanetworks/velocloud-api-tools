@@ -4,7 +4,7 @@ import asyncio
 import os
 import shlex
 from collections.abc import Coroutine, Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from typing import Final, NamedTuple
 
@@ -32,7 +32,12 @@ from pyvelo.manage.tokens.messages import (
     told,
 )
 from pyvelo.manage.tokens.opening import KnownHost, looked_up
-from pyvelo.manage.tokens.runs.choice import Trial, token_for_run, token_lines
+from pyvelo.manage.tokens.runs.choice import (
+    Trial,
+    candidates_for_run,
+    token_for_run,
+    token_lines,
+)
 from pyvelo.manage.tokens.runs.enterprises import (
     ListedEnterprise,
     enterprise_named,
@@ -45,10 +50,12 @@ from pyvelo.manage.tokens.saved.choice import (
     tokens_of_every_host,
 )
 from pyvelo.manage.tokens.saved.file import TokenFileError, read_tokens, tokens_path
+from pyvelo.manage.tokens.saved.in_use import tell_renewal, token_used
 from pyvelo.manage.tokens.vco.calls import Sender, signed_in
 from pyvelo.manage.tokens.vco.levels import (
     ENTERPRISE,
     MSP,
+    Level,
     NoOwnerError,
     own_owner,
 )
@@ -90,12 +97,14 @@ def access(target: Target, *, trial: Trial | None) -> Generator[Access]:
     """The token for a run on *target*: the environment's, or else a saved one.
 
     *trial* is None for a command that only reads. Enter it outside an event loop.
-    Raises `CommandEndedError`, before any contact when there is no token.
+    A saved one is not renewed before this ends. Raises `CommandEndedError`, before any
+    contact when there is no token.
     """
     if any(os.environ.get(name) for name in _VARIABLES):
         yield _from_variables(target.enterprise)
     else:
-        yield _from_file(target, trial)
+        with _from_file(target, trial) as found:
+            yield found
 
 
 def _answered[T](work: Coroutine[object, object, T]) -> T:
@@ -179,11 +188,54 @@ async def _seen_from_above(sender: Sender) -> list[ListedEnterprise] | None:
     return None if kind is ENTERPRISE else await listed_enterprises(sender, "msp")
 
 
-def _from_file(target: Target, trial: Trial | None) -> Access:
-    try:
-        known = _known(target.vco)
-    except TokenFileError as error:
-        raise refusal(str(error)) from error
+@contextmanager
+def _from_file(target: Target, trial: Trial | None) -> Generator[Access]:
+    with ExitStack() as used:
+        with ExitStack() as tried:
+            known = _with_candidates_held(target, tried)
+            chosen = _chosen_of(known, target.enterprise, trial)
+            # Shared with the lock of the trial, so the token is never free between.
+            used.enter_context(token_used(known.path, known.host, chosen.level))
+        yield chosen.access
+
+
+def _with_candidates_held(target: Target, held: ExitStack) -> KnownHost:
+    """The VCO as the file has it once *held* keeps every candidate from renewal."""
+    waited = False
+
+    def waiting() -> None:
+        nonlocal waited
+        if not waited:
+            tell_renewal()
+        waited = True
+
+    levels: set[Level] = set()
+    while True:
+        try:
+            known = _known(target.vco)
+        except TokenFileError as error:
+            raise refusal(str(error)) from error
+        candidates = candidates_for_run(known.kept, target.enterprise)
+        # A wait can bring a new candidate: only a reading under all locks counts.
+        missing = [one.level for one in candidates if one.level not in levels]
+        if not missing:
+            return known
+        for level in missing:
+            held.enter_context(
+                token_used(known.path, known.host, level, waiting=waiting)
+            )
+        levels.update(missing)
+
+
+class _Chosen(NamedTuple):
+    """The saved token of a run."""
+
+    level: Level
+    access: Access
+
+
+def _chosen_of(known: KnownHost, enterprise: str, trial: Trial | None) -> _Chosen:
+    """The token of *known* for a run in *enterprise*."""
     host, kept, now = known.host, known.kept, datetime.now(UTC)
     certificate = accepted_certificate(
         host, saved=kept.certificate, given=None, again=_renewal(known, now)
@@ -192,16 +244,14 @@ def _from_file(target: Target, trial: Trial | None) -> Access:
     def connect(token: SecretStr, enterprise_id: int | None) -> VcoClient:
         return _client(host, token, certificate, enterprise_id, read_only=True)
 
-    choice = asyncio.run(
-        token_for_run(kept, target.enterprise, connect, trial=trial, now=now)
-    )
+    choice = asyncio.run(token_for_run(kept, enterprise, connect, trial=trial, now=now))
     chosen = choice.chosen
     if expires_soon(chosen.token, now):
         note(
             f"{chosen.named(host)} expires on {chosen.token.expires.date()}; renew it"
             f" with:\n{to_copy(renew_command(host, chosen.level, kept))}\n"
         )
-    return Access(
+    found = Access(
         host=host,
         token=chosen.token.token,
         certificate=certificate,
@@ -211,6 +261,7 @@ def _from_file(target: Target, trial: Trial | None) -> Access:
         author=chosen.token.user,
         rights=choice.rights,
     )
+    return _Chosen(chosen.level, found)
 
 
 def _known(vco: str) -> KnownHost:

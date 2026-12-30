@@ -104,6 +104,25 @@ async def token_for_run(
     raise CommandEndedError(FAILED, failure)
 
 
+def candidates_for_run(kept: VcoTokens, name: str) -> list[ChosenToken]:
+    """The tokens of *kept* for a run in the enterprise *name*, in the order of trial.
+
+    Its own come first, then those of the MSPs and of the operator.
+    """
+    saved = saved_tokens(kept)
+    return [
+        *(
+            one
+            for one in saved
+            if isinstance(one.level, OwnedLevel)
+            and one.level.kind is ENTERPRISE
+            and one.level.name == name
+        ),
+        *(one for one in saved if one.level.word == MSP.word),
+        *(one for one in saved if one.level.word == OperatorLevel.word),
+    ]
+
+
 def token_lines(choice: TokenForRun) -> str:
     """Whose token a run uses, and why no less privileged one, without a last break."""
     first = f"token: {choice.chosen.who}"
@@ -127,23 +146,12 @@ async def _chosen(
     trial: Trial | None,
     now: datetime,
 ) -> TokenForRun:
-    saved = saved_tokens(kept)
-    own = [
-        one
-        for one in saved
-        if isinstance(one.level, OwnedLevel)
-        and one.level.kind is ENTERPRISE
-        and one.level.name == name
-    ]
-    candidates = [
-        *own,
-        *(one for one in saved if one.level.word == MSP.word),
-        *(one for one in saved if one.level.word == OperatorLevel.word),
-    ]
+    candidates = candidates_for_run(kept, name)
+    has_own = any(one.level.word == ENTERPRISE.word for one in candidates)
     alone = sum(one.token.expires > now for one in candidates) == 1
     search = _Search(name, connect, trial, now, compares=not alone)
     passed: list[PassedOver] = []
-    if not own:
+    if not has_own:
         whose = f"the {ENTERPRISE.shown} {printable(name)}"
         passed.append(PassedOver(whose, "no token is saved"))
     for one in candidates:
@@ -165,7 +173,7 @@ async def _chosen(
         f"no saved token can do this in the enterprise {printable(name)}:",
         *_reasons(passed),
     ]
-    if kept.enterprises and not own:
+    if kept.enterprises and not has_own:
         lines.append(
             "if the enterprise was renamed, token renew saves its token under the new"
             " name"

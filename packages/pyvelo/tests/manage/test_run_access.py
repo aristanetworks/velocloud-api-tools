@@ -1,118 +1,49 @@
 import shutil
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from typing import Final, final
+from datetime import timedelta
+from typing import Final
 
 import pytest
-from draft_helpers import delete_group, stored_object
-from execute_helpers import GROUP_FILE, group_folder, writes
-from fake_vco import FakeVco
+from draft_helpers import delete_group
+from execute_helpers import GROUP_FILE, writes
 from fake_vco_groups import INSERT_GROUP
 from pydantic import SecretStr
-from pyvelo.core.json import Json
 from pyvelo.manage.model import Target
 from pyvelo.manage.rights import Right
 from pyvelo.manage.tokens import access
+from saved_token_runs import (
+    CREATE_GROUP,
+    CUSTOMER,
+    GROUPS_READ,
+    ID,
+    OWN,
+    OWN_LINE,
+    PARTNER,
+    READING,
+    Runs,
+)
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import GROUP, HUB_AND_SPOKES, edit
 from state_helpers import contents
 from tls_support import Certificates, tls_server
-from token_command_helpers import MISTAKE, WHO, Commands, Ran, write_by_hand
+from token_command_helpers import MISTAKE, write_by_hand
 from token_vco import (
     LEVELS,
     OPERATOR_LIST,
     OWN_ENTERPRISE,
-    OWNER_NAMES,
     REVOKED,
     LevelName,
     Token,
-    TokenVco,
 )
 
-ID: Final = LEVELS["enterprise"].owner_id
-CUSTOMER: Final = OWNER_NAMES["enterprise"]
-OWN, PARTNER = WHO["enterprise"], WHO["msp"]
-OWN_LINE: Final = f"token: {OWN}\n"
 IN_VARIABLE: Final = "token: the one in VCO_TOKEN\n"
-CREATE_GROUP: Final = Right("CREATE", "OBJECT_GROUP")
 UPDATE_GROUP: Final = Right("UPDATE", "OBJECT_GROUP")
 CREATES_THE_GROUP: Final = f"create {GROUP.label}\n"
-GROUPS_READ: Final = "enterprise/getObjectGroups"
-LONG: Final = timedelta(days=20)
 EXTRA: Final = "10.7.0.0/16"
-READING: Final = ("observe", "drift", "adopt")
 
 
 def msp_because(why: str) -> str:
     return f"token: {PARTNER}, because\n  {OWN}: {why}\n"
-
-
-@final
-class Runs:
-    def __init__(
-        self, commands: Commands, certificates: Certificates, tmp_path: Path
-    ) -> None:
-        self.commands = commands
-        self.certificates = certificates
-        self.fake = FakeVco(enterprise_id=ID)
-        self.fake.name = CUSTOMER
-        commands.vco = TokenVco(self.fake)
-        self.folder = group_folder(tmp_path)
-        self.state = tmp_path / "state"
-        edit(
-            self.folder, "target.yaml", "enterprise: example", f"enterprise: {CUSTOMER}"
-        )
-        self.name_vco(commands.host)
-
-    def name_vco(self, vco: str) -> None:
-        edit(self.folder, "target.yaml", "vco: vco.example.net", f"vco: {vco}")
-
-    def save(
-        self,
-        level: LevelName,
-        *lacks: Right,
-        left: timedelta = LONG,
-        certificate: str | None = None,
-    ) -> Token:
-        token = self.commands.vco.add_token(level)
-        token.expires = datetime.now(UTC).replace(microsecond=0) + left
-        token.rights -= set(lacks)
-        accepted = self.certificates.self_signed.pem
-        return self.commands.save_old(
-            level, token=token, certificate=certificate or accepted
-        )
-
-    def __call__(self, command: str, *words: str) -> Ran:
-        with_state = [] if command == "observe" else ["--state", str(self.state)]
-        commit = ["--commit", "c1"] if command in ("apply", "rollback") else []
-        everything = ["--all"] if command in ("adopt", "rollback") else []
-        return self.commands.manage(
-            command, str(self.folder), *with_state, *commit, *everything, *words
-        )
-
-    @property
-    def signed_with(self) -> set[str | None]:
-        return {one.credential for one in self.commands.vco.arrived}
-
-    @property
-    def group(self) -> list[dict[str, Json]]:
-        return stored_object(self.fake, GROUP.name)["data"]
-
-    def add_extra_prefix(self) -> None:
-        self.group.append({**self.group[0], "ip": "10.7.0.0"})
-
-
-@pytest.fixture
-def runs(
-    commands: Commands,
-    certificates: Certificates,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Runs:
-    for name in ("VCO_HOST", "VCO_TOKEN"):
-        monkeypatch.delenv(name, raising=False)
-    return Runs(commands, certificates, tmp_path)
 
 
 @pytest.fixture
