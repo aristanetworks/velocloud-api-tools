@@ -160,6 +160,8 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
     assert (status, out) == (
         0,
         (
+            "update Edge ut1-spoke-1\n"
+            '  + vlans.corp.address = "10.1.10.5/24"\n'
             "build\n  1. write Edge ut1-spoke-1 device settings\n"
             "changed\n  Edge ut1-spoke-1\n"
             "    ~ vlans.corp.address: 10.1.10.9/24 -> 10.1.10.5/24\n"
@@ -216,6 +218,7 @@ def test_a_ui_profile_rename_is_adopted_then_rolled_back(
     assert (status, out) == (
         0,
         (
+            'update Profile spoke-elsewhere\n  + name = "spoke-elsewhere"\n'
             "build\n  1. rename Profile spoke-other to spoke-elsewhere\n"
             "changed\n  Profile spoke-elsewhere\n"
             "    ~ name: spoke-other -> spoke-elsewhere\n"

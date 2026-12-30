@@ -102,12 +102,12 @@ def stored_lines(stored: Iterable[StoredHighAvailability]) -> Iterator[str]:
 def planned_lines(
     edges: Mapping[str, Edge], changes: Mapping[ResourceKey, HighAvailabilityNow]
 ) -> Iterator[str]:
-    """A line per edge of *changes*: what the next apply does, and the state now."""
+    """A line per edge of *changes*: what an apply does, and the state now."""
     for key, now in changes.items():
         value = edges[key.name].high_availability if key.name in edges else None
         if value is not None:
             reported = "" if now.state is None else f"; the VCO reports {now.state}"
             yield (
-                f"{key.label}: the next apply sets high availability to"
+                f"{key.label}: an apply sets high availability to"
                 f" {_said(value, now)}{reported}"
             )

@@ -311,6 +311,14 @@ async def rename_group(fake: FakeVco, new: str) -> None:
     )
 
 
+async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
+    number, data = await group_row(fake, GROUP.name)
+    edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
+    _ = await fake.client().enterprise.update_object_group.send(
+        UpdateObjectGroup(id_=number, name=name, data=edited, enterprise_id=1)
+    )
+
+
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
 GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
 
@@ -321,6 +329,12 @@ def group_folder(root: Path) -> Path:
     for name in ("target.yaml", GROUP_FILE):
         _ = shutil.copyfile(HUB_AND_SPOKES / name, folder / name)
     return folder
+
+
+def leave_group(folder: Path) -> None:
+    (folder / GROUP_FILE).unlink()
+    with (folder / "target.yaml").open("a") as file:
+        _ = file.write(f"stop_managing:\n  address_groups: [{GROUP.name}]\n")
 
 
 def device_settings_row(fake: FakeVco, configuration: int) -> Row:

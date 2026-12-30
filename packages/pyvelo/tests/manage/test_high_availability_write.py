@@ -271,7 +271,7 @@ async def test_drift_says_what_turning_a_pair_off_leaves(
     assert (status, capsys.readouterr().out) == (
         0,
         (
-            "Edge ut1-spoke-2: the next apply sets high availability"
+            "Edge ut1-spoke-2: an apply sets high availability"
             " to none, which leaves"
             " one edge at the site; the VCO reports PENDING_INIT\n"
         ),
