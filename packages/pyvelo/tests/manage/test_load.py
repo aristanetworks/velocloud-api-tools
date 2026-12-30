@@ -348,6 +348,12 @@ class EmptyKey(NamedTuple):
         ),
         EmptyKey("edges/ut1-spoke-1.yaml", "  GE1: {}", "  GE1:{}", "interfaces.GE1"),
         EmptyKey(
+            "edges/ut1-spoke-1.yaml",
+            "  corp: {address: 10.1.10.1/24}",
+            "  100:{}",
+            'vlans["100"]',
+        ),
+        EmptyKey(
             str(SPOKE),
             "dhcp: {mode: server, lease: 24h}\n  guest:",
             "dhcp:{}\n  guest:",

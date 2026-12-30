@@ -205,7 +205,8 @@ def validation_problems(
 
 def _empty(value: Json, path: FieldPath) -> Iterator[FieldProblem]:
     if is_dict(value):
-        items = [(key, item, _EMPTY_KEY) for key, item in value.items()]
+        # A YAML key can be a number, such as 100.
+        items = [(str(key), item, _EMPTY_KEY) for key, item in value.items()]
     elif is_list(value):
         items = [(str(at), item, _EMPTY_ITEM) for at, item in enumerate(value)]
     else:
