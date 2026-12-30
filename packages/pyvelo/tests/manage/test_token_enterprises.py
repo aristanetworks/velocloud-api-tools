@@ -1,13 +1,12 @@
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final, Literal
-from uuid import UUID
 
 import pytest
 from change_sets import sets_in_order
 from execute_helpers import sent_since
 from fake_vco import EDGES, PROFILES, UPDATE, FakeVco
-from lab_vco import ENTERPRISE, LOGICAL_ID, OTHER_LOGICAL_ID
+from lab_vco import ENTERPRISE
 from manage_testing import RpcError
 from pyvelo.client import VcoClient
 from pyvelo.client.exceptions import (
@@ -22,10 +21,9 @@ from pyvelo.manage.run import apply
 from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.tokens.runs.enterprises import (
     ListedEnterprise,
-    WantedEnterprise,
     can_read,
+    enterprise_named,
     listed_enterprises,
-    wanted_among,
 )
 from pyvelo.manage.tokens.vco import levels
 from pyvelo.manage.tokens.vco.calls import TokenSession
@@ -47,24 +45,20 @@ from wire_approx import comparable
 
 ID: Final = LEVELS["enterprise"].owner_id
 OTHER_ID: Final = 9
+OTHER: Final = "another"
 OTHER_MSP_ID: Final = 17
 MSP_ID: Final = LEVELS["msp"].owner_id
 READ_PROFILE: Final = Right("READ", "ENTERPRISE_PROFILE")
 
 
-def two_of_one_name() -> TokenVco:
-    return TokenVco(
-        FakeVco(enterprise_id=ID),
-        FakeVco(enterprise_id=OTHER_ID, enterprise=OTHER_LOGICAL_ID),
-    )
+def two_enterprises() -> TokenVco:
+    other = FakeVco(enterprise_id=OTHER_ID)
+    other.name = OTHER
+    return TokenVco(FakeVco(enterprise_id=ID), other)
 
 
 def session(vco: TokenVco, token: Token) -> TokenSession:
     return TokenSession("vco.example.invalid", vco.client(token))
-
-
-def listed(id_: int, logical_id: UUID | None) -> ListedEnterprise:
-    return ListedEnterprise(id_, ENTERPRISE, logical_id)
 
 
 def everything_retired(docs: Documents) -> Documents:
@@ -107,22 +101,18 @@ async def test_a_whole_run_works_with_the_token_of_each_level(
 
 
 @pytest.mark.parametrize("level", ["msp", "operator"])
-async def test_an_enterprise_of_the_same_name_that_the_state_does_not_know_is_not_the_wanted_one(  # noqa: E501
+async def test_an_enterprise_is_found_by_its_exact_name(
     level: Literal["msp", "operator"],
 ) -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     rows = await listed_enterprises(session(vco, vco.add_token(level)), level)
-    known, other = listed(ID, LOGICAL_ID), listed(OTHER_ID, OTHER_LOGICAL_ID)
-    assert rows == [known, other]
-    assert wanted_among(rows, WantedEnterprise(ENTERPRISE, LOGICAL_ID)) == [known]
-    assert wanted_among(rows, WantedEnterprise(ENTERPRISE, None)) == [known, other]
-    assert wanted_among(rows, WantedEnterprise("another", LOGICAL_ID)) == []
-    unnumbered = [listed(ID, None)]
-    assert wanted_among(unnumbered, WantedEnterprise(ENTERPRISE, LOGICAL_ID)) == []
+    assert enterprise_named(rows, ENTERPRISE) == ListedEnterprise(ID, ENTERPRISE)
+    assert enterprise_named(rows, OTHER) == ListedEnterprise(OTHER_ID, OTHER)
+    assert enterprise_named(rows, ENTERPRISE.upper()) is None
 
 
 async def test_an_msp_lists_only_its_own_enterprises() -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     vco.msps[MSP_ID].hidden.add(ID)
     rows = await listed_enterprises(session(vco, vco.add_token("msp")), "msp")
     assert [row.enterprise_id for row in rows] == [OTHER_ID]
@@ -130,7 +120,7 @@ async def test_an_msp_lists_only_its_own_enterprises() -> None:
 
 @pytest.mark.parametrize("level", ["enterprise", "msp", "operator"])
 async def test_a_token_that_reads_the_profiles_can_read(level: LevelName) -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     token = vco.add_token(level)
     token.rights = frozenset({READ_PROFILE})
     assert await can_read(session(vco, token), ID)
@@ -161,7 +151,7 @@ def not_opened_to_the_operator(vco: TokenVco, _token: Token) -> None:
 async def test_an_enterprise_that_the_token_may_not_see_cannot_be_read(
     level: LevelName, refuse: Callable[[TokenVco, Token], None]
 ) -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     token = vco.add_token(level)
     refuse(vco, token)
     assert not await can_read(session(vco, token), ID)
@@ -186,7 +176,7 @@ async def test_only_a_refusal_of_access_means_that_it_cannot_be_read(
 
 
 async def test_a_dead_token_is_no_refusal_of_access() -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     token = vco.add_token("msp")
     token.dead = REVOKED
     with pytest.raises(VcoOperationError, match="Invalid API Token"):
@@ -223,7 +213,7 @@ async def test_the_owner_is_that_of_the_first_kind_that_answers() -> None:
     own = await own_owner(session(vco, vco.add_token("enterprise")), kinds)
     assert (own.kind, own.owner) == (
         levels.ENTERPRISE,
-        Owner(ID, ENTERPRISE, LOGICAL_ID),
+        Owner(ID, ENTERPRISE),
     )
     own = await own_owner(session(vco, vco.add_token("msp")), kinds)
     assert own.kind is levels.MSP
@@ -243,7 +233,7 @@ async def test_a_token_of_no_owner_tells_why_each_kind_was_refused() -> None:
 
 
 async def test_a_configuration_call_is_refused_without_naming_the_right() -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     token = vco.add_token("enterprise")
     token.rights -= {READ_PROFILE}
     with pytest.raises(VcoOperationError) as refused:
@@ -254,7 +244,7 @@ async def test_a_configuration_call_is_refused_without_naming_the_right() -> Non
 
 @pytest.mark.parametrize("level", ["msp", "operator"])
 async def test_the_fake_vco_needs_the_enterprise_in_a_call(level: LevelName) -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     client = vco.client(vco.add_token(level))
     for read in (
         client.enterprise.get_enterprise_configurations,
@@ -265,7 +255,7 @@ async def test_the_fake_vco_needs_the_enterprise_in_a_call(level: LevelName) -> 
 
 
 async def test_the_fake_vco_answers_no_call_whose_rights_it_does_not_know() -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     client = vco.client(vco.add_token("msp"), enterprise_id=ID)
     with pytest.raises(AssertionError, match="is not in NEEDED"):
         _ = await client.role.get_user_type_roles()
@@ -273,7 +263,7 @@ async def test_the_fake_vco_answers_no_call_whose_rights_it_does_not_know() -> N
 
 @pytest.mark.parametrize("level", ["enterprise", "msp", "operator"])
 async def test_every_token_is_told_its_own_rights(level: LevelName) -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     token = vco.add_token(level)
     token.rights = frozenset({READ_PROFILE})
     assert held_rights(await vco.client(token).role.get_session_privileges()) == {
@@ -282,7 +272,7 @@ async def test_every_token_is_told_its_own_rights(level: LevelName) -> None:
 
 
 async def test_each_msp_has_its_own_name_and_enterprises() -> None:
-    vco = two_of_one_name()
+    vco = two_enterprises()
     vco.msps[OTHER_MSP_ID] = Msp("Other Partner", {ID})
     sender = session(vco, vco.add_token("msp", owner_id=OTHER_MSP_ID))
     own = await own_owner(sender, (levels.MSP,))

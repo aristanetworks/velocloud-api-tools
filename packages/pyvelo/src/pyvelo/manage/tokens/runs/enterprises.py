@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable
 from typing import Annotated, Final, Literal, NamedTuple
-from uuid import UUID
 
 from pydantic import BaseModel, RootModel
 
@@ -19,20 +18,11 @@ from pyvelo.core.json import Json
 from pyvelo.manage.tokens.vco.calls import Sender
 
 
-class WantedEnterprise(NamedTuple):
-    """The enterprise that a run is for."""
-
-    name: str
-    logical_id: UUID | None
-    """The one in the state; None before the first run."""
-
-
 class ListedEnterprise(NamedTuple):
     """An enterprise as an operator's or an MSP's list has it."""
 
     enterprise_id: int
     name: str
-    logical_id: UUID | None
 
 
 class _Row(VcoModel):
@@ -40,7 +30,6 @@ class _Row(VcoModel):
 
     id_: Annotated[int, Alias("id")]
     name: str | None = None
-    logical_id: UUID | None = None
 
 
 def _sent_as_one[Req: VcoModel, Item: BaseModel, Row](
@@ -81,21 +70,17 @@ async def listed_enterprises(
         else await sender.send(_MSP_LIST, GetEnterpriseProxyEnterprises())
     )
     return [
-        ListedEnterprise(row.id_, row.name, row.logical_id)
+        ListedEnterprise(row.id_, row.name)
         for row in answer.root
         if row.name is not None
     ]
 
 
-def wanted_among(
-    rows: Iterable[ListedEnterprise], wanted: WantedEnterprise
-) -> list[ListedEnterprise]:
-    """Those of *rows* with the name, and with the logical ID if the state has one."""
-    return [
-        row
-        for row in rows
-        if row.name == wanted.name and wanted.logical_id in (None, row.logical_id)
-    ]
+def enterprise_named(
+    rows: Iterable[ListedEnterprise], name: str
+) -> ListedEnterprise | None:
+    """The one of *rows* with exactly this *name*, which a VCO gives only once."""
+    return next((row for row in rows if row.name == name), None)
 
 
 async def can_read(sender: Sender, enterprise_id: int) -> bool:

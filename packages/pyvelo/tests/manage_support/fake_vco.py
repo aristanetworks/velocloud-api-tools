@@ -84,6 +84,7 @@ class FakeVco:
         self.release = release
         self.enterprise = enterprise
         self.enterprise_id = enterprise_id
+        self.name = ENTERPRISE
         self.calls: list[tuple[str, dict[str, Json]]] = []
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
@@ -102,7 +103,7 @@ class FakeVco:
 
     @property
     def enterprise_row(self) -> Json:
-        return enterprise_row(ENTERPRISE, self.enterprise, self.enterprise_id)
+        return enterprise_row(self.name, self.enterprise, self.enterprise_id)
 
     def client(self, *, read_only: bool = False) -> VcoClient:
         return client_of(self, TOKEN, read_only=read_only)

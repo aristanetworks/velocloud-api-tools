@@ -1,9 +1,8 @@
 """The choice of the saved token for a run: the least privileged that can do it."""
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from itertools import chain
 from typing import NamedTuple
 
 from pydantic import SecretStr
@@ -29,15 +28,13 @@ from pyvelo.manage.tokens.messages import (
     told,
 )
 from pyvelo.manage.tokens.runs.enterprises import (
-    ListedEnterprise,
-    WantedEnterprise,
     can_read,
+    enterprise_named,
     listed_enterprises,
-    wanted_among,
 )
 from pyvelo.manage.tokens.saved.choice import ChosenToken, saved_tokens
 from pyvelo.manage.tokens.saved.file import VcoTokens
-from pyvelo.manage.tokens.vco.calls import Sender, TokenSession, reached
+from pyvelo.manage.tokens.vco.calls import Sender, TokenSession
 from pyvelo.manage.tokens.vco.levels import (
     ENTERPRISE,
     MSP,
@@ -45,6 +42,7 @@ from pyvelo.manage.tokens.vco.levels import (
     NoOwnerError,
     OperatorLevel,
     OwnedLevel,
+    Owner,
     OwnerKind,
     OwnOwner,
     own_owner,
@@ -60,7 +58,8 @@ of the enterprise itself, and for the calls that find the enterprise.
 type Trial = Callable[[VcoClientProtocol], Awaitable[frozenset[Right]]]
 """Plans the run on a copy of the state, for the rights that its steps need.
 
-They are none when that plan is refused, so that the run itself tells the refusal.
+They are none when that plan is refused, also because something could not be read: the
+token is then taken, and the run itself tells the refusal or the failure.
 """
 
 
@@ -85,21 +84,20 @@ class TokenForRun(NamedTuple):
 
 async def token_for_run(
     kept: VcoTokens,
-    wanted: WantedEnterprise,
+    name: str,
     connect: Connect,
     *,
     trial: Trial | None,
     now: datetime,
 ) -> TokenForRun:
-    """The least privileged token of *kept* that can do a run in the *wanted* one.
+    """The least privileged token of *kept* that can do a run in the enterprise *name*.
 
     *trial* is None for a command that only reads. Raises `CommandEndedError`: a
-    refusal when no token can do the run, when it is not certain which enterprise is
-    meant or when a token has another owner than its entry, and a failure when the VCO
-    does not answer as it should.
+    refusal when no token can do the run or when one has another owner than its entry,
+    and a failure when the VCO does not answer as it should.
     """
     try:
-        return await _chosen(kept, wanted, connect, trial, now)
+        return await _chosen(kept, name, connect, trial, now)
     except VCO_FAILURES as error:
         failure = told(error)
     # Raised outside the handler: a validation error holds what the VCO answered.
@@ -124,65 +122,47 @@ class _UnfitError(Exception):
 
 async def _chosen(
     kept: VcoTokens,
-    wanted: WantedEnterprise,
+    name: str,
     connect: Connect,
     trial: Trial | None,
     now: datetime,
 ) -> TokenForRun:
     saved = saved_tokens(kept)
-    own = {
-        one.level.owner_id: one
+    own = [
+        one
         for one in saved
         if isinstance(one.level, OwnedLevel)
         and one.level.kind is ENTERPRISE
-        and one.level.name == wanted.name
-    }
-    saved_id = None
-    if wanted.logical_id is None:
-        _refuse_several(wanted, own.items())
-        saved_id = next(iter(own), None)
-    stronger = [
-        [one for one in saved if one.level.word == word]
-        for word in (MSP.word, OperatorLevel.word)
+        and one.level.name == name
     ]
-    in_order = [*own.values(), *chain.from_iterable(stronger)]
-    alone = sum(one.token.expires > now for one in in_order) == 1
-    search = _Search(wanted, saved_id, connect, trial, now)
+    candidates = [
+        *own,
+        *(one for one in saved if one.level.word == MSP.word),
+        *(one for one in saved if one.level.word == OperatorLevel.word),
+    ]
+    alone = sum(one.token.expires > now for one in candidates) == 1
+    search = _Search(name, connect, trial, now, compares=not alone)
     passed: list[PassedOver] = []
     if not own:
-        whose = f"the {ENTERPRISE.shown} {printable(wanted.name)}"
+        whose = f"the {ENTERPRISE.shown} {printable(name)}"
         passed.append(PassedOver(whose, "no token is saved"))
-    # When nothing tells which enterprise is meant, only the lists of all MSPs show
-    # whether there are two of the name.
-    which_is_known = saved_id is not None or wanted.logical_id is not None
-    for group in [[one] for one in in_order] if which_is_known else stronger:
-        found = [
-            (one, await _or_passed_over(one, search.enterprises(one))) for one in group
-        ]
-        _refuse_several(
-            wanted,
-            (
-                (row.enterprise_id, one)
-                for one, rows in found
-                if not isinstance(rows, PassedOver)
-                for row in rows
-            ),
-        )
-        for one, rows in found:
-            if isinstance(rows, PassedOver):
-                passed.append(rows)
-                continue
-            number = rows[0].enterprise_id
-            enterprise_id = None if one.level.word == ENTERPRISE.word else number
-            rights = None
-            if not alone:
-                rights = await _or_passed_over(one, search.rights(one, number))
-            if isinstance(rights, PassedOver):
-                passed.append(rights)
-                continue
+    for one in candidates:
+        try:
+            enterprise_id, rights = await search.fit(one)
+        except _UnfitError as unfit:
+            reason = str(unfit)
+        except VcoOperationError as error:
+            if is_dead_token(error):
+                reason = "does not work any more"
+            elif is_access_refusal(error):
+                reason = told(error)
+            else:
+                raise
+        else:
             return TokenForRun(one, enterprise_id, tuple(passed), rights)
+        passed.append(PassedOver(one.who, reason))
     lines = [
-        f"no saved token can do this in the enterprise {printable(wanted.name)}:",
+        f"no saved token can do this in the enterprise {printable(name)}:",
         *_reasons(passed),
     ]
     if kept.enterprises and not own:
@@ -193,88 +173,60 @@ async def _chosen(
     raise refusal("\n".join(lines))
 
 
-def _refuse_several(
-    wanted: WantedEnterprise, seen: Iterable[tuple[int, ChosenToken]]
-) -> None:
-    """Refuse when *seen*, each with its ID and a token that sees it, are several."""
-    by_id = dict(seen)
-    if len(by_id) <= 1:
-        return
-    first = (
-        f"{len(by_id)} enterprises have the name {printable(wanted.name)}, and nothing"
-        " tells which one is meant:"
-    )
-    ids = [f"  ID {id_}: {one.who}" for id_, one in sorted(by_id.items())]
-    last = (
-        "for the first apply, give a token of the one that is meant in VCO_TOKEN, with"
-        " VCO_HOST: the state then knows it"
-    )
-    raise refusal("\n".join([first, *ids, last]))
+class _Fit(NamedTuple):
+    """What a token that can do the run is used with."""
 
-
-async def _or_passed_over[T](one: ChosenToken, asked: Awaitable[T]) -> T | PassedOver:
-    """What is *asked* with the token, or why the token is passed over.
-
-    An error that is neither of the token nor of its rights is raised.
-    """
-    try:
-        return await asked
-    except _UnfitError as unfit:
-        reason = str(unfit)
-    except VcoOperationError as error:
-        if is_dead_token(error):
-            reason = "does not work any more"
-        elif is_access_refusal(error):
-            reason = told(error)
-        else:
-            raise
-    return PassedOver(one.who, reason)
+    enterprise_id: int | None
+    rights: frozenset[Right] | None
 
 
 @dataclass(frozen=True, slots=True)
 class _Search:
     """What a run asks with each token that it tries."""
 
-    wanted: WantedEnterprise
-    saved_id: int | None
-    """The enterprise's ID by its own token's entry, when the state does not tell it."""
+    name: str
+    """That of the enterprise."""
     connect: Connect
     trial: Trial | None
     now: datetime
+    compares: bool
+    """Whether the rights are looked at; not so when there is only one token."""
 
-    async def enterprises(self, one: ChosenToken) -> list[ListedEnterprise]:
-        """Those that the token sees and that can be the wanted one, at least one."""
+    async def fit(self, one: ChosenToken) -> _Fit:
+        """How the token is used; raises `_UnfitError` when it cannot do the run."""
         if one.token.expires <= self.now:
             raise _UnfitError(f"expired on {one.token.expires.date()}")
-        async with self.connect(one.token.token, None) as client:
-            rows = await _listed(TokenSession(client.host, client), one, client.host)
-        named = wanted_among(rows, self.wanted._replace(logical_id=None))
-        fitting = wanted_among(named, self.wanted)
-        if self.saved_id is not None:
-            fitting = [row for row in named if row.enterprise_id == self.saved_id]
-        if fitting:
-            return fitting
-        if named:
-            meant = (
-                "in the state"
-                if self.saved_id is None
-                else f"with ID {self.saved_id}, whose token is saved"
-            )
-            raise _UnfitError(
-                f"sees an enterprise of this name, but not the one {meant}"
-            )
-        if one.level.word == ENTERPRISE.word:
-            raise _UnfitError(
-                f"the VCO names it {printable(rows[0].name)} now; put that name in"
-                " target.yaml, and save it with token renew"
-            )
-        raise _UnfitError("sees no enterprise of this name")
+        number = await self._enterprise(one)
+        rights = await self._rights(one, number) if self.compares else None
+        return _Fit(_scope(one, number), rights)
 
-    async def rights(
+    async def _enterprise(self, one: ChosenToken) -> int:
+        """The ID of the enterprise, which the token has to see."""
+        level = one.level
+        async with self.connect(one.token.token, None) as client:
+            sender = TokenSession(client.host, client)
+            if isinstance(level, OperatorLevel):
+                rows = await listed_enterprises(sender, "operator")
+            else:
+                owner = await _checked_owner(sender, one, level, client.host)
+                if level.kind is ENTERPRISE:
+                    if owner.name != self.name:
+                        raise _UnfitError(
+                            f"the VCO names it {printable(owner.name)} now; put that"
+                            " name in target.yaml, and save it with token renew"
+                        )
+                    return owner.id_
+                rows = await listed_enterprises(sender, "msp")
+        found = enterprise_named(rows, self.name)
+        if found is None:
+            raise _UnfitError("sees no enterprise of this name")
+        return found.enterprise_id
+
+    async def _rights(
         self, one: ChosenToken, enterprise_id: int
     ) -> frozenset[Right] | None:
         """The token's rights, which are enough; None for an operator's."""
-        scope = None if one.level.word == ENTERPRISE.word else enterprise_id
+        scope = _scope(one, enterprise_id)
         async with self.connect(one.token.token, scope) as client:
             sender = TokenSession(client.host, client)
             if isinstance(one.level, OperatorLevel):
@@ -288,8 +240,13 @@ class _Search:
             )
             _check(held, READ_RIGHTS)
             if self.trial is not None and lacking(held, EVERY_RIGHT):
-                _check(held, await reached(client.host, self.trial(client)))
+                _check(held, await self.trial(client))
             return held
+
+
+def _scope(one: ChosenToken, enterprise_id: int) -> int | None:
+    """The ID that calls with the token name; none for the enterprise's own token."""
+    return None if one.level.word == ENTERPRISE.word else enterprise_id
 
 
 def _check(held: frozenset[Right], needed: frozenset[Right]) -> None:
@@ -297,20 +254,15 @@ def _check(held: frozenset[Right], needed: frozenset[Right]) -> None:
         raise _UnfitError(f"lacks {', '.join(map(str, missing))}")
 
 
-async def _listed(
-    sender: Sender, one: ChosenToken, host: str
-) -> list[ListedEnterprise]:
-    """The enterprises that the token sees; refuses the run if it is misfiled."""
-    level = one.level
-    if isinstance(level, OperatorLevel):
-        return await listed_enterprises(sender, "operator")
+async def _checked_owner(
+    sender: Sender, one: ChosenToken, level: OwnedLevel, host: str
+) -> Owner:
+    """The MSP or enterprise of the token; refuses the run if its entry has another."""
     kind, owner = await _owner_told(sender, level.kind)
     if (kind, owner.id_) != (level.kind, level.owner_id):
         present = replace(level, kind=kind, owner_id=owner.id_, name=owner.name)
         raise one.misfiled(host, f"the {owner_shown(present, by_id=True)}")
-    if kind is ENTERPRISE:
-        return [ListedEnterprise(owner.id_, owner.name, owner.logical_id)]
-    return await listed_enterprises(sender, "msp")
+    return owner
 
 
 async def _owner_told(sender: Sender, kind: OwnerKind) -> OwnOwner:

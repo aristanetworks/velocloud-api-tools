@@ -3,7 +3,6 @@
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import ClassVar, Final, Literal, NamedTuple, final
-from uuid import UUID
 
 from pydantic import BaseModel, SecretStr
 
@@ -38,7 +37,6 @@ from pyvelo.client.token_owner import (
     ApiTokenDetails,
 )
 from pyvelo.core import RowsModifiedConfirmation, VcoModel
-from pyvelo.core.base import missing_or
 from pyvelo.manage.tokens.messages import printable, told
 from pyvelo.manage.tokens.saved.file import (
     OwnedSection,
@@ -68,8 +66,6 @@ class Owner(NamedTuple):
 
     id_: int
     name: str
-    logical_id: UUID | None = None
-    """An enterprise's, if it has one."""
 
 
 @final
@@ -115,9 +111,7 @@ async def _own_msp(sender: Sender) -> Owner:
 
 async def _own_enterprise(sender: Sender) -> Owner:
     enterprise = await sender.send(ENTERPRISE_PROBE.call, ENTERPRISE_PROBE.request)
-    return Owner(
-        enterprise.id_, enterprise.name, missing_or(enterprise.logical_id, None)
-    )
+    return Owner(enterprise.id_, enterprise.name)
 
 
 MSP: Final = OwnerKind(

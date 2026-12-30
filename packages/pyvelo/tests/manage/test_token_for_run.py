@@ -4,13 +4,12 @@ from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Final, NamedTuple, final
-from uuid import UUID
 
 import httpx2
 import pytest
 from execute_helpers import edit_group, group_applied, u1_applied, writes
 from fake_vco import PROFILES, FakeVco, client_of
-from lab_vco import ENTERPRISE, LOGICAL_ID, OTHER_LOGICAL_ID
+from lab_vco import ENTERPRISE
 from manage_testing import RpcError
 from pydantic import SecretStr
 from pyvelo.client import VcoClient
@@ -24,6 +23,7 @@ from pyvelo.manage.run import full_schedule
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.selection import NOTHING_CHOSEN, Named
 from pyvelo.manage.state import State
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.tokens.messages import CommandEndedError
 from pyvelo.manage.tokens.runs.choice import (
     TokenForRun,
@@ -31,7 +31,6 @@ from pyvelo.manage.tokens.runs.choice import (
     token_for_run,
     token_lines,
 )
-from pyvelo.manage.tokens.runs.enterprises import WantedEnterprise
 from pyvelo.manage.tokens.saved.file import VcoTokens
 from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
 from schedule_helpers import GROUP, SPOKE, SPOKE_1
@@ -43,6 +42,7 @@ from token_vco import (
     LEVELS,
     LIFETIME,
     MSP_LIST,
+    OPERATOR_LIST,
     OWN_ENTERPRISE,
     OWNER_NAMES,
     REFRESHED,
@@ -56,13 +56,11 @@ from token_vco import (
 )
 
 ID: Final = LEVELS["enterprise"].owner_id
-OTHER_ID: Final = 9
+OLD_ID: Final = 5
+OWN_MSP: Final = "enterpriseProxy/getEnterpriseProxy"
 MSP_ID: Final = LEVELS["msp"].owner_id
 OTHER_MSP_ID: Final = 17
 OTHER_MSP: Final = "Second Partner"
-ALL: Final[tuple[LevelName, ...]] = ("enterprise", "msp", "operator")
-KNOWN: Final = WantedEnterprise(ENTERPRISE, LOGICAL_ID)
-FIRST_RUN: Final = WantedEnterprise(ENTERPRISE, None)
 UPDATE_EDGE: Final = Right("UPDATE", "EDGE")
 NO_LONGER: Final = timedelta(0)
 
@@ -72,13 +70,15 @@ SECOND: Final = f"the MSP {OTHER_MSP} ({LEVELS['msp'].username})"
 OPERATOR: Final = f"the operator {LEVELS['operator'].username}"
 NONE_SAVED: Final = f"the enterprise {ENTERPRISE}: no token is saved"
 EXPIRED: Final = f"{OWN}: expired on {CREATED.date()}"
+DEAD: Final = "does not work any more"
+UNSEEN: Final = "sees no enterprise of this name"
 LACKS: Final = "lacks UPDATE:EDGE"
 
 
 @final
 class Saved:
-    def __init__(self, *enterprises: FakeVco) -> None:
-        self.vco = TokenVco(*(enterprises or (FakeVco(enterprise_id=ID),)))
+    def __init__(self, enterprise: FakeVco | None = None) -> None:
+        self.vco = TokenVco(enterprise or FakeVco(enterprise_id=ID))
         self.kept = VcoTokens()
         self.tokens: dict[str, Token] = {}
 
@@ -107,9 +107,8 @@ class Saved:
     def add_all(self) -> tuple[Token, Token, Token]:
         return self.add("enterprise"), self.add("msp"), self.add("operator")
 
-    def add_second_msp(self, *, hidden: int | None = None) -> Token:
-        others = set[int]() if hidden is None else {hidden}
-        self.vco.msps[OTHER_MSP_ID] = Msp(OTHER_MSP, others)
+    def add_second_msp(self) -> Token:
+        self.vco.msps[OTHER_MSP_ID] = Msp(OTHER_MSP, set())
         return self.add("msp", owner_id=OTHER_MSP_ID, name=OTHER_MSP)
 
     def _answer(self, request: httpx2.Request) -> httpx2.Response:
@@ -127,21 +126,21 @@ class Saved:
         )
 
     async def choose(
-        self, wanted: WantedEnterprise = KNOWN, trial: Trial | None = None
+        self, name: str = ENTERPRISE, trial: Trial | None = None
     ) -> TokenForRun:
         return await token_for_run(
-            self.kept, wanted, self.connect, trial=trial, now=CREATED
+            self.kept, name, self.connect, trial=trial, now=CREATED
         )
 
     async def refusal(
         self,
-        wanted: WantedEnterprise = KNOWN,
+        name: str = ENTERPRISE,
         trial: Trial | None = None,
         *,
         status: int = REFUSED,
     ) -> str:
         with pytest.raises(CommandEndedError) as ended:
-            _ = await self.choose(wanted, trial)
+            _ = await self.choose(name, trial)
         assert ended.value.status == status
         return str(ended.value)
 
@@ -150,13 +149,6 @@ class Saved:
         """The levels of the tokens that something was sent with."""
         of = {v: t.level for t in self.vco.tokens.values() for v in t.values}
         return {of[one.credential or ""] for one in self.vco.arrived}
-
-
-def two_of_one_name() -> tuple[FakeVco, FakeVco]:
-    return (
-        FakeVco(enterprise_id=ID),
-        FakeVco(enterprise_id=OTHER_ID, enterprise=OTHER_LOGICAL_ID),
-    )
 
 
 def told(chosen: str, *passed: str) -> str:
@@ -305,7 +297,7 @@ async def test_an_expired_token_is_passed_over_without_a_call() -> None:
 async def test_a_token_that_works_no_more_is_passed_over(dead: RpcError) -> None:
     saved = Saved()
     saved.add_all()[0].dead = dead
-    expected = told(PARTNER, f"{OWN}: does not work any more")
+    expected = told(PARTNER, f"{OWN}: {DEAD}")
     assert token_lines(await saved.choose()) == expected
 
 
@@ -315,9 +307,7 @@ async def test_the_operator_is_taken_when_no_msp_has_the_enterprise() -> None:
     _, _ = saved.add("msp"), saved.add("operator")
     saved.vco.msps[MSP_ID].hidden.add(ID)
     choice = await saved.choose()
-    assert token_lines(choice) == told(
-        OPERATOR, EXPIRED, f"{PARTNER}: sees no enterprise of this name"
-    )
+    assert token_lines(choice) == told(OPERATOR, EXPIRED, f"{PARTNER}: {UNSEEN}")
     assert (choice.enterprise_id, choice.rights) == (ID, None)
 
 
@@ -336,84 +326,59 @@ async def test_a_run_that_no_token_can_do_is_refused_with_what_each_lacks(
     )
 
 
-@pytest.mark.parametrize(
-    ("logical_id", "expected_id"), [(LOGICAL_ID, ID), (OTHER_LOGICAL_ID, OTHER_ID)]
-)
-async def test_of_two_msps_that_with_the_enterprise_in_the_state_is_taken(
-    logical_id: UUID, expected_id: int
-) -> None:
-    saved = Saved(*two_of_one_name())
+async def test_the_first_apply_works_with_only_the_token_of_an_msp() -> None:
+    saved = Saved()
     _ = saved.add("msp")
-    _ = saved.add_second_msp(hidden=ID)
-    saved.vco.msps[MSP_ID].hidden.add(OTHER_ID)
-    choice = await saved.choose(WantedEnterprise(ENTERPRISE, logical_id))
-    other = "sees an enterprise of this name, but not the one in the state"
-    assert token_lines(choice) == (
-        told(PARTNER, NONE_SAVED)
-        if expected_id == ID
-        else told(SECOND, NONE_SAVED, f"{PARTNER}: {other}")
+    trial = Tried(DOCS, Store().state)
+    choice = await saved.choose(trial=trial)
+    assert token_lines(choice) == told(PARTNER, NONE_SAVED)
+    assert (choice.enterprise_id, choice.rights, trial.needed) == (ID, None, [])
+
+
+async def test_of_two_msps_that_with_the_enterprise_is_taken() -> None:
+    saved = Saved()
+    _, _ = saved.add("msp"), saved.add_second_msp()
+    saved.vco.msps[MSP_ID].hidden.add(ID)
+    choice = await saved.choose()
+    assert token_lines(choice) == told(SECOND, NONE_SAVED, f"{PARTNER}: {UNSEEN}")
+    assert choice.enterprise_id == ID
+
+
+async def test_a_failure_of_the_first_msp_ends_the_command() -> None:
+    saved = Saved()
+    first, _ = saved.add("msp"), saved.add_second_msp()
+    saved.vco.failing(MSP_LIST, "HTTP error")
+    assert "HTTP 500" in await saved.refusal(status=FAILED)
+    assert {one.credential for one in saved.vco.arrived} == {first.value}
+
+
+async def test_an_enterprise_that_was_built_again_is_found_by_its_newer_token() -> None:
+    saved = Saved()
+    saved.add("enterprise", saved_as=OLD_ID).dead = REVOKED
+    _, _ = saved.add("enterprise"), saved.add("msp")
+    older, newer = (
+        f"the enterprise {ENTERPRISE} (ID {id_}) ({LEVELS['enterprise'].username})"
+        for id_ in (OLD_ID, ID)
     )
-    assert choice.enterprise_id == expected_id
+    assert token_lines(await saved.choose()) == told(newer, f"{older}: {DEAD}")
 
 
-async def test_two_enterprises_of_the_name_are_refused_with_their_ids_on_a_first_run() -> (  # noqa: E501
-    None
-):
-    saved = Saved(*two_of_one_name())
+async def test_an_enterprise_that_was_built_again_is_found_by_its_msp() -> None:
+    saved = Saved()
+    saved.add("enterprise", saved_as=OLD_ID).dead = REVOKED
     _ = saved.add("msp")
-    _ = saved.add_second_msp(hidden=ID)
-    saved.vco.msps[MSP_ID].hidden.add(OTHER_ID)
-    refused = await saved.refusal(FIRST_RUN)
-    assert refused.startswith(
-        f"refused: 2 enterprises have the name {ENTERPRISE}, and nothing tells which"
-        " one is meant:\n"
-        f"  ID {ID}: {PARTNER}\n"
-        f"  ID {OTHER_ID}: {SECOND}\n"
-    )
-    assert "VCO_TOKEN" in refused
-    assert SESSION_RIGHTS not in saved.vco.methods
-
-
-async def test_two_enterprises_of_the_name_in_one_list_are_refused() -> None:
-    saved = Saved(*two_of_one_name())
-    _ = saved.add("operator")
-    refused = await saved.refusal(FIRST_RUN)
-    assert f"  ID {ID}: {OPERATOR}\n  ID {OTHER_ID}: {OPERATOR}\n" in refused
-
-
-async def test_two_saved_enterprises_of_the_name_are_refused_before_any_call() -> None:
-    saved = Saved(*two_of_one_name())
-    _ = saved.add("enterprise")
-    _ = saved.add("enterprise", owner_id=OTHER_ID)
-    refused = await saved.refusal(FIRST_RUN)
-    assert f"  ID {ID}: " in refused
-    assert f"  ID {OTHER_ID}: " in refused
-    assert saved.vco.arrived == []
-    choice = await saved.choose(WantedEnterprise(ENTERPRISE, OTHER_LOGICAL_ID))
-    assert f"(ID {OTHER_ID})" in token_lines(choice)
-
-
-@pytest.mark.parametrize("meant", [ID, OTHER_ID])
-async def test_the_id_of_an_expired_entry_tells_which_enterprise_is_meant(
-    meant: int,
-) -> None:
-    saved = Saved(*two_of_one_name())
-    _ = saved.add("enterprise", owner_id=meant, lifetime=NO_LONGER)
-    _ = saved.add("msp")
-    _ = saved.add_second_msp(hidden=ID)
-    saved.vco.msps[MSP_ID].hidden.add(OTHER_ID)
-    choice = await saved.choose(FIRST_RUN)
-    assert choice.enterprise_id == meant
-    assert choice.chosen.who == (PARTNER if meant == ID else SECOND)
+    choice = await saved.choose()
+    assert token_lines(choice) == told(PARTNER, f"{OWN}: {DEAD}")
+    assert choice.enterprise_id == ID
 
 
 @pytest.mark.parametrize("other", ["enterprise", "MSP", "level"])
 async def test_a_token_of_another_owner_than_its_entry_refuses_the_run(
     other: str,
 ) -> None:
-    saved = Saved(*two_of_one_name())
+    saved = Saved()
     if other == "enterprise":
-        _ = saved.add("enterprise", saved_as=99)
+        _, _ = saved.add("enterprise", saved_as=99), saved.add("msp")
         entry, owner = f"the enterprise {ENTERPRISE} (ID 99)", "enterprise"
         named = f"the enterprise {ENTERPRISE} (ID {ID})"
     elif other == "MSP":
@@ -433,7 +398,7 @@ async def test_a_token_of_another_owner_than_its_entry_refuses_the_run(
         f" vco.example.invalid is one for {named}; save it under its present owner"
         " with:\n  python -m pyvelo.manage token add vco.example.invalid"
     )
-    assert "operator" not in saved.asked
+    assert saved.asked == {"msp" if other == "MSP" else "enterprise"}
 
 
 FAILURES: Final[Mapping[str, tuple[Callable[[TokenVco, str], None], str]]] = {
@@ -472,39 +437,38 @@ async def test_a_failure_while_the_operator_is_tried_ends_the_command() -> None:
     assert "HTTP 500" in await saved.refusal(status=FAILED)
 
 
-async def test_a_timeout_of_a_trial_ends_the_command() -> None:
-    saved = Saved()
-    _ = saved.add("enterprise", lacks=frozenset({UPDATE_EDGE}))
+async def test_a_trial_that_cannot_read_leaves_the_failure_to_the_run(
+    tmp_path: Path,
+) -> None:
+    saved, fake, state = await saved_and_applied(tmp_path)
+    _ = saved.add("enterprise", lacks={UPDATE_EDGE})
     _ = saved.add("msp")
-
-    async def trial(client: VcoClientProtocol) -> frozenset[Right]:
-        saved.vco.enterprises[ID].lose_next(PROFILES)
-        _ = await client.enterprise.get_enterprise_configurations()
-        return frozenset()
-
-    assert await saved.refusal(trial=trial, status=FAILED) == (
-        "vco.example.invalid did not answer in time"
-    )
+    fake.lose_next(PROFILES)
+    trial = Tried(SPOKE_1_RENAMED, state)
+    assert token_lines(await saved.choose(trial=trial)) == told(OWN)
+    assert trial.needed == [frozenset()]
     assert saved.asked == {"enterprise"}
 
 
-@pytest.mark.parametrize("level", ALL)
+@pytest.mark.parametrize(
+    ("level", "expected", "calls"),
+    [
+        ("enterprise", told(OWN), [OWN_ENTERPRISE]),
+        ("msp", told(PARTNER, EXPIRED), [OWN_MSP, MSP_LIST]),
+        ("operator", told(OPERATOR, EXPIRED), [OPERATOR_LIST]),
+    ],
+)
 async def test_the_only_token_is_taken_without_comparing_rights(
-    level: LevelName,
+    level: LevelName, expected: str, calls: list[str]
 ) -> None:
     saved = Saved()
-    token = saved.add(level)
-    token.rights = frozenset({Right("READ", "ENTERPRISE")})
     if level != "enterprise":
         _ = saved.add("enterprise", lifetime=NO_LONGER)
-
-    async def trial(_client: VcoClientProtocol) -> frozenset[Right]:
-        raise AssertionError("tried")
-
+    saved.add(level).rights = frozenset({Right("READ", "ENTERPRISE")})
+    trial = Tried(DOCS, Store().state)
     choice = await saved.choose(trial=trial)
-    assert (choice.chosen.level.word, choice.rights) == (level, None)
-    assert {SESSION_RIGHTS, PROFILES}.isdisjoint(saved.vco.methods)
-    assert len(saved.vco.arrived) <= 2
+    assert (token_lines(choice), choice.rights) == (expected, None)
+    assert (saved.vco.methods, trial.needed) == (calls, [])
 
 
 async def test_the_only_token_is_refused_when_it_does_not_see_the_enterprise() -> None:
@@ -535,7 +499,7 @@ async def test_a_renamed_enterprise_is_refused_with_the_name_that_was_looked_for
 ):
     saved = Saved()
     _ = saved.add("enterprise")
-    refused = await saved.refusal(WantedEnterprise("New name", LOGICAL_ID))
+    refused = await saved.refusal("New name")
     assert "in the enterprise New name:\n" in refused
     assert "the enterprise New name: no token is saved" in refused
     assert "token renew" in refused
@@ -544,7 +508,7 @@ async def test_a_renamed_enterprise_is_refused_with_the_name_that_was_looked_for
 async def test_the_new_name_of_a_renamed_enterprise_is_told() -> None:
     saved = Saved()
     _ = saved.add("enterprise", name="Old name")
-    refused = await saved.refusal(WantedEnterprise("Old name", LOGICAL_ID))
+    refused = await saved.refusal("Old name")
     assert f"the VCO names it {ENTERPRISE} now" in refused
     assert "token renew" in refused
 
@@ -553,12 +517,11 @@ async def test_a_trial_saves_nothing(tmp_path: Path) -> None:
     saved, fake, state = await saved_and_applied(tmp_path)
     _ = saved.add("enterprise", lacks=frozenset({UPDATE_EDGE}))
     _ = saved.add("msp")
-    before, sent = state.contents(), len(writes(fake))
+    sent = len(writes(fake))
     trial = Tried(SPOKE_1_RENAMED, state)
     _ = await saved.choose(trial=trial)
     assert trial.needed == [{UPDATE_EDGE}]
-    assert trial.state is state
-    assert state.contents() == before
+    assert state == stored(tmp_path / "state")
     assert len(writes(fake)) == sent
 
 
