@@ -20,6 +20,7 @@ from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
+from pyvelo.manage.local_vlan_waits import waiting_changes
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import ResourceKey, Wanted
 from pyvelo.manage.operations import needs
@@ -232,6 +233,8 @@ def schedule(
     inputs = schedule_inputs(plan, defaulted)
     comparisons, wanted = inputs.comparisons, inputs.wanted
     kept = kept_with_target(comparisons, wanted, observed)
+    for key, holds in waiting_changes(comparisons, wanted, observed).items():
+        kept.setdefault(key, []).extend(holds)
     inputs = inputs._replace(kept=kept)
 
     def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:

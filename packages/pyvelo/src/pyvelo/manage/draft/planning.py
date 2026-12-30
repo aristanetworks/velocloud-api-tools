@@ -269,9 +269,10 @@ def _why_held(hold: Hold) -> str:
             f"{setting} cannot be changed while {_setting(hold.resource, hold.field)},"
             f" which is saved with it, cannot be read: {hold.change.reason}"
         )
-    other, entry = hold.kept_with
+    other, entry, waits_for = hold.kept_with
+    done, vlan = ("removed", entry[-1]) if waits_for is None else ("changed", waits_for)
     return (
-        f"{setting} cannot be removed while {label_of(other)} keeps VLAN {entry[-1]}:"
+        f"{setting} cannot be {done} while {label_of(other)} keeps VLAN {vlan}:"
         f" its {_setting(other, hold.field)} cannot be read: {hold.change.reason}"
     )
 

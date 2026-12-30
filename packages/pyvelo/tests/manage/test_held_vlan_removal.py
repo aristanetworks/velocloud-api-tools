@@ -3,16 +3,21 @@ from typing import Final
 
 import pytest
 from execute_helpers import (
-    configuration_named,
     converged,
-    device_settings_row,
     make_cloud_security_unreadable,
     run,
     u1_applied,
     writes,
 )
 from fake_vco import FakeVco
-from pyvelo.core.json import ABSENT, Json
+from held_vlan_helpers import (
+    HELD_WITH,
+    SPOKE_3_FILE,
+    add_spoke_3,
+    make_readable,
+    remove_guest,
+)
+from pyvelo.core.json import ABSENT
 from pyvelo.manage.compare import FieldChange, FieldOutcome
 from pyvelo.manage.draft.planning import draft_plan
 from pyvelo.manage.flatten import Flat
@@ -47,17 +52,7 @@ from vlan_override_helpers import (
     stated,
 )
 
-HELD_WITH: Final = (
-    'segments["Global Segment"].cloud_security:'
-    " cloud security: no service with logicalId None"
-)
-SPOKE_3_FILE: Final = "edges/ut1-spoke-3.yaml"
 TRUNK: Final = "[corp, guest, voice]"
-
-
-def make_readable(fake: FakeVco, provider: Json) -> None:
-    settings = device_settings_row(fake, configuration_named(fake, SPOKE.name))
-    settings["data"]["segments"][0]["css"]["provider"] = provider
 
 
 def kept(edge: ResourceKey, setting: str) -> str:
@@ -72,11 +67,6 @@ def stuck(edge: ResourceKey, setting: str) -> str:
         f"{edge.label}: stuck: the files remove {setting}, which is kept until"
         " Profile ut1-spoke can be written\n"
     )
-
-
-def remove_guest(files: Path) -> None:
-    remove_guest_vlan(files)
-    remove_guest_addresses(files, *SPOKE_EDGE_FILES)
 
 
 def assert_address_kept(fake: FakeVco, state: Path, prefix: int = 24) -> None:
@@ -188,11 +178,6 @@ async def test_renaming_a_vlan_that_the_profile_keeps_is_still_refused(
     refused = (await run(fake, load(files), state)).refused or ""
     assert "vlans names visitors, which Profile ut1-spoke vlans lacks" in refused
     assert writes(fake, since) == []
-
-
-def add_spoke_3(files: Path) -> None:
-    text = (files / SPOKE_2_FILE).read_text()
-    write(files, SPOKE_3_FILE, text.replace("spoke-2", "spoke-3"))
 
 
 def unaddressed(file: str, profile: str = SPOKE.name) -> str:

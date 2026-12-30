@@ -1,4 +1,4 @@
-"""Edges that would be written with no address for a VLAN their profile keeps.
+"""Edges that cannot be written while their profile keeps a VLAN the files give up.
 
 kept VLAN = a profile VLAN that the files remove and the run leaves in place. The VCO
 refuses an edge's settings while a VLAN with an address per edge has none on a port.
@@ -9,9 +9,18 @@ from collections.abc import Iterator
 from pyvelo.manage.bindings.switched_rows import profile_vlan_ports
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import entry_of, render_path
+from pyvelo.manage.local_vlan_waits import (
+    by_vlan_id,
+    kept_vlans,
+    local_vlans_waiting,
+)
 from pyvelo.manage.markers import map_keys
 from pyvelo.manage.model import Edge, Profile, ResourceKey
-from pyvelo.manage.model.edge_overrides import VLAN_ADDRESSES, VLAN_OVERRIDES
+from pyvelo.manage.model.edge_overrides import (
+    LOCAL_VLANS,
+    VLAN_ADDRESSES,
+    VLAN_OVERRIDES,
+)
 from pyvelo.manage.model.vlan import PerEdge
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.schedule_cascade import held_removals
@@ -38,7 +47,7 @@ def _addressed(run: ProposedRun, edge: ResourceKey, profile: str) -> set[str]:
 
 
 def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
-    """Each kept VLAN on a port of an edge that the run writes without an address."""
+    """Each kept VLAN that an edge has no address for or that a new edge needs."""
     comparisons = {found.key: found for found in run.plan.resources}
     wanted = dict(run.documents.resources())
     for name, edge in run.documents.edges.items():
@@ -46,6 +55,16 @@ def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
         profile, stored = comparisons.get(on), run.seen.get(on)
         if profile is None or stored is None or not isinstance(stored.value, Profile):
             continue
+        if key not in run.seen:
+            gives_up = kept_vlans(profile, wanted, run.seen)
+            for vlan, why in local_vlans_waiting(edge, gives_up, by_vlan_id(gives_up)):
+                yield Problem(
+                    run.documents.files.get(key),
+                    render_path((*LOCAL_VLANS, vlan)),
+                    f"profile {edge.profile} keeps VLAN {why.vlan}, whose"
+                    f" {why.vlan.change} is held, and this edge is new; make the"
+                    " profile readable first",
+                )
         kept = held_removals(profile, wanted, run.seen, ("vlans",))
         written = run.after.moves(name) or run.after.changes_in(key, "deviceSettings")
         if not kept or not written:
