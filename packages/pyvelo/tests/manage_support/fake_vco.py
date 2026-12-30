@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -46,6 +47,8 @@ ENABLE_HUB: Final = "edge/enableEdgeForEdgeHub"
 ENABLE_BACKHAUL: Final = "edge/enableEdgeForBackHaul"
 DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
+SECRET: Final = re.compile(r'("(?:md5Password|passphrase)": ?")(?=[^"])')
+ENCRYPTED: Final = re.compile(r"\{ENCRYPTED\}\d+:")
 PENDING: Final = {"activationState": "PENDING", "edgeState": "NEVER_ACTIVATED"}
 
 
@@ -66,6 +69,7 @@ class FakeVco:
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
         self._unchanged: set[str] = set()
+        self.encrypts_secrets = False
         self._before: dict[str, Callable[[], None]] = {}
         self._edits: dict[str, tuple[str, Callable[[Row], None]]] = {}
         self.after: dict[str, Callable[[dict[str, Json], Json], None]] = {}
@@ -104,10 +108,22 @@ class FakeVco:
         self._unchanged.add(method)
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        answer = self._answered(request)
+        return self._encrypted(answer) if self.encrypts_secrets else answer
+
+    def _encrypted(self, answer: httpx2.Response) -> httpx2.Response:
+        mark = f"{{ENCRYPTED}}{len(self.calls)}:"
+        text = SECRET.sub(lambda key: key[0] + mark, answer.text)
+        return httpx2.Response(answer.status_code, text=text)
+
+    def _answered(self, request: httpx2.Request) -> httpx2.Response:
         body = as_object(json.loads(request.content))
         method = str(body["method"])
         params = as_object(body.get("params"))
         self.calls.append((method, params))
+        if self.encrypts_secrets:
+            request = _decrypted(request)
+            params = as_object(as_object(json.loads(request.content)).get("params"))
         if len(self.calls) > CALL_CAP:
             raise AssertionError(f"more than {CALL_CAP} calls")
         if (edit := self._before.pop(method, None)) is not None:
@@ -207,6 +223,11 @@ class FakeVco:
             if recent:
                 row["recentLinks"] = copy_json(held.get("recentLinks", []))
         return answer
+
+
+def _decrypted(request: httpx2.Request) -> httpx2.Request:
+    content = ENCRYPTED.sub("", request.content.decode())
+    return httpx2.Request(request.method, request.url, content=content)
 
 
 def _edited(

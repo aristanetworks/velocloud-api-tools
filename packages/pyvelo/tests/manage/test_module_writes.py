@@ -6,14 +6,17 @@ import pytest
 from fill_helpers import fill
 from lab_stages import (
     ROOTS,
+    SPOKE_EDGES_STAGE,
     WRITE_CHECKS,
     Stage,
     snapshot,
 )
 from put_context import desired_at, held_skips, resources_at, wire_of
 from put_frames_lan import ignored_blocks_deleted
+from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.bindings.module_writes import (
     CREATION_PUTS,
+    module_changed,
     module_payload,
     put_creation,
     put_source,
@@ -27,8 +30,9 @@ from pyvelo.manage.bindings.puts import (
 from pyvelo.manage.bindings.resources_ops import CREATION_WRITES
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.read import Observation, read_snapshot
-from pyvelo.manage.snapshot import EDGE_MODULES_IF_PRESENT
+from pyvelo.manage.snapshot import EDGE_MODULES_IF_PRESENT, Snapshot
 from pyvelo.wire.fills import blocks_added
+from schedule_helpers import SPOKE
 
 FIELDS: Final = {
     kind: {
@@ -121,3 +125,39 @@ def test_module_payload_sends_refs_as_an_object() -> None:
     module = wire.modules["firewall"]
     found = module_payload(wire, "firewall")
     assert found == (module["id"], module["data"], module.get("refs") or {})
+
+
+def with_secret(part: str, secret: str, *, beside: str = "the same") -> Snapshot:
+    read = snapshot(SPOKE_EDGES_STAGE)
+    wire = read.profiles[SPOKE.name]
+    module = wire.modules["deviceSettings"]
+    held = {**as_object(module[part]), "added": [{"secret": secret, "beside": beside}]}
+    modules = {**wire.modules, "deviceSettings": {**module, part: held}}
+    changed = dataclasses.replace(wire, modules=modules)
+    return dataclasses.replace(read, profiles={SPOKE.name: changed})
+
+
+def settings_changed(before: Snapshot, after: Snapshot) -> bool:
+    return module_changed(before, after, SPOKE, "deviceSettings")
+
+
+@pytest.mark.parametrize("part", ["data", "refs"])
+def test_a_secret_encrypted_anew_is_no_change(part: str) -> None:
+    first, second = (with_secret(part, f"{{ENCRYPTED}}{n}") for n in "12")
+    assert not settings_changed(first, second)
+
+
+@pytest.mark.parametrize("part", ["data", "refs"])
+def test_a_change_beside_an_encrypted_secret_is_a_change(part: str) -> None:
+    first = with_secret(part, "{ENCRYPTED}1")
+    second = with_secret(part, "{ENCRYPTED}2", beside="another")
+    assert settings_changed(first, second)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"), [("one", "two"), ("one", "{ENCRYPTED}1"), ("{ENCRYPTED}1", "")]
+)
+def test_a_secret_that_is_not_encrypted_in_both_reads_is_compared(
+    before: str, after: str
+) -> None:
+    assert settings_changed(with_secret("data", before), with_secret("data", after))

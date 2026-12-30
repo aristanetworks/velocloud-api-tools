@@ -52,6 +52,9 @@ _REBUILT_FROM: Final[tuple[tuple[str, ...], ...]] = (
 )
 """The ``deviceSettings`` settings the VCO makes ref rows from, when they are set."""
 
+_ENCRYPTED: Final = "{ENCRYPTED}"
+"""How a secret begins for a user who may not see it, encrypted anew at each read."""
+
 
 def _puts(
     wire: ConfiguredWire,
@@ -183,6 +186,24 @@ def stored_module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:
     return wire.modules.get(source)
 
 
+def _without_ciphertexts(value: Json) -> Json:
+    """A copy of *value* that has only the mark of each encrypted secret."""
+    if is_dict(value):
+        return {key: _without_ciphertexts(item) for key, item in value.items()}
+    if is_list(value):
+        return [_without_ciphertexts(item) for item in value]
+    if isinstance(value, str) and value.startswith(_ENCRYPTED):
+        return _ENCRYPTED
+    return value
+
+
+def _same_in_both_reads(was: Json, now: Json) -> bool:
+    """Whether two reads show the same, whatever each has for an encrypted secret."""
+    return same_json(was, now) or same_json(
+        _without_ciphertexts(was), _without_ciphertexts(now)
+    )
+
+
 def module_changed(
     before: Snapshot,
     after: Snapshot,
@@ -191,11 +212,14 @@ def module_changed(
     *,
     refs: bool = True,
 ) -> bool:
-    """Whether *key*'s module *source*, read in both, differs in data, or in *refs*."""
+    """Whether *key*'s module *source*, read in both, differs in data, or in *refs*.
+
+    Two encrypted secrets count as the same: nothing tells whether one was changed.
+    """
     was, now = (stored_module(read, key, source) for read in (before, after))
     if not is_dict(was) or not is_dict(now):
         return False
     return not (
-        same_json(was.get("data"), now.get("data"))
-        and (not refs or same_json(was.get("refs"), now.get("refs")))
+        _same_in_both_reads(was.get("data"), now.get("data"))
+        and (not refs or _same_in_both_reads(was.get("refs"), now.get("refs")))
     )

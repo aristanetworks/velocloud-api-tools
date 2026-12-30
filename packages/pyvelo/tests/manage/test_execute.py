@@ -15,6 +15,7 @@ from execute_helpers import (
 )
 from fake_vco import CLONE, PROVISION, UPDATE, FakeVco
 from fake_vco_seed import LICENCE
+from json_strings import strings
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE
 from manage_segment_helpers import unreadable_default_rule
@@ -30,6 +31,7 @@ from pyvelo.manage.model import Profile
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.operations.create import CreateProfile, ProvisionEdge
+from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import state_after, with_changes
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Write
@@ -77,6 +79,10 @@ def rename_first_rule(row: dict[str, Any]) -> None:
     row["data"]["segments"][0]["rules"][0]["name"] = "renamed"
 
 
+def encrypted(value: Json) -> list[str]:
+    return [text for text in strings(value) if text.startswith("{ENCRYPTED}")]
+
+
 def stored_lease(fake: FakeVco, row: int, vlan: str) -> int:
     networks = fake.store.rows[row]["data"]["lan"]["networks"]
     return next(n["dhcp"]["leaseTimeSeconds"] for n in networks if n["name"] == vlan)
@@ -108,6 +114,26 @@ async def test_a_module_changed_since_it_was_read_stops_the_run() -> None:
     assert done.stop is not None
     assert (done.stop.step, done.stop.reason) == (1, CHANGED)
     assert UPDATE not in methods(fake)
+
+
+async def test_a_write_sends_newly_encrypted_secrets_as_last_read() -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, _ = await applied(docs)
+    fake.encrypts_secrets = True
+    context = await context_for(fake, docs, store)
+    read: list[Snapshot] = []
+    reread = context.reread
+
+    async def recorded() -> Snapshot:
+        read.append(await reread())
+        return read[-1]
+
+    context.reread = recorded
+    done = await execute(steps_of(context, docs), context, store)
+    assert (done.sent, done.stop) == (1, None)
+    (sent,) = (params for method, params in fake.calls if method == UPDATE)
+    fetched = read[0].profiles["ut1-spoke"].modules["deviceSettings"]
+    assert encrypted(sent) == encrypted(fetched) != []
 
 
 async def test_an_outside_edit_to_a_later_write_stops_at_that_write() -> None:
