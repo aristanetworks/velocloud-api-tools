@@ -1,4 +1,3 @@
-import errno
 import os
 import pwd
 import stat
@@ -24,6 +23,7 @@ from pyvelo.manage.tokens.saved.file import (
     tokens_path,
 )
 from state_helpers import LIMIT, needs_permissions, started
+from token_command_helpers import cannot_save, folders_fail
 
 SECRET: Final = "invented-token-value"
 HOST: Final = "vco.example.net"
@@ -381,11 +381,8 @@ def test_a_full_disk_leaves_the_old_file_whole(
     save(path)
     before = path.read_bytes()
 
-    def full(_descriptor: int) -> None:
-        raise OSError(errno.ENOSPC, "No space left on device")
-
     with changing_tokens(path) as opened:
-        monkeypatch.setattr(os, "fsync", full)
+        monkeypatch.setattr(os, "fsync", cannot_save)
         with pytest.raises(TokenFileError, match="No space left on device"):
             opened.save(TokenFile())
         assert opened.tokens == SAVED
@@ -397,13 +394,6 @@ def test_a_replaced_file_that_may_not_last_is_reported_and_kept(
     path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     save(path, TokenFile())
-    sync = os.fsync
-
-    def folders_fail(descriptor: int) -> None:
-        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
-            raise OSError(errno.EIO, "Input/output error")
-        sync(descriptor)
-
     with changing_tokens(path) as opened:
         monkeypatch.setattr(os, "fsync", folders_fail)
         with pytest.raises(TokenFileError, match=r"replaced.*power loss"):

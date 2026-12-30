@@ -16,7 +16,7 @@ from pyvelo.manage.adopt import adopt
 from pyvelo.manage.command_line import PROGRAM, CommandParser
 from pyvelo.manage.compliance import observed_compliance, render_compliance
 from pyvelo.manage.drift_report import drift_lines, role_lines, unread_lines
-from pyvelo.manage.exit_codes import HELD, NOT_DONE, REFUSED
+from pyvelo.manage.exit_codes import FAILED, HELD, NOT_DONE, REFUSED
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.high_availability_report import (
     changed_high_availability,
@@ -157,7 +157,7 @@ def _print_observed(
         snapshot = asyncio.run(_observe(documents, client))
     except (ObserveError, VcoCredentialsError) as error:
         sys.stderr.write(f"{error}\n")
-        return 1
+        return FAILED
     observations = read_snapshot(snapshot)
     sys.stdout.write(render_observations(observations))
     compliance = observed_compliance(snapshot, documents)
@@ -167,7 +167,7 @@ def _print_observed(
 
 def _reported(report: RunReport | None, *, show_defaults: bool = False) -> int:
     if report is None:
-        return 1
+        return FAILED
     sys.stdout.write(render_report(report, show_defaults=show_defaults))
     if report.ok:
         return 0
@@ -211,7 +211,7 @@ def _settled[T](
     except WriteRefused as refused:
         sys.stdout.write(f"refused: {refused}\n")
         return REFUSED
-    return 1 if result is None else result
+    return FAILED if result is None else result
 
 
 def _rollback(
@@ -272,7 +272,7 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
         read_only=True,
     )
     if planned is None:
-        return 1
+        return FAILED
     lines = [*drift_lines(planned.plan, planned.guarded, documents.files)]
     seen = {} if planned.snapshot is None else read_snapshot(planned.snapshot)
     files = documents.files
@@ -333,7 +333,7 @@ def main(
         documents = check(load_documents(args.directory))
     except DocumentError as error:
         sys.stderr.write(f"{error}\n")
-        return 1
+        return FAILED
     commands: Mapping[str, Callable[[], int]] = {
         "observe": lambda: _print_observed(
             documents, client, show_defaults=args.show_defaults

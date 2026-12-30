@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import traceback
+import warnings
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
@@ -318,6 +319,14 @@ def interrupt() -> None:
     os.kill(os.getpid(), signal.SIGINT)
 
 
+def stopped_at_the_prompt() -> None:
+    raise KeyboardInterrupt
+
+
+def cannot_hide() -> None:
+    warnings.warn("cannot hide it", getpass.GetPassWarning, stacklevel=2)
+
+
 def one_of_two_saved(commands: Commands, new: Token, old: Token, named: str) -> str:
     return (
         f"{commands.path} has one of these two tokens, and which one is not known:\n"
@@ -403,16 +412,18 @@ def cannot_save(_descriptor: int) -> None:
     raise OSError(errno.ENOSPC, "No space left on device")
 
 
+_SYNC: Final = os.fsync
+
+
+def folders_fail(descriptor: int) -> None:
+    if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+        raise OSError(errno.EIO, "Input/output error")
+    _SYNC(descriptor)
+
+
 def folders_cannot_be_synced(
     commands: Commands, monkeypatch: pytest.MonkeyPatch, *, at: str = OPERATOR_READ
 ) -> None:
-    sync = os.fsync
-
-    def folders_fail(descriptor: int) -> None:
-        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
-            raise OSError(errno.EIO, "Input/output error")
-        sync(descriptor)
-
     commands.at[at] = lambda: monkeypatch.setattr(os, "fsync", folders_fail)
 
 

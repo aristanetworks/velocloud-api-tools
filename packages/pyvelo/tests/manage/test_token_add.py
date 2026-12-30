@@ -1,8 +1,6 @@
-import getpass
 import os
 import signal
 import stat
-import warnings
 from datetime import timedelta
 from typing import Final
 from uuid import UUID
@@ -31,6 +29,7 @@ from token_command_helpers import (
     WHOSE_ID,
     WRONG_ID,
     Commands,
+    cannot_hide,
     cannot_save,
     edit_by_hand,
     fail_second_operator_read,
@@ -41,6 +40,7 @@ from token_command_helpers import (
     old_was_dead,
     one_of_two_saved,
     signers_of_revokes,
+    stopped_at_the_prompt,
     stopped_in_the_save,
     write_by_hand,
 )
@@ -182,9 +182,6 @@ def test_blanks_alone_are_an_empty_token(commands: Commands, *, piped: bool) -> 
 
 def test_add_asks_without_showing_the_token(commands: Commands) -> None:
     token = commands.vco.add_token("operator")
-
-    def cannot_hide() -> None:
-        warnings.warn("cannot hide it", getpass.GetPassWarning, stacklevel=2)
 
     commands.at_prompt = cannot_hide
     assert commands.add(token.value) == (
@@ -470,10 +467,7 @@ def test_add_to_a_host_that_cannot_be_reached_saves_nothing(
 
 
 def test_ctrl_c_at_the_prompt_of_add_saves_nothing(commands: Commands) -> None:
-    def stopped() -> None:
-        raise KeyboardInterrupt
-
-    commands.at_prompt = stopped
+    commands.at_prompt = stopped_at_the_prompt
     assert commands.add("") == (130, "", "stopped: nothing was saved\n")
     assert commands.vco.arrived == []
 

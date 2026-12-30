@@ -1,6 +1,5 @@
 """How a token command ends: what it did, told in lines, and its exit status."""
 
-import asyncio
 import signal
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
@@ -8,7 +7,7 @@ from pathlib import Path
 from typing import Final, NamedTuple
 
 from pyvelo.manage.ending_signals import ending_like_ctrl_c
-from pyvelo.manage.exit_codes import NOT_DONE, STOPPED
+from pyvelo.manage.exit_codes import FAILED, NOT_DONE, STOPPED
 from pyvelo.manage.tokens.messages import (
     VCO_FAILURES,
     CommandEndedError,
@@ -19,6 +18,7 @@ from pyvelo.manage.tokens.messages import (
     told,
 )
 from pyvelo.manage.tokens.saved.file import SavedToken, TokenFileError
+from pyvelo.manage.tokens.vco.calls import ended_in_order
 from pyvelo.manage.tokens.vco.login import LoginRefused
 
 
@@ -117,13 +117,12 @@ def carried_out(
 ) -> int:
     """Do *work*, which keeps *progress*, and tell how it ended; the exit status.
 
-    With *only_notes* nothing is told on standard output. An error that no command
-    foresees is raised, after what there is to tell.
+    With *only_notes*, on standard error. An unforeseen error is raised after that.
     """
     with ending_like_ctrl_c() as came:
         try:
             end = ended(work, progress)
-            tell = note if only_notes or end.status == 1 else conclude
+            tell = note if only_notes or end.status == FAILED else conclude
             if end.text:
                 tell(end.text)
         except KeyboardInterrupt:
@@ -149,17 +148,17 @@ def ended(work: Callable[[], None], progress: Progress) -> End:
     try:
         work()
         status = progress.status
-    except CommandEndedError as ended:
-        status, lines = ended.status, [str(ended)]
+    except CommandEndedError as error:
+        status, lines = error.status, [str(error)]
     except (LoginRefused, TokenFileError) as error:
-        ended = refusal(str(error))
-        status, lines = ended.status, [str(ended)]
+        refused = refusal(str(error))
+        status, lines = refused.status, [str(refused)]
     except VCO_FAILURES as error:
-        status, lines = 1, [told(error)]
+        status, lines = FAILED, [told(error)]
     if progress.something_left:
         status = NOT_DONE
     lines += progress.lines()
-    if status == 1 and progress.result is None and progress.unsaved is not None:
+    if status == FAILED and progress.result is None and progress.unsaved is not None:
         lines.append(progress.unsaved)
     return End(status, "".join(f"{line}\n" for line in lines))
 
@@ -172,12 +171,4 @@ async def telling_when_stopped[T](
     work: Coroutine[object, object, T], waiting: str
 ) -> T:
     """The result of *work*; on Ctrl-C, say at once what its end is *waiting* for."""
-    task = asyncio.create_task(work)
-    try:
-        _ = await asyncio.wait({task})
-    except asyncio.CancelledError:
-        note(f"stopping: {waiting}\n")
-        _ = task.cancel()
-        _ = await asyncio.gather(task, return_exceptions=True)
-        raise
-    return task.result()
+    return await ended_in_order(work, stopping=lambda: note(f"stopping: {waiting}\n"))

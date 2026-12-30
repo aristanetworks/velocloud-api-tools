@@ -59,6 +59,12 @@ async def _revoked(
     return Revocation()
 
 
+async def revoked_own(sender: Sender, level: Level, token_id: int) -> Revocation:
+    """Let the token of *sender* revoke itself; the VCO has told *sender* its ID."""
+    # The VCO has accepted the token, so only its death since then is one.
+    return await _revoked(sender, level, token_id, is_over=is_dead_token)
+
+
 type Revoking = Coroutine[object, object, Revocation]
 """A revoke that is sent once this is awaited."""
 
@@ -73,9 +79,9 @@ async def revoked_by_itself(
 ) -> Revocation:
     """Ask the VCO which token a saved one of *level* is, and let it revoke itself.
 
-    Its saved ID is not used: it can be wrong, or that of another token after the VCO
-    was installed again. *carry_out* awaits the revoke, once the VCO has told the ID.
+    *carry_out* awaits the revoke, once the VCO has told the ID.
     """
+    # The saved ID can be wrong, or another token's once the VCO is installed again.
     try:
         async with signed_in(
             host, token.token, verify=verify, read_only=False
@@ -84,8 +90,7 @@ async def revoked_by_itself(
                 own = await sender.details()
             except VCO_FAILURES as error:
                 return _unsent(error)
-            # The VCO has accepted the token, so only its death since then is one.
-            revoking = _revoked(sender, level, own.token_id, is_over=is_dead_token)
+            revoking = revoked_own(sender, level, own.token_id)
             return await (revoking if carry_out is None else carry_out(revoking))
     except VcoCredentialsError as error:
         return _unsent(error)
@@ -116,7 +121,15 @@ async def end_old(
     verify: CertificateCheck,
 ) -> None:
     """Let the token that was replaced revoke itself; *progress* keeps how that went."""
-    revocation = await revoked_by_itself(host, level, old, verify=verify)
+    keep_end_of_old(
+        await revoked_by_itself(host, level, old, verify=verify), old, progress
+    )
+
+
+def keep_end_of_old(
+    revocation: Revocation, old: SavedToken, progress: Progress
+) -> None:
+    """Keep in *progress* how the *revocation* of the *old* token went."""
     progress.not_revoked = revocation.failure
     if revocation.failure is None:
         progress.replaced = None

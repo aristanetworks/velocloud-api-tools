@@ -28,8 +28,7 @@ def vco_host(text: str) -> str:
 def client_host(text: str, *, variable: str) -> str:
     """*text*, which *variable* has, as the tokens file names that VCO.
 
-    What `VcoClient` can use as a host is accepted, such as one with a slash at its end.
-    Raises `CommandEndedError` for any other.
+    Refuses what `VcoClient` cannot use as a host; a slash at its end is no reason.
     """
     name = _name_in(text, variable)
     if "://" in text or httpx2.URL(f"https://{text}").raw_path != b"/":

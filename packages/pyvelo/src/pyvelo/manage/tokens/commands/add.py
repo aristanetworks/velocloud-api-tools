@@ -15,7 +15,7 @@ from pyvelo.manage.tokens.endings import (
     telling_when_stopped,
 )
 from pyvelo.manage.tokens.messages import refusal
-from pyvelo.manage.tokens.opening import opened
+from pyvelo.manage.tokens.opening import looked_up
 from pyvelo.manage.tokens.saved.file import changing_tokens
 from pyvelo.manage.tokens.saved.saving import (
     Place,
@@ -60,15 +60,15 @@ def add_token(order: AddOrder) -> int:
 
 
 def _ask_and_keep(order: AddOrder, progress: Progress) -> None:
-    host, path, certificate, _ = opened(order.host, trust=order.trust)
+    host, path, certificate = looked_up(order.host).opened(trust=order.trust)
     token = asked_secret(API_TOKEN, piped=order.token_stdin)
-    _refuse_unsendable(token)
+    _refuse_incomplete(token)
     with changing_tokens(path, waiting=tell_waiting) as file:
         place = Place(file, host, certificate)
         asyncio.run(_add(token, place, progress, replace=order.replace))
 
 
-def _refuse_unsendable(token: SecretStr) -> None:
+def _refuse_incomplete(token: SecretStr) -> None:
     # The client would take a first word for the scheme, and send the text as it is.
     if len(token.get_secret_value().split()) > 1:
         raise refusal(_INCOMPLETE)
@@ -96,8 +96,8 @@ async def _add(
             else "the token is not saved; it still works"
         )
         progress.old = old
-        result = f"saved a {described(host, level, entry)}"
-        save_token(place, level, entry, progress, result=result)
+        result = f"saved a {described(host, level, entry.token)}"
+        save_token(place, entry, progress, result=result)
         if old is not None:
             await telling_when_stopped(
                 seen_through(end_old(host, level, old, progress, verify=verify)),

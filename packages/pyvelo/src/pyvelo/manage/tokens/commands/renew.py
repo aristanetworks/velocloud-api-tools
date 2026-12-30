@@ -16,8 +16,8 @@ from pyvelo.client.exceptions import (
     VcoOperationError,
     is_dead_token,
 )
-from pyvelo.manage.exit_codes import NOT_DONE
-from pyvelo.manage.tokens.certificate import checking
+from pyvelo.manage.exit_codes import FAILED, NOT_DONE, REFUSED
+from pyvelo.manage.tokens.certificate import accepted_certificate, checking
 from pyvelo.manage.tokens.endings import (
     Progress,
     carried_out,
@@ -26,6 +26,7 @@ from pyvelo.manage.tokens.endings import (
 )
 from pyvelo.manage.tokens.hosts import client_host
 from pyvelo.manage.tokens.messages import (
+    CommandEndedError,
     conclude,
     note,
     printable,
@@ -33,23 +34,27 @@ from pyvelo.manage.tokens.messages import (
     to_copy,
     told,
 )
-from pyvelo.manage.tokens.opening import opened
+from pyvelo.manage.tokens.opening import looked_up
 from pyvelo.manage.tokens.saved.choice import (
     ChosenToken,
     SavedTokenOrder,
     chosen_place,
-    level_word,
     saved_tokens,
     tokens_of_every_host,
 )
 from pyvelo.manage.tokens.saved.file import (
-    SavedToken,
     VcoTokens,
     changing_tokens,
     read_tokens,
     tokens_path,
 )
-from pyvelo.manage.tokens.saved.saving import Place, described, save_token, tell_waiting
+from pyvelo.manage.tokens.saved.saving import (
+    Place,
+    described,
+    save_token,
+    still_saved,
+    tell_waiting,
+)
 from pyvelo.manage.tokens.vco.calls import signed_in
 from pyvelo.manage.tokens.vco.identity import (
     asked_owner,
@@ -58,6 +63,7 @@ from pyvelo.manage.tokens.vco.identity import (
     same_token,
 )
 from pyvelo.manage.tokens.vco.levels import (
+    Entry,
     Level,
     OperatorLevel,
     OwnedLevel,
@@ -136,12 +142,11 @@ def _renewed(
     progress: CreationProgress,
     *,
     check: Callable[[Level, str], None],
-    hand_over: Callable[[Level, SavedToken], None],
+    hand_over: Callable[[Entry], None],
 ) -> None:
     """Make a new token with *old*, *hand_over* it, and let *old* revoke itself.
 
-    *check* gets the level and the user that the VCO names for *old*, and can refuse
-    before anything is made.
+    *check* gets the level and user of *old*, and can refuse before that.
     """
     refuse_unsendable(old.token, malformed=old.malformed)
     progress.nothing = "the token was not renewed"
@@ -157,7 +162,7 @@ async def _make(
     old: _OldToken,
     progress: CreationProgress,
     check: Callable[[Level, str], None],
-    hand_over: Callable[[Level, SavedToken], None],
+    hand_over: Callable[[Entry], None],
 ) -> None:
     verify = checking(old.certificate)
     async with signed_in(old.host, old.token, verify=verify, read_only=False) as sender:
@@ -167,7 +172,8 @@ async def _make(
         user = details.owner.username
         check(level, user)
         days = days_made_for(details) if old.days is None else old.days
-        progress.old = token_entry(level, old.token, details, lifetime_days=days)
+        entry = token_entry(level, old.token, details, lifetime_days=days)
+        progress.old = entry.token
         order = TokenOrder(
             level=level,
             username=user,
@@ -176,7 +182,7 @@ async def _make(
             refused=old.creation_refused,
         )
         maker = TokenMaker(old.host, order, progress, verify=verify)
-        await maker.make(sender, lambda new: hand_over(level, new))
+        await maker.make(sender, hand_over)
 
 
 def _choose_and_renew(order: RenewOrder, progress: CreationProgress) -> None:
@@ -200,9 +206,9 @@ def _renew_saved(
                 f"{to_copy(f'token add {shlex.quote(host)}')}"
             )
 
-    def hand_over(level: Level, new: SavedToken) -> None:
-        made = described(host, level, new, by_id=chosen.by_id)
-        save_token(place, level, new, progress, result=f"renewed the {made}")
+    def hand_over(new: Entry) -> None:
+        made = described(host, new.level, new.token, by_id=chosen.by_id)
+        save_token(place, new, progress, result=f"renewed the {made}")
 
     anew = (
         f"make a new one with:\n{to_copy(_create_command(host, chosen))}\n"
@@ -224,7 +230,7 @@ def _renew_saved(
 
 def _same_owner(one: Level, other: Level) -> bool:
     if isinstance(one, OwnedLevel) and isinstance(other, OwnedLevel):
-        return (type(one), one.owner_id) == (type(other), other.owner_id)
+        return (one.kind, one.owner_id) == (other.kind, other.owner_id)
     return type(one) is type(other)
 
 
@@ -236,8 +242,8 @@ def _create_command(host: str, chosen: ChosenToken) -> str:
 
 def _renew_command(host: str, level: Level, kept: VcoTokens) -> str:
     """The command for the token of *level*, with the ID if *kept* has several."""
-    command = f"token renew {shlex.quote(host)} {level_word(level)}"
-    same = [one for one in saved_tokens(kept) if type(one.level) is type(level)]
+    command = f"token renew {shlex.quote(host)} {level.word}"
+    same = [one for one in saved_tokens(kept) if one.level.word == level.word]
     if isinstance(level, OwnedLevel) and len(same) > 1:
         return f"{command} {level.owner_id}"
     return command
@@ -252,9 +258,9 @@ def _renew_and_print(
     except VcoCredentialsError as error:
         raise refusal(str(error)) from error
     token = SecretStr(value)
-    host, _, certificate, kept = opened(
-        client_host(named, variable="VCO_HOST"), trust=trust, changes=False
-    )
+    found = looked_up(client_host(named, variable="VCO_HOST"), changes=False)
+    kept = found.kept
+    host, _, certificate = found.opened(trust=trust)
 
     def check(level: Level, _user: str) -> None:
         saved = saved_token(kept, level)
@@ -265,10 +271,10 @@ def _renew_and_print(
                 f"{to_copy(_renew_command(host, level, kept))}"
             )
 
-    def hand_over(level: Level, new: SavedToken) -> None:
-        print_token(new.token)
+    def hand_over(new: Entry) -> None:
+        print_token(new.token.token)
         progress.done(
-            f"renewed the {described(host, level, new)};"
+            f"renewed the {described(host, new.level, new.token)};"
             f" {progress.new_token} is not saved"
         )
 
@@ -306,7 +312,14 @@ def _renew_each(progress: Progress) -> None:
     if not soon:
         progress.result = f"no token expires within {_SOON_DAYS} days"
         return
-    progress.status = _status_of_all([_told_renewal(one, progress) for one in soon])
+    accepted: _Accepted = {}
+    progress.status = _status_of_all(
+        [_told_renewal(one, progress, accepted) for one in soon]
+    )
+
+
+type _Accepted = dict[str, str | CommandEndedError | None]
+"""The certificate accepted from each host in this run, or why there is none."""
 
 
 class _Expiring(NamedTuple):
@@ -322,14 +335,14 @@ class _Expiring(NamedTuple):
         return self.chosen.named(self.host)
 
 
-def _told_renewal(expiring: _Expiring, all_: Progress) -> int:
+def _told_renewal(expiring: _Expiring, all_: Progress, accepted: _Accepted) -> int:
     """Renew one token and tell how that ended; its exit status.
 
     When a signal or an unforeseen error ends it, *all_* gets what there is to tell.
     """
     progress = _new_progress()
     try:
-        end = ended(lambda: _renew_unchanged(expiring, progress), progress)
+        end = ended(lambda: _renew_unchanged(expiring, accepted, progress), progress)
         if end.status == 0:
             conclude(end.text)
         else:
@@ -341,22 +354,36 @@ def _told_renewal(expiring: _Expiring, all_: Progress) -> int:
     return end.status
 
 
-def _renew_unchanged(expiring: _Expiring, progress: CreationProgress) -> None:
+def _renew_unchanged(
+    expiring: _Expiring, accepted: _Accepted, progress: CreationProgress
+) -> None:
     """Renew a token, unless another command has changed it by now."""
     host, chosen, command = expiring
-    opening = opened(host, trust=None, again=command)
-    with changing_tokens(opening.path, waiting=tell_waiting) as file:
-        now = saved_token(file.tokens.kept_for(host), chosen.level)
-        if now is None or now.token != chosen.token.token:
+    _, path, kept = looked_up(host)
+    if host not in accepted:
+        try:
+            accepted[host] = accepted_certificate(
+                host, saved=kept.certificate, given=None, again=command
+            )
+        except CommandEndedError as error:
+            # A refusal names the command of this one token.
+            if error.status == REFUSED:
+                raise
+            accepted[host] = error
+    certificate = accepted[host]
+    if isinstance(certificate, CommandEndedError):
+        raise certificate
+    with changing_tokens(path, waiting=tell_waiting) as file:
+        if not still_saved(file.tokens.kept_for(host), chosen.level, chosen.token):
             progress.result = (
                 f"{expiring.named} was changed by another command meanwhile; it is left"
                 " alone"
             )
             return
-        _renew_saved(Place(file, host, opening.certificate), chosen, None, progress)
+        _renew_saved(Place(file, host, certificate), chosen, None, progress)
 
 
 def _status_of_all(statuses: Sequence[int]) -> int:
     if not any(statuses):
         return 0
-    return NOT_DONE if 0 in statuses or NOT_DONE in statuses else 1
+    return NOT_DONE if 0 in statuses or NOT_DONE in statuses else FAILED

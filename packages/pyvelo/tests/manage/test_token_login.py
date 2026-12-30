@@ -28,9 +28,10 @@ from pyvelo.core.json import Json
 from pyvelo.manage.tokens.vco import calls, login
 from pyvelo.manage.tokens.vco.calls import UnreadableAnswerError
 from pyvelo.manage.tokens.vco.levels import (
-    EnterpriseLevel,
-    MspLevel,
+    ENTERPRISE,
+    MSP,
     OperatorLevel,
+    OwnedLevel,
     login_level,
 )
 from pyvelo.manage.tokens.vco.login import LoginRefused, LoginSession, logged_in
@@ -427,10 +428,12 @@ async def test_a_logout_that_hangs_is_given_up(
     ("level", "expected"),
     [
         ("operator", OperatorLevel()),
-        ("msp", MspLevel(owner_id=7, name=OWNER_NAMES["msp"], user_id=32)),
+        ("msp", OwnedLevel(kind=MSP, owner_id=7, name=OWNER_NAMES["msp"], user_id=32)),
         (
             "enterprise",
-            EnterpriseLevel(owner_id=8, name=OWNER_NAMES["enterprise"], user_id=33),
+            OwnedLevel(
+                kind=ENTERPRISE, owner_id=8, name=OWNER_NAMES["enterprise"], user_id=33
+            ),
         ),
     ],
 )
@@ -439,7 +442,7 @@ async def test_the_level_and_the_user_come_from_the_session(
     host: str,
     verify: ssl.SSLContext,
     level: LevelName,
-    expected: OperatorLevel | MspLevel | EnterpriseLevel,
+    expected: OperatorLevel | OwnedLevel,
 ) -> None:
     username, operator = LEVELS[level].username, level == "operator"
     async with opened(host, verify, level) as session:

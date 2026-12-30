@@ -4,6 +4,7 @@ import os
 import sys
 from datetime import UTC, datetime
 
+from pyvelo.manage.exit_codes import FAILED
 from pyvelo.manage.tokens.endings import Progress, carried_out
 from pyvelo.manage.tokens.messages import CommandEndedError, printable, unwritten
 from pyvelo.manage.tokens.saved.choice import tokens_of_every_host
@@ -19,7 +20,7 @@ def _show() -> None:
     failure = unwritten(sys.stdout, f"{_table() or 'no tokens are saved'}\n")
     if failure is not None and not failure.reader_gone:
         raise CommandEndedError(
-            1, f"the list cannot be written to standard output: {failure.reason}"
+            FAILED, f"the list cannot be written to standard output: {failure.reason}"
         )
 
 

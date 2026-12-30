@@ -14,8 +14,9 @@ from pyvelo.manage.tokens.commands.renew import (
     renew_token,
 )
 from pyvelo.manage.tokens.commands.revoke import revoke_token
-from pyvelo.manage.tokens.saved.choice import LevelWord, SavedTokenOrder
+from pyvelo.manage.tokens.saved.choice import SavedTokenOrder
 from pyvelo.manage.tokens.saved.file import LONGEST_DAYS
+from pyvelo.manage.tokens.vco.levels import LevelWord
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -216,8 +217,10 @@ def run_token_command(args: argparse.Namespace) -> int:
                     trust=args.trust_certificate,
                 )
             )
-        case _:
+        case "list":
             return list_tokens()
+        case unknown:
+            raise ValueError(f"token {unknown} has no command to run")
 
 
 def _run_renew(args: argparse.Namespace) -> int:

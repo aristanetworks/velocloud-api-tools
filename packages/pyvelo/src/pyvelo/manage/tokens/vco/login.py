@@ -12,6 +12,7 @@ import httpx2
 from anyio import CancelScope
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from pyvelo.client.connection_errors import connection_error
 from pyvelo.client.endpoints import Call
 from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.client.protocol import check_rpc_result, guard_tls_handshake
@@ -21,7 +22,6 @@ from pyvelo.manage.tokens.messages import printable
 from pyvelo.manage.tokens.vco.calls import (
     CertificateCheck,
     UnreadableAnswerError,
-    connection_error,
     seen_through,
 )
 
@@ -108,10 +108,7 @@ async def logged_in(
 ) -> AsyncGenerator[LoginSession]:
     """Log in to *host*, and log out at the end, also after an error or a cancellation.
 
-    The login is sent once. Raises `LoginRefused`, `VcoHttpError`, or `OSError` when no
-    answer came. A malformed *host* or proxy setting raises `httpx2.InvalidURL`,
-    `ValueError` or `ImportError` before anything is sent. A logout that fails is only
-    logged.
+    Raises `LoginRefused`, `VcoHttpError` or `OSError`; a failed logout is only logged.
     """
     with _WIRE_LOG.quiet():
         async with httpx2.AsyncClient(
@@ -157,12 +154,12 @@ async def _log_in(
             else "An operator's user logs in with --operator."
         )
         message = dig(error, "message")
-        told = (
+        reason = (
             printable(message)
             if isinstance(message, str)
             else "The VCO refused the login"
         )
-        raise LoginRefused(f"{told}. {advice}")
+        raise LoginRefused(f"{reason}. {advice}")
     if not _has_session(client):
         raise LoginRefused(
             "The VCO opened no session for this user name and password, and did not "

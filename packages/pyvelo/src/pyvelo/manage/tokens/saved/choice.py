@@ -1,15 +1,14 @@
 """The saved tokens of a VCO with their levels, and the choice of one of them."""
 
 from collections import Counter
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Final, Literal, NamedTuple
+from typing import NamedTuple
 
 from pyvelo.manage.tokens.messages import printable, refusal
-from pyvelo.manage.tokens.opening import opened
+from pyvelo.manage.tokens.opening import looked_up
 from pyvelo.manage.tokens.saved.file import (
-    OwnedToken,
     SavedToken,
     TokenFile,
     VcoTokens,
@@ -17,19 +16,18 @@ from pyvelo.manage.tokens.saved.file import (
 )
 from pyvelo.manage.tokens.saved.saving import CHANGED_MEANWHILE, Place, tell_waiting
 from pyvelo.manage.tokens.vco.levels import (
-    EnterpriseLevel,
+    OWNER_KINDS,
+    SHOWN,
     Level,
-    MspLevel,
+    LevelWord,
     OperatorLevel,
     OwnedLevel,
+    OwnerKind,
     owner_shown,
     saved_token,
     token_of,
     who_has,
 )
-
-type LevelWord = Literal["operator", "msp", "enterprise"]
-"""A level as the command line names it."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -55,7 +53,7 @@ class ChosenToken(NamedTuple):
     def whose(self) -> str:
         """The operator, or the MSP or enterprise, as `token list` shows it."""
         if isinstance(self.level, OperatorLevel):
-            return self.level.kind
+            return self.level.shown
         return owner_shown(self.level, by_id=self.by_id)
 
     @property
@@ -73,18 +71,16 @@ def saved_tokens(kept: VcoTokens) -> list[ChosenToken]:
     operators = [] if kept.operator is None else [kept.operator]
     return [
         *(ChosenToken(OperatorLevel(), token) for token in operators),
-        *_owned(MspLevel, kept.msps),
-        *_owned(EnterpriseLevel, kept.enterprises),
+        *(one for kind in OWNER_KINDS.values() for one in _owned(kind, kept)),
     ]
 
 
-def _owned(
-    level: type[MspLevel | EnterpriseLevel], saved: Mapping[int, OwnedToken]
-) -> list[ChosenToken]:
+def _owned(kind: OwnerKind, kept: VcoTokens) -> list[ChosenToken]:
+    saved = kept.owned(kind.section)
     times = Counter(token.name for token in saved.values())
     return [
         ChosenToken(
-            level(owner_id=id_, name=token.name, user_id=token.user_id),
+            OwnedLevel(kind=kind, owner_id=id_, name=token.name, user_id=token.user_id),
             token,
             by_id=times[token.name] > 1,
         )
@@ -103,32 +99,18 @@ def tokens_of_every_host(tokens: TokenFile) -> list[tuple[str, ChosenToken]]:
     ]
 
 
-_LEVELS: Final[Mapping[LevelWord, type[Level]]] = {
-    "operator": OperatorLevel,
-    "msp": MspLevel,
-    "enterprise": EnterpriseLevel,
-}
-
-
-def level_word(level: Level) -> LevelWord:
-    """*level* as the command line names it."""
-    return next(word for word, type_ in _LEVELS.items() if type(level) is type_)
-
-
-def chosen_token(
+def _chosen_token(
     host: str, kept: VcoTokens, level: LevelWord, name: str | None
 ) -> ChosenToken:
     """The one token *kept* for *host* at *level* that *name* fits.
 
-    *name* is that of the MSP or enterprise in any case, or its ID, or None for the only
-    one. Raises `CommandEndedError` when that is not one token.
+    *name* can be an ID, or None for the only one. Refuses when that is not one token.
     """
     # What was typed is never repeated: it can be a secret.
     if level == "operator" and name is not None:
         raise refusal("the token of an operator has no NAME: leave it out")
-    type_ = _LEVELS[level]
-    owner = type_.kind
-    saved = [one for one in saved_tokens(kept) if type(one.level) is type_]
+    owner = SHOWN[level]
+    saved = [one for one in saved_tokens(kept) if one.level.word == level]
     if not saved:
         raise refusal(f"no token of an {owner} is saved for {host}: see token list")
     fitting = saved if name is None else _fitting(saved, name)
@@ -165,7 +147,7 @@ def _fitting(saved: list[ChosenToken], name: str) -> list[ChosenToken]:
     return [one for one in saved if one in named or one in with_id]
 
 
-def chosen_again(kept: VcoTokens, first: ChosenToken) -> ChosenToken:
+def _chosen_again(kept: VcoTokens, first: ChosenToken) -> ChosenToken:
     """The token *kept* by now for the same operator, MSP or enterprise as *first*.
 
     Raises `CommandEndedError` when there is none.
@@ -183,12 +165,9 @@ def chosen_place(order: SavedTokenOrder) -> Generator[tuple[Place, ChosenToken]]
 
     The token is chosen before the VCO is contacted, and again once the file is held.
     """
-
-    def choice(host: str, kept: VcoTokens) -> ChosenToken:
-        return chosen_token(host, kept, order.level, order.name)
-
-    host, path, certificate, kept = opened(order.host, trust=order.trust, check=choice)
-    first = choice(host, kept)
+    found = looked_up(order.host)
+    first = _chosen_token(found.host, found.kept, order.level, order.name)
+    host, path, certificate = found.opened(trust=order.trust)
     with changing_tokens(path, waiting=tell_waiting) as file:
-        chosen = chosen_again(file.tokens.kept_for(host), first)
+        chosen = _chosen_again(file.tokens.kept_for(host), first)
         yield Place(file, host, certificate), chosen

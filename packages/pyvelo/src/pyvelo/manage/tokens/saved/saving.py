@@ -3,9 +3,7 @@
 from collections.abc import Callable
 from typing import Final, NamedTuple
 
-from pydantic import SecretStr
-
-from pyvelo.manage.exit_codes import NOT_DONE
+from pyvelo.manage.exit_codes import FAILED, NOT_DONE
 from pyvelo.manage.tokens.endings import Progress
 from pyvelo.manage.tokens.messages import CommandEndedError, note, refusal
 from pyvelo.manage.tokens.saved.file import (
@@ -14,7 +12,13 @@ from pyvelo.manage.tokens.saved.file import (
     TokenFileError,
     VcoTokens,
 )
-from pyvelo.manage.tokens.vco.levels import Level, saved_token, token_of, with_token
+from pyvelo.manage.tokens.vco.levels import (
+    Entry,
+    Level,
+    saved_token,
+    token_of,
+    with_entry,
+)
 
 CHANGED_MEANWHILE: Final = "the saved tokens changed meanwhile: run the command again"
 
@@ -51,42 +55,34 @@ class Place(NamedTuple):
     """The accepted certificate of the host, which is saved too."""
 
 
-def save_token(
-    place: Place,
-    level: Level,
-    token: SavedToken,
-    progress: Progress,
-    *,
-    result: str,
-) -> None:
-    """Save *token* at *level*; the old one is then left to revoke.
+def still_saved(kept: VcoTokens, level: Level, seen: SavedToken | None) -> bool:
+    """Whether *kept* has the value of *seen* at *level*, or none if that is None."""
+    now = saved_token(kept, level)
+    return (now and now.token) == (seen and seen.token)
 
-    *result* is told once the file has *token*. Raises `CommandEndedError` when somebody
-    changed the token at *level* since *place* was opened, and when the save failed:
-    with `NOT_DONE` if the file has *token* all the same.
+
+def save_token(place: Place, entry: Entry, progress: Progress, *, result: str) -> None:
+    """Save *entry* and tell *result*; the old token is then left to revoke.
+
+    Raises `CommandEndedError` when the save failed, or somebody changed the token.
     """
     file, host, certificate = place
-    seen = _value_at(place, level)
+    seen = saved_token(file.tokens.kept_for(host), entry.level)
     try:
         # An editor heeds no lock, and the answers of the VCO can take a while.
         file.read_again()
     except TokenFileError as error:
-        raise CommandEndedError(1, str(error)) from error
-    if _value_at(place, level) != seen:
-        raise CommandEndedError(1, CHANGED_MEANWHILE)
-    kept = with_token(file.tokens.kept_for(host), level, token)
+        raise CommandEndedError(FAILED, str(error)) from error
+    kept = file.tokens.kept_for(host)
+    if not still_saved(kept, entry.level, seen):
+        raise CommandEndedError(FAILED, CHANGED_MEANWHILE)
     save_kept(
         file,
         host,
-        kept.model_copy(update={"certificate": certificate}),
+        with_entry(kept, entry).model_copy(update={"certificate": certificate}),
         done=lambda: progress.done(result),
-        unknown=lambda: progress.may_be_saved(file.path, token),
+        unknown=lambda: progress.may_be_saved(file.path, entry.token),
     )
-
-
-def _value_at(place: Place, level: Level) -> SecretStr | None:
-    saved = saved_token(place.file.tokens.kept_for(place.host), level)
-    return None if saved is None else saved.token
 
 
 def save_kept(
@@ -97,10 +93,9 @@ def save_kept(
     done: Callable[[], None],
     unknown: Callable[[], None],
 ) -> None:
-    """Save *kept* for *host*; calls *done* once the file has it.
+    """Save *kept* for *host*; calls *done* once the file has it, *unknown* if unsure.
 
-    Calls *unknown* when Ctrl-C leaves that open. Raises `CommandEndedError` when the
-    save failed: with `NOT_DONE` if the file has *kept* all the same.
+    Raises `CommandEndedError` if that failed: `NOT_DONE` if the file has it anyway.
     """
     before = file.tokens
     failure = None
@@ -125,4 +120,4 @@ def save_kept(
                 done()
         raise
     if failure is not None:
-        raise CommandEndedError(NOT_DONE if in_place else 1, str(failure))
+        raise CommandEndedError(NOT_DONE if in_place else FAILED, str(failure))

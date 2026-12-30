@@ -1,5 +1,4 @@
 import asyncio
-import getpass
 import io
 import os
 import re
@@ -7,7 +6,6 @@ import signal
 import stat
 import threading
 import time
-import warnings
 from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
@@ -47,6 +45,7 @@ from token_command_helpers import (
     WRONG_ID,
     Commands,
     Ran,
+    cannot_hide,
     cannot_save,
     edit_by_hand,
     fail_second_operator_read,
@@ -60,6 +59,7 @@ from token_command_helpers import (
     old_was_dead,
     one_of_two_saved,
     signers_of_revokes,
+    stopped_at_the_prompt,
     stopped_in_the_save,
     write_by_hand,
 )
@@ -163,12 +163,6 @@ def test_a_wrong_option_is_an_argument_error(
 def test_create_asks_without_showing_the_password(commands: Commands) -> None:
     assert commands.create().status == 0
     assert commands.prompts == ["Password: "]
-    typed: list[str] = []
-
-    def cannot_hide() -> None:
-        warnings.warn("cannot hide it", getpass.GetPassWarning, stacklevel=2)
-        typed.append("in the open")
-
     commands.vco.arrived.clear()
     commands.at_prompt = cannot_hide
     ran = commands.create("--replace")
@@ -177,7 +171,6 @@ def test_create_asks_without_showing_the_password(commands: Commands) -> None:
         "refused: this terminal would show the password while it is typed; use another"
         " one, or --password-stdin\n"
     )
-    assert typed == []
     assert commands.vco.arrived == []
 
 
@@ -962,10 +955,7 @@ def test_a_new_token_that_may_be_saved_is_not_revoked(
 
 
 def test_ctrl_c_at_the_prompt_sends_nothing(commands: Commands) -> None:
-    def stopped() -> None:
-        raise KeyboardInterrupt
-
-    commands.at_prompt = stopped
+    commands.at_prompt = stopped_at_the_prompt
     assert commands.create() == (130, "", "stopped: nothing was sent\n")
     assert commands.vco.arrived == []
 

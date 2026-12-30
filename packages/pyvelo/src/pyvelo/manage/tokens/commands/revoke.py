@@ -3,7 +3,7 @@
 import asyncio
 from typing import Final
 
-from pyvelo.manage.exit_codes import NOT_DONE
+from pyvelo.manage.exit_codes import FAILED, NOT_DONE
 from pyvelo.manage.tokens.certificate import checking
 from pyvelo.manage.tokens.endings import (
     AWAITED_REVOKE,
@@ -14,9 +14,9 @@ from pyvelo.manage.tokens.endings import (
 from pyvelo.manage.tokens.messages import CommandEndedError, refusal
 from pyvelo.manage.tokens.saved.choice import ChosenToken, SavedTokenOrder, chosen_place
 from pyvelo.manage.tokens.saved.file import TokenFileError
-from pyvelo.manage.tokens.saved.saving import Place, save_kept
+from pyvelo.manage.tokens.saved.saving import Place, save_kept, still_saved
 from pyvelo.manage.tokens.vco.calls import seen_through
-from pyvelo.manage.tokens.vco.levels import saved_token, with_token
+from pyvelo.manage.tokens.vco.levels import without_token
 from pyvelo.manage.tokens.vco.revoking import Revocation, Revoking, revoked_by_itself
 
 _NOT_REVOKED: Final = "the token was not revoked"
@@ -71,8 +71,8 @@ def _keep(
         return
     if not (revocation.sent and revocation.refused):
         failure = f"{failure}\n{progress.result}"
-    ended = refusal(failure) if revocation.refused else CommandEndedError(1, failure)
-    progress.status, progress.result = ended.status, str(ended)
+    end = refusal(failure) if revocation.refused else CommandEndedError(FAILED, failure)
+    progress.status, progress.result = end.status, str(end)
 
 
 def _remove(
@@ -84,27 +84,26 @@ def _remove(
     named = chosen.named(host)
     if was_dead:
         removed = f"{named} did not work any more; it is removed"
-        ended = "the token does not work any more"
+        now = "the token does not work any more"
     else:
-        removed, ended = f"revoked {named}", "the token is revoked"
+        removed, now = f"revoked {named}", "the token is revoked"
     again = f"in {file.path}: run the command again"
 
     def done() -> None:
         progress.result = removed
 
     def unknown() -> None:
-        progress.result = f"{ended}, but may still be {again}"
+        progress.result = f"{now}, but may still be {again}"
 
-    progress.result = f"{ended}, but still {again}"
+    progress.result = f"{now}, but still {again}"
     try:
         # An editor heeds no lock, and the answer can take a while.
         file.read_again()
         kept = file.tokens.kept_for(host)
-        there = saved_token(kept, level)
-        if there is None or there.token != token.token:
+        if not still_saved(kept, level, token):
             done()
             return
-        kept = with_token(kept, level, None)
+        kept = without_token(kept, level)
         if certificate is not None:
             kept = kept.model_copy(update={"certificate": certificate})
         save_kept(file, host, kept, done=done, unknown=unknown)

@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.api_token import ApiTokenId, CreateApiToken
+from pyvelo.manage.exit_codes import FAILED
 from pyvelo.manage.tokens.endings import Progress
 from pyvelo.manage.tokens.messages import (
     VCO_FAILURES,
@@ -28,8 +29,19 @@ from pyvelo.manage.tokens.vco.calls import (
     seen_through,
     signed_in,
 )
-from pyvelo.manage.tokens.vco.levels import Level, is_login_of, level_calls, token_entry
-from pyvelo.manage.tokens.vco.revoking import end_old, revoked
+from pyvelo.manage.tokens.vco.levels import (
+    Entry,
+    Level,
+    is_login_of,
+    level_calls,
+    token_entry,
+)
+from pyvelo.manage.tokens.vco.revoking import (
+    end_old,
+    keep_end_of_old,
+    revoked,
+    revoked_own,
+)
 
 _REVOKE_LIMIT: Final = 5.0
 """How long the revoke of a new token is waited for after Ctrl-C."""
@@ -89,12 +101,12 @@ class CreationProgress(Progress):
             return super().about_ended(old)
         if not self.ended_before:
             return []
-        told = (
+        second = (
             "the old token stopped working during the renewal: if another command"
             " renewed it too, the VCO has a second new token beside"
             f' "{printable(self.name)}"; look for it in the VCO\'s web interface'
         )
-        return [told]
+        return [second]
 
     @property
     @override
@@ -128,13 +140,10 @@ class TokenMaker:
         self._progress = progress
         self._verify: CertificateCheck = verify
 
-    async def make(
-        self, sender: Sender, hand_over: Callable[[SavedToken], None]
-    ) -> None:
+    async def make(self, sender: Sender, hand_over: Callable[[Entry], None]) -> None:
         """Make the token with *sender*, *hand_over* it, then end the old one.
 
-        *hand_over* calls `Progress.done` once the token is in the user's hands. A token
-        that did not get there is revoked with *sender*.
+        *hand_over* calls `Progress.done`; without that, the new token is revoked.
         """
         name = self._progress.name = self._order.name or _default_name()
         self._progress.unused = True
@@ -153,10 +162,16 @@ class TokenMaker:
                 await seen_through(take_back)
         old = self._progress.old
         if old is not None:
-            level = self._order.level
-            await seen_through(
-                end_old(self._host, level, old, self._progress, verify=self._verify)
-            )
+            await seen_through(self._end(old, sender))
+
+    async def _end(self, old: SavedToken, sender: Sender) -> None:
+        level, progress = self._order.level, self._progress
+        if progress.renews:
+            # *sender* sends with the old token, whose ID the VCO has just told.
+            revocation = await revoked_own(sender, level, old.token_id)
+            keep_end_of_old(revocation, old, progress)
+        else:
+            await end_old(self._host, level, old, progress, verify=self._verify)
 
     async def _made(self, sender: Sender, name: str) -> int:
         """The new token's ID, kept as progress too, for when Ctrl-C ends the wait."""
@@ -170,17 +185,17 @@ class TokenMaker:
         self._progress.token_id = created.id_
         return created.id_
 
-    async def _fetched(self, sender: Sender, token_id: int) -> SavedToken:
+    async def _fetched(self, sender: Sender, token_id: int) -> Entry:
         try:
             request = ApiTokenId(id_=token_id)
             fetched = await level_calls(self._order.level).download(sender, request)
             return await self._checked(fetched.token, token_id)
         except VCO_FAILURES as error:
             raise CommandEndedError(
-                1, f"the new token cannot be used: {told(error)}"
+                FAILED, f"the new token cannot be used: {told(error)}"
             ) from error
 
-    async def _checked(self, token: SecretStr, token_id: int) -> SavedToken:
+    async def _checked(self, token: SecretStr, token_id: int) -> Entry:
         """The new token as the file keeps it, once the VCO has answered to it.
 
         Refuses any other than the one with *token_id*, such as the old one.
@@ -192,11 +207,11 @@ class TokenMaker:
             details = await sender.details()
         if details.token_id != token_id:
             raise CommandEndedError(
-                1, "the new token cannot be used: the VCO handed out another one"
+                FAILED, "the new token cannot be used: the VCO handed out another one"
             )
         if not is_login_of(order.level, details.owner, order.username):
             raise CommandEndedError(
-                1,
+                FAILED,
                 "the new token cannot be used: the VCO names another owner than"
                 f" {order.user_is}",
             )
@@ -236,5 +251,5 @@ def print_token(token: SecretStr) -> None:
     failure = unwritten(sys.stdout, f"{token.get_secret_value()}\n")
     if failure is not None:
         raise CommandEndedError(
-            1, f"the token cannot be written to standard output: {failure.reason}"
+            FAILED, f"the token cannot be written to standard output: {failure.reason}"
         )

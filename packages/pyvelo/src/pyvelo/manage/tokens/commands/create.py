@@ -11,13 +11,8 @@ from pyvelo.manage.tokens.asked_secrets import PASSWORD, asked_secret
 from pyvelo.manage.tokens.certificate import checking
 from pyvelo.manage.tokens.endings import carried_out, telling_when_stopped
 from pyvelo.manage.tokens.messages import refusal, told
-from pyvelo.manage.tokens.opening import Opening, opened
-from pyvelo.manage.tokens.saved.file import (
-    OpenTokenFile,
-    SavedToken,
-    VcoTokens,
-    changing_tokens,
-)
+from pyvelo.manage.tokens.opening import Opening, looked_up
+from pyvelo.manage.tokens.saved.file import OpenTokenFile, VcoTokens, changing_tokens
 from pyvelo.manage.tokens.saved.saving import (
     Place,
     described,
@@ -25,7 +20,12 @@ from pyvelo.manage.tokens.saved.saving import (
     save_token,
     tell_waiting,
 )
-from pyvelo.manage.tokens.vco.levels import OperatorLevel, login_level, saved_token
+from pyvelo.manage.tokens.vco.levels import (
+    Entry,
+    OperatorLevel,
+    login_level,
+    saved_token,
+)
 from pyvelo.manage.tokens.vco.login import logged_in
 from pyvelo.manage.tokens.vco.making import (
     CreationProgress,
@@ -62,12 +62,9 @@ def create_token(order: CreateOrder) -> int:
 def _make_and_keep(order: CreateOrder, progress: CreationProgress) -> None:
     if order.printed:
         refuse_closed_output()
-    opening = opened(
-        order.host,
-        trust=order.trust,
-        changes=not order.printed,
-        check=lambda host, kept: _refuse_second_operator(order, host, kept),
-    )
+    found = looked_up(order.host, changes=not order.printed)
+    _refuse_second_operator(order, found.host, found.kept)
+    opening = found.opened(trust=order.trust)
     password = asked_secret(PASSWORD, piped=order.password_stdin)
     with (
         nullcontext()
@@ -101,7 +98,7 @@ async def _create(
     progress: CreationProgress,
 ) -> None:
     """Make one token with a login, and save it in *file*, or print it without one."""
-    host, certificate = opening.host, opening.certificate
+    host, _, certificate = opening
     verify = checking(certificate)
     async with logged_in(
         host, order.username, password, operator=order.operator, verify=verify
@@ -115,14 +112,14 @@ async def _create(
             refuse_second(host, level, kept, replace=order.replace)
             progress.old = saved_token(kept, level)
 
-        def hand_over(new: SavedToken) -> None:
-            made = described(host, level, new)
+        def hand_over(new: Entry) -> None:
+            made = described(host, level, new.token)
             if file is None:
-                print_token(new.token)
+                print_token(new.token.token)
                 progress.done(f"made a {made}; {progress.new_token} is not saved")
                 return
             place = Place(file, host, certificate)
-            save_token(place, level, new, progress, result=f"saved a {made}")
+            save_token(place, new, progress, result=f"saved a {made}")
 
         wanted = TokenOrder(
             level=level,

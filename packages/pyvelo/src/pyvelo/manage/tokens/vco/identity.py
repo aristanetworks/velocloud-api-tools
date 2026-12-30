@@ -24,8 +24,7 @@ async def asked_owner(
 ) -> tuple[Level, ApiTokenDetails]:
     """Whose token it is that *sender* sends with, and what the VCO tells about it.
 
-    Refuses a token that does not work any more with *dead*, and a text that is no token
-    with *malformed*.
+    Refuses a token that is over with *dead*, and a text that is none with *malformed*.
     """
     try:
         details = await sender.details()

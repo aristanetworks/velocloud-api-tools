@@ -2,7 +2,6 @@ import errno
 import os
 import signal
 import threading
-from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,8 +11,9 @@ import pytest
 from api_tokens import jwt_with
 from manage_testing import RpcError
 from pydantic import SecretStr
+from pyvelo.client.certificates import ShownCertificate, untrusted_certificate
+from pyvelo.manage.tokens import certificate
 from pyvelo.manage.tokens.commands import renew
-from pyvelo.manage.tokens.opening import Opening, opened
 from pyvelo.manage.tokens.saved import choice
 from pyvelo.manage.tokens.saved.file import OwnedToken, VcoTokens
 from pyvelo.manage.tokens.vco import calls, making
@@ -769,12 +769,62 @@ def test_the_lock_is_free_while_expiring_asks_a_host_for_its_certificate(
 ) -> None:
     _ = save_expiring(commands, "operator", certificates)
 
-    def looked(host: str, *, trust: str | None, again: str) -> Opening:
+    async def asked(host: str) -> ShownCertificate | None:
         commands.keep(commands.tokens)
-        return opened(host, trust=trust, again=again)
+        return await untrusted_certificate(host)
 
-    monkeypatch.setattr(renew, "opened", looked)
+    monkeypatch.setattr(certificate, "untrusted_certificate", asked)
     assert commands.run("renew", "--expiring") == (0, renewed(commands), "")
+
+
+def test_expiring_asks_a_host_for_its_certificate_once(
+    commands: Commands, certificates: Certificates, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = save_expiring(commands, "operator", certificates)
+    _ = save_expiring(commands, "msp", certificates)
+    hosts: list[str] = []
+
+    async def asked(host: str) -> ShownCertificate | None:
+        hosts.append(host)
+        return await untrusted_certificate(host)
+
+    monkeypatch.setattr(certificate, "untrusted_certificate", asked)
+    assert commands.run("renew", "--expiring").status == 0
+    assert hosts == [commands.host]
+    assert len(commands.live) == 2
+
+
+def test_expiring_asks_an_unreachable_host_once(
+    commands: Commands, certificates: Certificates, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = save_expiring(commands, "operator", certificates)
+    _ = save_expiring(commands, "msp", certificates)
+    hosts: list[str] = []
+
+    async def asked(host: str) -> ShownCertificate | None:
+        hosts.append(host)
+        raise OSError(f"{host}: gone")
+
+    monkeypatch.setattr(certificate, "untrusted_certificate", asked)
+    ran = commands.run("renew", "--expiring")
+    assert (ran.status, ran.out) == (1, "")
+    assert ran.err.count(f"{commands.host}: gone\n") == 2
+    assert hosts == [commands.host]
+
+
+@pytest.mark.parametrize("level", ALL_LEVELS)
+def test_a_renewal_asks_once_whose_the_old_token_is(
+    commands: Commands, level: LevelName
+) -> None:
+    old = commands.save_old(level)
+    assert commands.renew(level).status == 0
+    asked = [
+        one.credential
+        for one in commands.vco.arrived
+        if one.method == LEVELS[level].read_user
+    ]
+    assert asked == [old.value, commands.new.value]
+    assert signers_of_revokes(commands) == [(old.value, old.id_)]
 
 
 def test_expiring_names_the_msp_in_the_command_to_copy(
@@ -1126,18 +1176,6 @@ def ended_by_another(name: str) -> str:
     )
 
 
-def once_the_new_token_is_handed_over(
-    commands: Commands, act: Callable[[], None]
-) -> None:
-    def when_the_new_one_is_tried() -> None:
-        commands.at[TOKEN_ROWS] = act
-
-    def when_it_is_fetched() -> None:
-        commands.at[TOKEN_ROWS] = when_the_new_one_is_tried
-
-    commands.at[FETCH] = when_it_is_fetched
-
-
 def test_a_second_print_that_runs_after_the_first_one_wrote_is_told(
     commands: Commands,
 ) -> None:
@@ -1148,7 +1186,7 @@ def test_a_second_print_that_runs_after_the_first_one_wrote_is_told(
         trusting = ("--trust-certificate", commands.trusted)
         others.append(commands.command("", "renew", "--print", *trusting))
 
-    once_the_new_token_is_handed_over(commands, by_another)
+    commands.at[REVOKE] = by_another
     ran = commands.print_renewed(old.value)
     first, second = commands.live
     commands.printed = first.value
@@ -1170,7 +1208,7 @@ def test_a_saved_token_that_somebody_else_ended_during_its_renewal_is_told(
     def by_another() -> None:
         old.dead = why
 
-    once_the_new_token_is_handed_over(commands, by_another)
+    commands.at[REVOKE] = by_another
     ran = commands.renew("operator")
     told = renewed(commands) + ended_by_another(commands.new.name)
     assert ran == (5, told, "")
