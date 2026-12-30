@@ -17,7 +17,7 @@ import pytest
 from pydantic import SecretStr
 from pyvelo.core.json import Json, dig
 from pyvelo.manage.__main__ import main
-from pyvelo.manage.token_file import (
+from pyvelo.manage.tokens.saved.file import (
     OwnedToken,
     SavedToken,
     TokenFile,

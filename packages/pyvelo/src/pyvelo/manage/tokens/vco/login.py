@@ -17,13 +17,13 @@ from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.client.protocol import check_rpc_result, guard_tls_handshake
 from pyvelo.core import JsonRpcRequest, JsonRpcResponse, VcoModel
 from pyvelo.core.json import Json, dig
-from pyvelo.manage.token_calls import (
+from pyvelo.manage.tokens.messages import printable
+from pyvelo.manage.tokens.vco.calls import (
     CertificateCheck,
     UnreadableAnswerError,
     connection_error,
     seen_through,
 )
-from pyvelo.manage.token_common import printable
 
 logger = logging.getLogger(__name__)
 

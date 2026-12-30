@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from pyvelo.manage.ending_signals import ending_like_ctrl_c
 from pyvelo.manage.exit_codes import NOT_DONE, STOPPED
-from pyvelo.manage.token_common import (
+from pyvelo.manage.tokens.messages import (
     VCO_FAILURES,
     CommandEndedError,
     conclude,
@@ -16,8 +16,8 @@ from pyvelo.manage.token_common import (
     refusal,
     told,
 )
-from pyvelo.manage.token_file import SavedToken, TokenFileError
-from pyvelo.manage.token_login import LoginRefused
+from pyvelo.manage.tokens.saved.file import SavedToken, TokenFileError
+from pyvelo.manage.tokens.vco.login import LoginRefused
 
 
 @dataclass

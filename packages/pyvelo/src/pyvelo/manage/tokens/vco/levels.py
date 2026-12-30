@@ -39,15 +39,15 @@ from pyvelo.client.token_owner import (
     ApiTokenDetails,
 )
 from pyvelo.core import RowsModifiedConfirmation, VcoModel
-from pyvelo.manage.token_calls import (
+from pyvelo.manage.tokens.messages import VCO_FAILURES, printable, told
+from pyvelo.manage.tokens.saved.file import OwnedToken, SavedToken, VcoTokens
+from pyvelo.manage.tokens.vco.calls import (
     CertificateCheck,
     Sender,
     UnreadableAnswerError,
     signed_in,
 )
-from pyvelo.manage.token_common import VCO_FAILURES, printable, told
-from pyvelo.manage.token_file import OwnedToken, SavedToken, VcoTokens
-from pyvelo.manage.token_login import LoginRefused
+from pyvelo.manage.tokens.vco.login import LoginRefused
 
 
 @dataclass(frozen=True, slots=True)

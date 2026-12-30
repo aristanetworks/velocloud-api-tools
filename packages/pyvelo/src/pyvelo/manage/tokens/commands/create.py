@@ -13,27 +13,34 @@ from pydantic import SecretStr
 
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.api_token import ApiTokenId, CreateApiToken
-from pyvelo.manage.token_calls import CertificateCheck, seen_through, signed_in
-from pyvelo.manage.token_common import (
-    PASSWORD,
+from pyvelo.manage.tokens.asked_secrets import PASSWORD, asked_secret
+from pyvelo.manage.tokens.certificate import checking
+from pyvelo.manage.tokens.endings import Progress, carried_out, telling_when_stopped
+from pyvelo.manage.tokens.messages import (
     VCO_FAILURES,
     CommandEndedError,
-    asked_secret,
-    checking,
-    opened,
     printable,
     refusal,
     told,
     unwritten,
 )
-from pyvelo.manage.token_ends import Progress, carried_out, telling_when_stopped
-from pyvelo.manage.token_file import (
+from pyvelo.manage.tokens.opening import opened
+from pyvelo.manage.tokens.saved.file import (
     OpenTokenFile,
     SavedToken,
     VcoTokens,
     changing_tokens,
 )
-from pyvelo.manage.token_levels import (
+from pyvelo.manage.tokens.saved.saving import (
+    Place,
+    described,
+    end_old,
+    refuse_second,
+    save_token,
+    tell_waiting,
+)
+from pyvelo.manage.tokens.vco.calls import CertificateCheck, seen_through, signed_in
+from pyvelo.manage.tokens.vco.levels import (
     Level,
     OperatorLevel,
     is_login_of,
@@ -43,15 +50,7 @@ from pyvelo.manage.token_levels import (
     saved_token,
     token_entry,
 )
-from pyvelo.manage.token_login import LoginSession, logged_in
-from pyvelo.manage.token_saving import (
-    Place,
-    described,
-    end_old,
-    refuse_second,
-    save_token,
-    tell_waiting,
-)
+from pyvelo.manage.tokens.vco.login import LoginSession, logged_in
 
 _REVOKE_LIMIT: Final = 5.0
 """How long the revoke of a new token is waited for after Ctrl-C."""

@@ -25,15 +25,15 @@ from pyvelo.client.schemas.api_token import (
 )
 from pyvelo.client.token_owner import ENTERPRISE_USER_BY_NAME, MSP_USER_BY_NAME
 from pyvelo.core.json import Json
-from pyvelo.manage import token_calls, token_login
-from pyvelo.manage.token_calls import UnreadableAnswerError
-from pyvelo.manage.token_levels import (
+from pyvelo.manage.tokens.vco import calls, login
+from pyvelo.manage.tokens.vco.calls import UnreadableAnswerError
+from pyvelo.manage.tokens.vco.levels import (
     EnterpriseLevel,
     MspLevel,
     OperatorLevel,
     login_level,
 )
-from pyvelo.manage.token_login import LoginRefused, LoginSession, logged_in
+from pyvelo.manage.tokens.vco.login import LoginRefused, LoginSession, logged_in
 from tls_support import LIMIT, Certificates, LostAnswerError, tls_server
 from token_vco import (
     COOKIE_NAME,
@@ -381,7 +381,7 @@ async def test_a_cancelled_login_is_not_waited_for_without_end(
     verify: ssl.SSLContext,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(token_calls, "_PATIENCE", 0.05)
+    monkeypatch.setattr(calls, "_PATIENCE", 0.05)
     with held(vco, "operatorLogin", certificates) as (host, asked, _):
         entering = opened(host, verify).__aenter__()
         task = asyncio.ensure_future(entering)
@@ -414,7 +414,7 @@ async def test_a_logout_that_hangs_is_given_up(
     verify: ssl.SSLContext,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(token_login, "_LOGOUT_LIMIT", 0.1)
+    monkeypatch.setattr(login, "_LOGOUT_LIMIT", 0.1)
     with held(vco, "logout", certificates) as (host, asked, _):
         async with asyncio.timeout(LIMIT / 2):
             await failed_inside(opened(host, verify))

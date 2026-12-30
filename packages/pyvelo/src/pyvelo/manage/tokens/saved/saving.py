@@ -3,16 +3,16 @@
 from typing import NamedTuple
 
 from pyvelo.manage.exit_codes import NOT_DONE
-from pyvelo.manage.token_calls import CertificateCheck
-from pyvelo.manage.token_common import CommandEndedError, note, refusal
-from pyvelo.manage.token_ends import Progress
-from pyvelo.manage.token_file import (
+from pyvelo.manage.tokens.endings import Progress
+from pyvelo.manage.tokens.messages import CommandEndedError, note, refusal
+from pyvelo.manage.tokens.saved.file import (
     OpenTokenFile,
     SavedToken,
     TokenFileError,
     VcoTokens,
 )
-from pyvelo.manage.token_levels import (
+from pyvelo.manage.tokens.vco.calls import CertificateCheck
+from pyvelo.manage.tokens.vco.levels import (
     Level,
     revoked_by_itself,
     saved_token,

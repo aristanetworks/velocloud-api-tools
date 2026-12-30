@@ -16,25 +16,21 @@ from pyvelo.client.exceptions import (
     is_dead_token,
 )
 from pyvelo.client.token_owner import ApiTokenDetails, token_uuid
-from pyvelo.manage.token_calls import TokenSession, seen_through, signed_in
-from pyvelo.manage.token_common import (
-    API_TOKEN,
-    asked_secret,
-    checking,
-    opened,
-    refusal,
-    told,
-)
-from pyvelo.manage.token_ends import Progress, carried_out, telling_when_stopped
-from pyvelo.manage.token_file import LONGEST_DAYS, changing_tokens
-from pyvelo.manage.token_levels import Level, owner_level, saved_token, token_entry
-from pyvelo.manage.token_saving import (
+from pyvelo.manage.tokens.asked_secrets import API_TOKEN, asked_secret
+from pyvelo.manage.tokens.certificate import checking
+from pyvelo.manage.tokens.endings import Progress, carried_out, telling_when_stopped
+from pyvelo.manage.tokens.messages import refusal, told
+from pyvelo.manage.tokens.opening import opened
+from pyvelo.manage.tokens.saved.file import LONGEST_DAYS, changing_tokens
+from pyvelo.manage.tokens.saved.saving import (
     Place,
     end_old,
     refuse_second,
     save_token,
     tell_waiting,
 )
+from pyvelo.manage.tokens.vco.calls import TokenSession, seen_through, signed_in
+from pyvelo.manage.tokens.vco.levels import Level, owner_level, saved_token, token_entry
 
 _INCOMPLETE: Final = (
     "this is not a complete API token; copy it again from the VCO's web interface"

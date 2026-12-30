@@ -2,11 +2,11 @@
 
 import argparse
 
-from pyvelo.manage.token_add import AddOrder, add_token
-from pyvelo.manage.token_common import CommandParser, SecretiveParser
-from pyvelo.manage.token_create import CreateOrder, create_token
-from pyvelo.manage.token_file import LONGEST_DAYS
-from pyvelo.manage.token_list import list_tokens
+from pyvelo.manage.command_line import CommandParser, SecretiveParser
+from pyvelo.manage.tokens.commands.add import AddOrder, add_token
+from pyvelo.manage.tokens.commands.create import CreateOrder, create_token
+from pyvelo.manage.tokens.commands.list import list_tokens
+from pyvelo.manage.tokens.saved.file import LONGEST_DAYS
 
 
 def _days(text: str) -> int:

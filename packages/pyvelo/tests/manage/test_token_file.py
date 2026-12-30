@@ -12,7 +12,7 @@ from typing import Final
 
 import pytest
 from pydantic import SecretStr, ValidationError
-from pyvelo.manage.token_file import (
+from pyvelo.manage.tokens.saved.file import (
     OwnedToken,
     SavedToken,
     TokenFile,
@@ -100,7 +100,7 @@ ADDS_TWENTY: Final = """
 import signal, sys
 signal.alarm(60)
 from pathlib import Path
-from pyvelo.manage.token_file import VcoTokens, changing_tokens
+from pyvelo.manage.tokens.saved.file import VcoTokens, changing_tokens
 path, name = Path(sys.argv[1]), sys.argv[2]
 print("ready", flush=True)
 sys.stdin.readline()

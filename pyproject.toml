@@ -40,7 +40,7 @@ forbidden_modules = ["pyvelo.view"]
 [[tool.importlinter.contracts]]
 name = "Only the read side knows the wire"
 type = "forbidden"
-source_modules = ["pyvelo.manage.model", "pyvelo.manage.flatten", "pyvelo.manage.ownership", "pyvelo.manage.compare", "pyvelo.manage.plan", "pyvelo.manage.load", "pyvelo.manage.validate", "pyvelo.manage.validate_names", "pyvelo.manage.defaults", "pyvelo.manage.operations", "pyvelo.manage.markers", "pyvelo.manage.state", "pyvelo.manage.durable_folders", "pyvelo.manage.file_lock", "pyvelo.manage.state_files", "pyvelo.manage.state_lock", "pyvelo.manage.state_store", "pyvelo.manage.state_text", "pyvelo.manage.pending", "pyvelo.manage.guard", "pyvelo.manage.token_file"]
+source_modules = ["pyvelo.manage.model", "pyvelo.manage.flatten", "pyvelo.manage.ownership", "pyvelo.manage.compare", "pyvelo.manage.plan", "pyvelo.manage.load", "pyvelo.manage.validate", "pyvelo.manage.validate_names", "pyvelo.manage.defaults", "pyvelo.manage.operations", "pyvelo.manage.markers", "pyvelo.manage.state", "pyvelo.manage.durable_folders", "pyvelo.manage.file_lock", "pyvelo.manage.state_files", "pyvelo.manage.state_lock", "pyvelo.manage.state_store", "pyvelo.manage.state_text", "pyvelo.manage.pending", "pyvelo.manage.guard", "pyvelo.manage.tokens.saved.file"]
 forbidden_modules = ["pyvelo.manage.bindings", "pyvelo.manage.snapshot", "pyvelo.manage.read"]
 
 [[tool.importlinter.contracts]]
@@ -48,6 +48,12 @@ name = "Bindings and the user model do not know the checks"
 type = "forbidden"
 source_modules = ["pyvelo.manage.bindings", "pyvelo.manage.model"]
 forbidden_modules = ["pyvelo.manage.checks"]
+
+[[tool.importlinter.contracts]]
+name = "The token commands are used through their package"
+type = "protected"
+protected_modules = ["pyvelo.manage.tokens.*"]
+allowed_importers = ["pyvelo.manage.tokens"]
 
 [tool.ruff]
 target-version = "py313"

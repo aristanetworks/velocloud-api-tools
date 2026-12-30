@@ -13,6 +13,7 @@ from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.adopt import adopt
+from pyvelo.manage.command_line import CommandParser
 from pyvelo.manage.compliance import observed_compliance, render_compliance
 from pyvelo.manage.drift_report import drift_lines, role_lines, unread_lines
 from pyvelo.manage.exit_codes import HELD, NOT_DONE, REFUSED
@@ -39,8 +40,7 @@ from pyvelo.manage.selection import (
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import StateError, StateSaveError
 from pyvelo.manage.state_files import opened_store, read_state
-from pyvelo.manage.token_commands import add_token_commands, run_token_command
-from pyvelo.manage.token_common import CommandParser
+from pyvelo.manage.tokens import add_token_commands, run_token_command
 from pyvelo.manage.validate import check
 from pyvelo.manage.yaml_write import WriteRefused
 

@@ -5,11 +5,7 @@ from typing import Final
 
 import pytest
 from pydantic import SecretStr
-from pyvelo.manage.token_file import (
-    OwnedToken,
-    SavedToken,
-    VcoTokens,
-)
+from pyvelo.manage.tokens.saved.file import OwnedToken, SavedToken, VcoTokens
 from tls_support import (
     Certificates,
 )

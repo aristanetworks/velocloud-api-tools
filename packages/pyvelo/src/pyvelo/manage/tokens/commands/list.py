@@ -6,9 +6,14 @@ from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from pyvelo.manage.token_common import CommandEndedError, printable, unwritten
-from pyvelo.manage.token_ends import Progress, carried_out
-from pyvelo.manage.token_file import SavedToken, VcoTokens, read_tokens, tokens_path
+from pyvelo.manage.tokens.endings import Progress, carried_out
+from pyvelo.manage.tokens.messages import CommandEndedError, printable, unwritten
+from pyvelo.manage.tokens.saved.file import (
+    SavedToken,
+    VcoTokens,
+    read_tokens,
+    tokens_path,
+)
 
 
 def list_tokens() -> int:
