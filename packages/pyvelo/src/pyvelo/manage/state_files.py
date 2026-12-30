@@ -6,8 +6,6 @@ several files from before the first until after the last, so that a stopped save
 finished. run.lock is empty and stays: see `state_lock`.
 """
 
-import os
-import tempfile
 import uuid
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -16,7 +14,7 @@ from pathlib import Path, PurePath, PurePosixPath
 from typing import Final, final
 
 from pyvelo.core.json import Json
-from pyvelo.manage.durable_folders import make_folder, sync_folder
+from pyvelo.manage.durable_folders import sync_folder, write_file
 from pyvelo.manage.file_names import state_stem
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.load import folder_of
@@ -116,7 +114,7 @@ class _FolderLayer:
         changes = dict(_changes(before, after))
         with save_lock(self._home, shared=False):
             if len(changes) > 1:
-                _write(self._home / _JOURNAL, journal_text(changes))
+                write_file(self._home / _JOURNAL, journal_text(changes))
                 _finish(self._home, changes)
             else:
                 _carry_out(self._home, changes)
@@ -359,27 +357,12 @@ def _carry_out(home: Path, changes: _Changes) -> None:
             _remove(home / name)
     for name, text in changes.items():
         if text is not None:
-            _write(home / name, text)
+            write_file(home / name, text)
 
 
 def _sweep(home: Path) -> None:
     for leftover in [*home.rglob(".tmp-*")]:
         leftover.unlink(missing_ok=True)
-
-
-def _write(path: Path, text: str) -> None:
-    make_folder(path.parent)
-    handle, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, path)  # noqa: PTH105  # atomic swap, patched in tests
-        sync_folder(path.parent)
-    except BaseException:
-        Path(name).unlink(missing_ok=True)
-        raise
 
 
 def _remove(path: Path) -> None:

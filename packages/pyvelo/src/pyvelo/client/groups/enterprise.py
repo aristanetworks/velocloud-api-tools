@@ -23,6 +23,13 @@ from pyvelo.client.exceptions import (
 )
 from pyvelo.client.filters.report import Reported, report_or_none
 from pyvelo.client.filters.translate import Split, item_keys, local_names, split
+from pyvelo.client.schemas.api_token import (
+    ApiTokenId,
+    ApiTokenValue,
+    CreatedApiToken,
+    CreateUserApiToken,
+    RefreshApiToken,
+)
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import (
     EDGE_LINK_FILTERS,
@@ -573,6 +580,42 @@ class EnterpriseGroup(Group):
     )
     """List enterprise API token names and lifetimes. The token value is available only
     at creation.
+    """
+
+    create_enterprise_api_token = Call(
+        method="enterprise/createApiToken",
+        request=CreateUserApiToken,
+        attributes=OperationAttributes(kind="access", effect="create"),
+        result=CreatedApiToken,
+    )
+    """Create an API token for an enterprise user and return its ID. The VCO refuses a
+    name it has used before at this level, even for a revoked token.
+    """
+
+    download_enterprise_api_token = Call(
+        method="enterprise/downloadApiToken",
+        request=ApiTokenId,
+        attributes=OperationAttributes(kind="access", effect="action"),
+        result=ApiTokenValue,
+    )
+    """Fetch the value of a newly created API token. The VCO gives it only once."""
+
+    revoke_enterprise_api_token = Call(
+        method="enterprise/revokeApiToken",
+        request=ApiTokenId,
+        attributes=OperationAttributes(kind="access", effect="delete"),
+        result=RowsModifiedConfirmation,
+    )
+    """Revoke an API token by ID. It stops working at once."""
+
+    refresh_enterprise_api_token = Call(
+        method="enterprise/refreshApiToken",
+        request=RefreshApiToken,
+        attributes=OperationAttributes(kind="access", effect="action"),
+        result=ApiTokenValue,
+    )
+    """Replace the value of an enterprise user's or a partner user's API token and start
+    its lifetime again. The old value stops working at once.
     """
 
     get_security_objects = ListCall(

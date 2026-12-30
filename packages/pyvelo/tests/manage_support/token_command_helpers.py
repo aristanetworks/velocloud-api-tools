@@ -1,0 +1,324 @@
+import errno
+import getpass
+import io
+import json
+import os
+import signal
+import ssl
+import stat
+import subprocess
+import sys
+from hashlib import sha256
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, NamedTuple, final
+
+import httpx2
+import pytest
+from pydantic import SecretStr
+from pyvelo.core.json import Json, dig
+from pyvelo.manage.__main__ import main
+from pyvelo.manage.tokens.saved.file import (
+    OwnedToken,
+    SavedToken,
+    TokenFile,
+    VcoTokens,
+    changing_tokens,
+    read_tokens,
+    tokens_path,
+)
+from tls_support import (
+    LIMIT,
+    CertificateFiles,
+)
+from token_vco import (
+    ALREADY_REVOKED,
+    COOKIE_START,
+    EXPIRED,
+    LEVELS,
+    NO_SUCH_TOKEN,
+    OWNER_NAMES,
+    PASSWORD,
+    PASSWORD_HASH,
+    REFRESHED,
+    REVOKED,
+    SALT,
+    LevelName,
+    Token,
+    TokenVco,
+    leaked,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+ALL_LEVELS: Final = tuple(LEVELS)
+USER: Final = LEVELS["operator"].username
+CLOSED: Final = " closed the connection before it answered"
+OPERATOR_READ: Final = LEVELS["operator"].read_user
+WHO: Final = {
+    "operator": f"the operator {USER}",
+    "msp": f"the MSP {OWNER_NAMES['msp']} ({LEVELS['msp'].username})",
+    "enterprise": (
+        f"the enterprise {OWNER_NAMES['enterprise']} ({LEVELS['enterprise'].username})"
+    ),
+}
+
+
+class Ran(NamedTuple):
+    status: int
+    out: str
+    err: str
+
+
+def fingerprint(files: CertificateFiles) -> str:
+    der = ssl.PEM_cert_to_DER_cert(files.pem)
+    return sha256(der).digest().hex(":").upper()
+
+
+@final
+class Commands:
+    def __init__(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.vco = TokenVco()
+        self.host = ""
+        self.trusted = ""
+        self.path = tokens_path(os.environ)
+        self.at: dict[str, Callable[[], None]] = {}
+        self.rewritten: dict[str, tuple[bytes, bytes]] = {}
+        self.prompts: list[str] = []
+        self.at_prompt: Callable[[], None] = lambda: None
+        self.typed = PASSWORD
+        self.secrets = [PASSWORD, COOKIE_START, PASSWORD_HASH, SALT]
+        self.shown: list[str] = []
+        self.printed: str | None = None
+        self.child = 0
+        self.piped = PASSWORD.encode()
+        self._capsys = capsys
+        self._monkeypatch = monkeypatch
+        monkeypatch.setattr(getpass, "getpass", self._typed)
+
+    def _typed(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        self.at_prompt()
+        return self.typed
+
+    def answer(self, request: httpx2.Request) -> httpx2.Response:
+        method = request.url.path.removeprefix("/portal/rest/")
+        if method == "/portal/":
+            body: Json = json.loads(request.content)
+            method = str(dig(body, "method"))
+        if method in self.at:
+            self.at.pop(method)()
+        response = self.vco(request)
+        if method in self.rewritten:
+            old, new = self.rewritten[method]
+            assert old in response.content
+            return httpx2.Response(200, content=response.content.replace(old, new))
+        return response
+
+    def pipe(self, content: bytes) -> None:
+        self._monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(content)))
+
+    def run(self, *words: str) -> Ran:
+        try:
+            status = main(["token", *words])
+        except SystemExit as ended:
+            status = ended.code if isinstance(ended.code, int) else -1
+        out, err = self._capsys.readouterr()
+        self.shown += [out, err]
+        return Ran(status, out, err)
+
+    def create(
+        self, *words: str, level: LevelName = "operator", trust: str | None = None
+    ) -> Ran:
+        accepted = self.trusted if trust is None else trust
+        return self.run(
+            *("create", self.host, "--username", LEVELS[level].username),
+            *(["--operator"] if level == "operator" else []),
+            *(["--trust-certificate", accepted] if accepted else []),
+            *words,
+        )
+
+    def add(self, token: str, *words: str, trust: str | None = None) -> Ran:
+        self.typed = token
+        accepted = self.trusted if trust is None else trust
+        trusting = ["--trust-certificate", accepted] if accepted else []
+        return self.run("add", self.host, *trusting, *words)
+
+    def process(self, redirected: str, *words: str, before: str = "") -> Ran:
+        return self.command(
+            redirected,
+            *("create", self.host, "--username", USER, "--operator"),
+            *("--password-stdin", "--trust-certificate", self.trusted, *words),
+            before=before,
+        )
+
+    def command(
+        self,
+        redirected: str,
+        *words: str,
+        before: str = "",
+        stdout: int = subprocess.PIPE,
+    ) -> Ran:
+        with subprocess.Popen(  # noqa: S603  # the command itself, with invented values
+            [  # each system keeps sh elsewhere
+                *("sh", "-c", f'{before} exec "$@" {redirected}', "sh"),
+                *(sys.executable, "-m", "pyvelo.manage", "token", *words),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=stdout,
+            stderr=subprocess.PIPE,
+        ) as child:
+            self.child = child.pid
+            try:
+                out, err = child.communicate(self.piped, timeout=3 * LIMIT)
+            finally:
+                child.kill()
+        ran = Ran(child.returncode, (out or b"").decode(), err.decode())
+        self.shown += ran[1:]
+        return ran
+
+    @property
+    def saved(self) -> TokenFile:
+        return read_tokens(self.path)
+
+    @property
+    def tokens(self) -> VcoTokens:
+        return self.saved.vcos[self.host]
+
+    def entry(self, level: LevelName) -> SavedToken | None:
+        kept = self.tokens
+        entries: dict[LevelName, SavedToken | None] = {
+            "operator": kept.operator,
+            "msp": kept.msps.get(LEVELS["msp"].owner_id),
+            "enterprise": kept.enterprises.get(LEVELS["enterprise"].owner_id),
+        }
+        return entries[level]
+
+    def save_old(
+        self,
+        level: LevelName,
+        *,
+        certificate: str | None = None,
+        token: Token | None = None,
+    ) -> Token:
+        old = self.vco.add_token(level) if token is None else token
+        self.secrets += old.values
+        fields = {
+            "token": SecretStr(old.value),
+            "token_id": old.id_,
+            "user": LEVELS[level].username,
+            "user_id": LEVELS[level].user_id,
+            "expires": old.expires,
+            "lifetime_days": 30,
+        }
+        there = self.saved.vcos.get(self.host, VcoTokens())
+        kept = there.model_copy(update={"certificate": certificate})
+        owner_id = LEVELS[level].owner_id
+        if level == "operator":
+            kept = kept.with_operator(SavedToken.model_validate(fields))
+        else:
+            owned = OwnedToken.model_validate({**fields, "name": OWNER_NAMES[level]})
+            scope = "msps" if level == "msp" else "enterprises"
+            kept = kept.with_owned(scope, owner_id, owned)
+        self.keep(kept)
+        return old
+
+    def keep(self, kept: VcoTokens) -> None:
+        with changing_tokens(self.path) as file:
+            file.save(file.tokens.with_vco(self.host, kept))
+
+    def assert_secrets_hidden(self, logged: list[str]) -> None:
+        text = "\n".join([*self.shown, *logged])
+        if self.printed is not None:
+            assert text.count(self.printed) == 1
+            text = text.replace(self.printed, "")
+        values = [value for one in self.vco.tokens.values() for value in one.values]
+        assert not leaked(text, *self.secrets, *values)
+
+    @property
+    def new(self) -> Token:
+        return [*self.vco.tokens.values()][-1]
+
+    @property
+    def live(self) -> list[Token]:
+        return [token for token in self.vco.tokens.values() if token.dead is None]
+
+
+def interrupt() -> None:
+    os.kill(os.getpid(), signal.SIGINT)
+
+
+def old_revoked(old: Token) -> str:
+    user = LEVELS[old.level].username
+    return f"the old token (ID {old.id_}, made for {user}) was revoked"
+
+
+def old_was_dead(old: Token) -> str:
+    return old_revoked(old).replace("was revoked", "did not work any more")
+
+
+def signers_of_revokes(commands: Commands) -> list[tuple[str | None, Json]]:
+    return [
+        (one.credential, one.params["id"])
+        for one in commands.vco.arrived
+        if one.method.endswith("/revokeApiToken")
+    ]
+
+
+def stopped_in_the_save(
+    monkeypatch: pytest.MonkeyPatch, *, replaced: bool, readable: bool = True
+) -> None:
+    replace = os.replace
+
+    def stopped(source: str, target: Path) -> None:
+        if replaced:
+            replace(source, target)
+        if not readable:
+            target.chmod(0o644)
+        interrupt()
+        interrupt()
+
+    monkeypatch.setattr(os, "replace", stopped)
+
+
+needs_full = pytest.mark.skipif(
+    not Path("/dev/full").exists(), reason="needs /dev/full"
+)
+REVOKE: Final = "network/revokeApiToken"
+DEAD: Final = pytest.mark.parametrize(
+    "why",
+    [REFRESHED, REVOKED, EXPIRED, ALREADY_REVOKED, NO_SUCH_TOKEN],
+    ids=["refreshed", "revoked", "expired", "revoked before", "unknown"],
+)
+WHOSE_ID: Final = pytest.mark.parametrize(
+    "of_new", [True, False], ids=["ID of the new token", "ID of another user's token"]
+)
+NOT_REVOKED: Final = [
+    pytest.param(b'"rows":0', "the VCO did not confirm it", id="no rows"),
+    pytest.param(b'"rows":1,"error":"kept"', "kept", id="an error"),
+    pytest.param(
+        b'"rows":"?"', "the answer to network/revokeApiToken cannot be read", id="odd"
+    ),
+]
+
+
+def cannot_save(_descriptor: int) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def folders_cannot_be_synced(
+    commands: Commands, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sync = os.fsync
+
+    def folders_fail(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EIO, "Input/output error")
+        sync(descriptor)
+
+    commands.at[OPERATOR_READ] = lambda: monkeypatch.setattr(os, "fsync", folders_fail)
+
+
+CLOSED_OUTPUT: Final = ">&-"

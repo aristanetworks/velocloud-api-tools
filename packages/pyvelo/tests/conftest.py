@@ -16,6 +16,7 @@ from pyvelo.testing import (
     make_jsonrpc_response,
     make_transport,
 )
+from tls_support import Certificates, made_certificates
 
 from ._type_support import JsonObject
 
@@ -57,3 +58,8 @@ def sent() -> list[JsonObject]:
 async def mock_vco_client() -> MockVcoClientFactory:
     """Factory that creates a VcoClient backed by a MockTransport."""
     return MockVcoClientFactory()
+
+
+@pytest.fixture(scope="session")
+def certificates(tmp_path_factory: pytest.TempPathFactory) -> Certificates:
+    return made_certificates(tmp_path_factory.mktemp("certificates"))

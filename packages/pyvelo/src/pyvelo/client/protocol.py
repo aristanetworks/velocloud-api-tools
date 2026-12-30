@@ -12,6 +12,7 @@ import inspect
 import json
 import math
 import re
+import ssl
 import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
@@ -168,7 +169,8 @@ class _AsyncStream(Protocol):
     async def aclose(self) -> None: ...
 
 
-async def _guard_tls_handshake(request: httpx2.Request) -> None:
+async def guard_tls_handshake(request: httpx2.Request) -> None:
+    """A request hook: close the connection when a cancellation ends its handshake."""
     # httpcore2's AnyIO backend closes the raw socket on Exception, but
     # CancelledError is a BaseException. Until TLS succeeds the pool doesn't
     # own the stream yet. Track only that interval via HTTPX's trace extension.
@@ -192,6 +194,18 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
             stream = None
 
     _ = request.extensions.setdefault("trace", trace)
+
+
+def check_rpc_result[T](method: str, response: JsonRpcResponse[T]) -> T:
+    """The result of *method*; a JSON-RPC error or an empty result is raised."""
+    if response.error is not None:
+        err = response.error
+        raise VcoOperationError(
+            method, err.message, code=err.code, data=err.data
+        ) from VcoApiError(err.code, err.message, err.data)
+    if response.result is None:
+        raise VcoEmptyResultError(method)
+    return response.result
 
 
 @lru_cache(maxsize=128)
@@ -218,7 +232,7 @@ class VcoClientProtocol(Protocol):
     _transport: httpx2.AsyncBaseTransport | None = None
     _vco_fqdn: str
     _token: SecretStr
-    _verify_ssl: bool
+    _verify_ssl: bool | ssl.SSLContext
     _timeout: float = 60.0
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
@@ -322,7 +336,7 @@ class VcoClientProtocol(Protocol):
             verify=self._verify_ssl,
             timeout=self._timeout,
             transport=self._transport,
-            event_hooks={"request": [_guard_tls_handshake]}
+            event_hooks={"request": [guard_tls_handshake]}
             if self._transport is None
             else None,
         )
@@ -404,17 +418,6 @@ class VcoClientProtocol(Protocol):
         self._notify_exchange(content, response, result_type=result_type)
         return validated
 
-    def _check_rpc_result[T](self, method: str, response: JsonRpcResponse[T]) -> T:
-        """Raise on JSON-RPC error or empty result, otherwise return the result."""
-        if response.error is not None:
-            err = response.error
-            raise VcoOperationError(
-                method, err.message, code=err.code, data=err.data
-            ) from VcoApiError(err.code, err.message, err.data)
-        if response.result is None:
-            raise VcoEmptyResultError(method)
-        return response.result
-
     async def _send_request(
         self,
         http_method: str,
@@ -483,7 +486,7 @@ class VcoClientProtocol(Protocol):
             validated_response = self._validated(
                 response_type, content, response, result_type=item_type
             )
-            result = self._check_rpc_result(method, validated_response)
+            result = check_rpc_result(method, validated_response)
 
             meta = result.metadata
             if meta.more:
@@ -554,7 +557,7 @@ class VcoClientProtocol(Protocol):
             response,
             result_type=result_type,
         )
-        return self._check_rpc_result(method, validated_response)
+        return check_rpc_result(method, validated_response)
 
     async def search(
         self,
@@ -618,7 +621,7 @@ class VcoClientProtocol(Protocol):
                 raise
         else:
             self._notify_exchange(content, response, result_type=item_type)
-            return self._check_rpc_result(method, list_response)
+            return check_rpc_result(method, list_response)
 
         pag_response = self._validated(
             JsonRpcResponse[PaginatedResult[item_type]],
@@ -626,7 +629,7 @@ class VcoClientProtocol(Protocol):
             response,
             result_type=item_type,
         )
-        page = self._check_rpc_result(method, pag_response)
+        page = check_rpc_result(method, pag_response)
 
         if page.metadata.more:
             if isinstance(request, PaginatedVcoModel):

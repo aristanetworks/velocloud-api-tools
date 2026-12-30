@@ -1,4 +1,7 @@
+import logging
 import os
+import signal
+from collections.abc import Generator
 from functools import partial
 from pathlib import Path
 from typing import get_args
@@ -9,6 +12,8 @@ from hub_role_ways import Start, WayName, started
 from hypothesis import settings
 from lab_stages import SPOKE_EDGES_STAGE
 from manage_testing import MockVcoClientFactory
+from tls_support import Certificates, tls_server
+from token_command_helpers import Commands, fingerprint
 
 settings.register_profile("deep", max_examples=500, deadline=None)
 if os.environ.get("HYPOTHESIS_PROFILE") == "deep":
@@ -29,3 +34,30 @@ def fake() -> FakeVco:
 def start(request: pytest.FixtureRequest, tmp_path: Path) -> Start:
     name: WayName = request.param
     return partial(started, name, tmp_path)
+
+
+@pytest.fixture
+def commands(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    certificates: Certificates,
+    caplog: pytest.LogCaptureFixture,
+) -> Generator[Commands]:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    caplog.set_level(logging.DEBUG)
+    made = Commands(capsys, monkeypatch)
+    with tls_server(certificates.self_signed, made.answer) as host:
+        made.host = host
+        made.trusted = fingerprint(certificates.self_signed)
+        yield made
+    formatter = logging.Formatter()
+    logged = [formatter.format(record) for record in caplog.get_records("call")]
+    made.assert_secrets_hidden(logged)
+
+
+@pytest.fixture
+def interrupts() -> Generator[None]:
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)

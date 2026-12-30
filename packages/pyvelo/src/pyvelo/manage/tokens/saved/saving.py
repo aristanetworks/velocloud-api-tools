@@ -1,0 +1,110 @@
+"""How the commands that save a token save it, end the old one, and tell how it went."""
+
+from typing import NamedTuple
+
+from pyvelo.manage.exit_codes import NOT_DONE
+from pyvelo.manage.tokens.endings import Progress
+from pyvelo.manage.tokens.messages import CommandEndedError, note, refusal
+from pyvelo.manage.tokens.saved.file import (
+    OpenTokenFile,
+    SavedToken,
+    TokenFileError,
+    VcoTokens,
+)
+from pyvelo.manage.tokens.vco.calls import CertificateCheck
+from pyvelo.manage.tokens.vco.levels import (
+    Level,
+    revoked_by_itself,
+    saved_token,
+    who_has,
+    with_token,
+)
+
+
+def tell_waiting() -> None:
+    """Say that the lock of the tokens file is waited for."""
+    note("another token command is changing the tokens file; waiting for it\n")
+
+
+def refuse_second(host: str, level: Level, kept: VcoTokens, *, replace: bool) -> None:
+    """Refuse a token beside the one *kept* at *level*, unless it is to *replace* it."""
+    saved = saved_token(kept, level)
+    if saved is not None and not replace:
+        raise refusal(
+            f"a token for {who_has(level, saved.user)} on {host} is saved already; to"
+            " revoke it and save a new one, run the command again with --replace"
+        )
+
+
+def described(host: str, level: Level, token: SavedToken) -> str:
+    """*token* as the line about it names it, up to its last day."""
+    who = who_has(level, token.user)
+    return f"a token for {who} on {host}, valid until {token.expires.date()}"
+
+
+class Place(NamedTuple):
+    """Where a command saves a token."""
+
+    file: OpenTokenFile
+    host: str
+    certificate: str | None
+    """The accepted certificate of the host, which is saved too."""
+
+
+def save_token(
+    place: Place,
+    level: Level,
+    token: SavedToken,
+    old: SavedToken | None,
+    progress: Progress,
+) -> None:
+    """Save *token* at *level*; *old*, which it replaces, is then left to revoke.
+
+    Raises `CommandEndedError` when that failed: with `NOT_DONE` if the file has *token*
+    all the same.
+    """
+    file, host, certificate = place
+    kept = with_token(file.tokens.kept_for(host), level, token)
+    kept = kept.model_copy(update={"certificate": certificate})
+    result = f"saved {described(host, level, token)}"
+    before = file.tokens
+    failure = None
+    try:
+        try:
+            file.save(before.with_vco(host, kept))
+        except TokenFileError as error:
+            failure = error
+        # A save can fail although the new file is in place. Equal content would not
+        # tell: the token can have been in the file before.
+        in_place = file.tokens is not before
+        if in_place:
+            progress.done(result, old)
+    except KeyboardInterrupt:
+        # A second Ctrl-C stops the save anywhere; the first one only asks to stop.
+        try:
+            file.read_again()
+        except (TokenFileError, KeyboardInterrupt):
+            progress.may_be_saved(old)
+        else:
+            if file.tokens.kept_for(host) == kept:
+                progress.done(result, old)
+        raise
+    if failure is not None:
+        raise CommandEndedError(NOT_DONE if in_place else 1, str(failure))
+
+
+async def end_old(
+    host: str,
+    level: Level,
+    old: SavedToken,
+    progress: Progress,
+    *,
+    verify: CertificateCheck,
+) -> None:
+    """Let the token that was replaced revoke itself; *progress* keeps how that went."""
+    revocation = await revoked_by_itself(host, level, old, verify=verify)
+    progress.not_revoked = revocation.failure
+    if revocation.failure is None:
+        progress.replaced = None
+        progress.ended = old
+        progress.ended_before = revocation.was_dead

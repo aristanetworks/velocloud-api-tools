@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import read
+from pyvelo.client.attributes import OperationAttributes, read
 from pyvelo.client.endpoints import Call, Group, ListCall
-from pyvelo.client.schemas.api_token import ApiTokenRow
+from pyvelo.client.schemas.api_token import (
+    ApiTokenId,
+    ApiTokenRow,
+    ApiTokenValue,
+    CreatedApiToken,
+    CreateUserApiToken,
+)
 from pyvelo.client.schemas.enterprise_proxy import (
     EnterpriseProxyCapabilitiesResult,
     EnterpriseProxyCloneableEnterpriseItem,
@@ -44,6 +50,7 @@ from pyvelo.client.schemas.enterprise_proxy import (
     GetEnterpriseProxyUser,
     GetEnterpriseProxyUsers,
 )
+from pyvelo.core import RowsModifiedConfirmation
 
 
 @final
@@ -132,6 +139,32 @@ class EnterpriseProxyGroup(Group):
         item=ApiTokenRow,
     )
     """List the partner's API tokens: names, lifetimes and the users they are for."""
+
+    create_enterprise_proxy_api_token = Call(
+        method="enterpriseProxy/createApiToken",
+        request=CreateUserApiToken,
+        attributes=OperationAttributes(kind="access", effect="create"),
+        result=CreatedApiToken,
+    )
+    """Create an API token for a partner user and return its ID. The VCO refuses a
+    name it has used before at this level, even for a revoked token.
+    """
+
+    download_enterprise_proxy_api_token = Call(
+        method="enterpriseProxy/downloadApiToken",
+        request=ApiTokenId,
+        attributes=OperationAttributes(kind="access", effect="action"),
+        result=ApiTokenValue,
+    )
+    """Fetch the value of a newly created API token. The VCO gives it only once."""
+
+    revoke_enterprise_proxy_api_token = Call(
+        method="enterpriseProxy/revokeApiToken",
+        request=ApiTokenId,
+        attributes=OperationAttributes(kind="access", effect="delete"),
+        result=RowsModifiedConfirmation,
+    )
+    """Revoke an API token by ID. It stops working at once."""
 
     get_enterprise_proxy_user = Call(
         method="enterpriseProxy/getEnterpriseProxyUser",

@@ -20,6 +20,7 @@ from pyvelo.client.exceptions import (
     VcoRateLimitError,
     VcoReadOnlyError,
     VcoScanBudgetError,
+    VcoTokenFormatError,
     VcoTokenOwnerError,
     VcoUserTypeUnknownError,
     VcoWebSocketConnectionError,
@@ -112,6 +113,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoUserTypeUnknownError(),
         VcoCredentialsError("VCO_HOST is not set"),
         VcoTokenOwnerError("The API token's row has no network."),
+        VcoTokenFormatError("The API token has no tokenUuid claim."),
         ConfigConflictError(1, "v1", "stale"),
     ]
     assert {type(error) for error in errors} == {*subclasses(VcoError), VcoError}

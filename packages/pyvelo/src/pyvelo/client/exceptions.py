@@ -151,9 +151,9 @@ def _format_validation_data(data: dict[str, Any]) -> str:
     parts: list[str] = []
     for err in errors:
         msg = err.get("message", "")
-        path = err.get("path", "")
-        err_code = err.get("code", "")
-        parts.append(f"  - [{err_code}] {path}: {msg}")
+        path = f"{found}: " if (found := err.get("path")) else ""
+        code = f"[{found}] " if (found := err.get("code")) else ""
+        parts.append(f"  - {code}{path}{msg}")
     for warn in warnings:
         msg = warn.get("message", "")
         path = warn.get("path", "")
@@ -235,6 +235,10 @@ class VcoTokenOwnerError(VcoError):
     """Raised when the API token's owner cannot be found."""
 
 
+class VcoTokenFormatError(VcoTokenOwnerError):
+    """Raised when the client's token is no API token, or not a whole one."""
+
+
 class VcoCredentialsError(VcoError):
     """Raised when VCO credentials cannot be loaded from the environment.
 
@@ -274,9 +278,61 @@ class ConfigConflictError(VcoError):
         )
 
 
+_DEAD_TOKEN_CODE: Final = -32000
+_DEAD_TOKEN_TEXTS: Final = frozenset(
+    {
+        "tokenError [api token invalid]",  # it was refreshed
+        "tokenError [Invalid API Token]",  # it was revoked
+        "tokenError [API Token has expired]",
+    }
+)
+
+
+def is_dead_token(error: VcoOperationError) -> bool:
+    """Whether *error* is the VCO refusing an API token that will never work again.
+
+    That is one that was refreshed or revoked, or has expired. The end of a login's
+    session is another error.
+    """
+    return error.code == _DEAD_TOKEN_CODE and error.error in _DEAD_TOKEN_TEXTS
+
+
+_VALIDATION_ERROR_CODE: Final = -32003
+_ENDED_TOKEN_MESSAGES: Final = frozenset(
+    {"Token has already been Revoked", "Token record does not exist"}
+)
+
+
+def is_revoke_of_ended_token(error: VcoOperationError) -> bool:
+    """Whether *error* refuses to revoke an API token because it works no more.
+
+    It was revoked before, or the VCO has no record of it.
+    """
+    listed = _listed_errors(cast("object", error.data))
+    return (
+        error.code == _VALIDATION_ERROR_CODE
+        and bool(listed)
+        and listed[0].get("message") in _ENDED_TOKEN_MESSAGES
+    )
+
+
 PRECONDITION_FAILED: Final = "UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED"
 """The code of the VCO's refusal of a stale module version, in
 ``error.data.error[]``."""
+
+
+def _listed_errors(data: object) -> list[Mapping[str, object]]:
+    """The entries of ``error[]`` in a JSON-RPC error's ``data``."""
+    if not isinstance(data, Mapping):
+        return []
+    entries = cast("Mapping[str, object]", data).get("error")
+    if not isinstance(entries, list):
+        return []
+    return [
+        cast("Mapping[str, object]", entry)
+        for entry in cast("list[object]", entries)
+        if isinstance(entry, Mapping)
+    ]
 
 
 def _lists_precondition(data: object) -> bool:
@@ -284,15 +340,8 @@ def _lists_precondition(data: object) -> bool:
 
     The entry is one of ``error[]`` with the code ``PRECONDITION_FAILED``.
     """
-    if not isinstance(data, Mapping):
-        return False
-    entries = cast("Mapping[str, object]", data).get("error")
-    if not isinstance(entries, list):
-        return False
     return any(
-        isinstance(entry, Mapping)
-        and cast("Mapping[str, object]", entry).get("code") == PRECONDITION_FAILED
-        for entry in cast("list[object]", entries)
+        entry.get("code") == PRECONDITION_FAILED for entry in _listed_errors(data)
     )
 
 

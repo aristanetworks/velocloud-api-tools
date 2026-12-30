@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import random
+import ssl
 import time
 from http import HTTPStatus
 from typing import Any, ClassVar, override
@@ -36,7 +37,8 @@ class VcoClient(VcoClientProtocol):
     With a ``transport`` the client sends every request through it, is
     connected from the moment it is built (no ``async with`` needed), and keeps
     the transport inside ``async with``; after the block it is closed like any
-    client. ``verify_ssl`` has no effect with a transport. Leaving the block
+    client. ``verify_ssl`` may be a context that decides which certificates to
+    accept; it has no effect with a transport. Leaving the block
     closes the transport, and entering a block again enters it again, so a
     transport that can be entered again (an ``httpx2`` one can) serves a second
     block.
@@ -50,7 +52,7 @@ class VcoClient(VcoClientProtocol):
         token: str,
         *,
         enterprise_id: int | None = None,
-        verify_ssl: bool = True,
+        verify_ssl: bool | ssl.SSLContext = True,
         timeout: float = 60.0,
         max_retries: int = _DEFAULT_MAX_RETRIES,
         max_concurrent_requests: int | None = None,
@@ -75,7 +77,7 @@ class VcoClient(VcoClientProtocol):
             setattr(self, name, group(self, enterprise_id=enterprise_id))
         self._vco_fqdn: str = vco_fqdn
         self._token: SecretStr = SecretStr(clean_token(token))
-        self._verify_ssl: bool = verify_ssl
+        self._verify_ssl: bool | ssl.SSLContext = verify_ssl
         self._timeout: float = timeout
         self._max_retries: int = max_retries
         self._read_only: bool = read_only
