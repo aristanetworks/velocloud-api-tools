@@ -49,18 +49,20 @@ the folder in which it keeps what it last applied.
 # Show what the files call for, without a VCO.
 python -m pyvelo.manage plan DIR
 
-# Show what an apply would change in the VCO. This only reads.
+# Show what an apply would change in the VCO, and what it would hold back. This
+# only reads.
 python -m pyvelo.manage plan DIR --state STATE
 
 # Print that same plan, then apply it and report what was done.
 python -m pyvelo.manage apply DIR --state STATE --commit COMMIT
 ```
 
-`plan --state` also says what changed in the VCO outside these commands and what
-cannot be read. A run that would be refused prints only why. It saves nothing, in the
-state folder either. Its exit status is that of `drift`: 0, also when there are changes
-to apply; 3 when the run would be refused; 4 when something cannot be read; 5 when
-something changed outside.
+`plan --state` marks a change that an apply would not make with `?` and says why,
+for example because a setting that is saved with it cannot be read. It also says what
+changed in the VCO outside these commands and what cannot be read. A run that would be
+refused prints only why. It saves nothing, in the state folder either. Its exit status
+is that of `drift`: 0, also when there are changes to apply; 3 when the run would be
+refused; 4 when something cannot be read; 5 when something changed outside.
 
 `apply` and `rollback` print their plan before they send the first change. They do
 not wait for an answer: to look first, run `plan --state`.

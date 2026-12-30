@@ -12,6 +12,7 @@ from execute_helpers import (
     edit_group,
     fail_read_after,
     group_folder,
+    leave_group,
     record_all,
     rename_group,
     shorten_guest_lease,
@@ -76,14 +77,12 @@ def test_drift_says_which_object_stops_being_managed_and_writes_nothing(
     common = [str(folder), "--state", str(state)]
     assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
     asyncio.run(edit_group(fake))
-    (folder / GROUP_FILE).unlink()
-    with (folder / "target.yaml").open("a") as file:
-        _ = file.write(f"stop_managing:\n  address_groups: [{GROUP.name}]\n")
+    leave_group(folder)
     before, sent = store_text(state), writes(fake)
     _ = capsys.readouterr()
     assert main(["drift", *common], client=fake.client()) == 0
     assert capsys.readouterr().out == (
-        "AddressGroup ut1-dc-servers: listed under stop_managing; the next apply stops"
+        "AddressGroup ut1-dc-servers: listed under stop_managing; an apply stops"
         " managing it and sends nothing for it\n"
     )
     assert store_text(state) == before
@@ -336,9 +335,7 @@ def test_drift_does_not_list_what_it_cannot_read_of_an_object_no_longer_managed(
     _ = capsys.readouterr()
     assert main(["drift", *common], client=fake.client()) == 4
     assert "unknownSetting" in capsys.readouterr().out
-    (folder / GROUP_FILE).unlink()
-    with (folder / "target.yaml").open("a") as file:
-        _ = file.write(f"stop_managing:\n  address_groups: [{GROUP.name}]\n")
+    leave_group(folder)
     assert main(["drift", *common], client=fake.client()) == 0
     assert "unknownSetting" not in capsys.readouterr().out
 
@@ -395,7 +392,7 @@ def test_drift_names_a_hub_whose_role_differs_from_the_backhaul_list(
     assert main(["drift", *common], client=fake.client()) == 5
     assert capsys.readouterr().out == (
         'profiles/ut1-spoke.yaml segments["Global Segment"].vpn (device settings): the'
-        " role of ut1-hub-1 differs from the list; the next apply sends: enable"
+        " role of ut1-hub-1 differs from the list; an apply sends: enable"
         " backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)\n"
     )
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 0

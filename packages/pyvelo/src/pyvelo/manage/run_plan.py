@@ -1,7 +1,8 @@
-"""What a run would do, as text and as an exit status, before anything is written."""
+"""What a run would do, as text and an exit status, before anything is written."""
 
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import PurePosixPath
+from typing import NamedTuple
 
 from pyvelo.manage.drift_report import drift_lines, role_lines, unread_lines
 from pyvelo.manage.exit_codes import HELD, NOT_DONE, REFUSED
@@ -13,23 +14,24 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import render_plan
 from pyvelo.manage.plan_run import Planned
-from pyvelo.manage.read import Seen, read_snapshot
+from pyvelo.manage.read import read_snapshot
 from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.schedule_io import held_reasons
+
+
+class Shown(NamedTuple):
+    """What a command that sends nothing prints, and how it ends."""
+
+    text: str
+    status: int
 
 
 def _text(lines: Iterable[str]) -> str:
     return "".join(f"{line}\n" for line in lines)
 
 
-def _seen(planned: Planned | RunReport) -> Seen:
-    return {} if planned.snapshot is None else read_snapshot(planned.snapshot)
-
-
-def _outside_lines(planned: Planned | RunReport, seen: Seen) -> Iterator[str]:
-    """What changed outside the run."""
-    yield from drift_lines(planned.plan, planned.guarded, planned.files)
-    if isinstance(planned, Planned):
-        yield from role_lines(planned.plan, planned.scheduled, seen, planned.files)
+def _refusal(report: RunReport) -> str:
+    return "" if report.refused is None else f"{report.refused}\n"
 
 
 def _files_by_any_name(documents: Documents) -> Mapping[ResourceKey, PurePosixPath]:
@@ -42,46 +44,32 @@ def _coming_lines(planned: Planned, documents: Documents) -> Iterator[str]:
     """What the run stops managing, and the high availability it sets."""
     for key in planned.forgotten:
         yield (
-            f"{key.label}: listed under stop_managing; the next apply stops managing it"
+            f"{key.label}: listed under stop_managing; an apply stops managing it"
             " and sends nothing for it"
         )
     pairs = changed_high_availability(planned.plan, planned.scheduled, planned.snapshot)
     yield from planned_lines(documents.edges, pairs)
 
 
-def _planned_drift(planned: Planned, documents: Documents) -> Iterator[str]:
-    seen = _seen(planned)
-    yield from _outside_lines(planned, seen)
-    yield from unread_lines(seen, planned.files)
-    yield from _coming_lines(planned, documents)
-
-
-def render_drift(planned: Planned | RunReport, documents: Documents) -> str:
+def show_drift(planned: Planned | RunReport, documents: Documents) -> Shown:
     """What changed outside the run or cannot be read, after any refusal."""
-    if isinstance(planned, Planned):
-        return _text(_planned_drift(planned, documents))
-    seen = _seen(planned)
-    # A run refused before its renames were applied has the objects' old names.
-    unread = unread_lines(seen, _files_by_any_name(documents))
-    return _refusal(planned) + _text([*_outside_lines(planned, seen), *unread])
+    files = documents.files
+    seen = {} if planned.snapshot is None else read_snapshot(planned.snapshot)
+    outside = [*drift_lines(planned.plan, planned.guarded, files)]
+    if isinstance(planned, RunReport):
+        # A run refused before its renames were applied has the objects' old names.
+        unread = unread_lines(seen, _files_by_any_name(documents))
+        return Shown(_refusal(planned) + _text([*outside, *unread]), REFUSED)
+    outside += role_lines(planned.plan, planned.scheduled, seen, files)
+    unread = [*unread_lines(seen, files)]
+    status = NOT_DONE if outside else HELD if unread else 0
+    return Shown(_text([*outside, *unread, *_coming_lines(planned, documents)]), status)
 
 
-def _refusal(report: RunReport) -> str:
-    return "" if report.refused is None else f"{report.refused}\n"
-
-
-def render_run_plan(planned: Planned | RunReport, documents: Documents) -> str:
+def show_run_plan(planned: Planned | RunReport, documents: Documents) -> Shown:
     """The changes of the run and what `drift` says beside them, or its refusal."""
     if isinstance(planned, RunReport):
-        return _refusal(planned)
-    return render_plan(planned.plan) + _text(_planned_drift(planned, documents))
-
-
-def run_plan_status(planned: Planned | RunReport) -> int:
-    """The exit status of a command that shows *planned* and sends nothing."""
-    if isinstance(planned, RunReport):
-        return REFUSED
-    seen = _seen(planned)
-    if any(_outside_lines(planned, seen)):
-        return NOT_DONE
-    return HELD if any(unread_lines(seen, planned.files)) else 0
+        return Shown(_refusal(planned), REFUSED)
+    drift = show_drift(planned, documents)
+    changes = render_plan(planned.plan, held=held_reasons(planned.scheduled))
+    return drift._replace(text=changes + drift.text)

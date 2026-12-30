@@ -93,8 +93,6 @@ class Planned:
     """The listed objects the run stops managing."""
     edges: EdgeReader
     """The plan's reads of edges, with each edge that a check read."""
-    files: Mapping[ResourceKey, PurePosixPath]
-    """The file each resource the files state came from."""
 
     @property
     def context(self) -> Context:
@@ -470,7 +468,6 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             found,
             forgotten.keys,
             edges,
-            documents.files,
         )
         _ask(before_writes, run)
     except (
@@ -509,15 +506,17 @@ async def plan_unwritten(  # noqa: PLR0913 (the run's inputs and what it checks)
     *,
     version: Callable[[], str] = unix_ms,
     complete: bool = False,
+    stamps_comments: bool = False,
     checks_values: bool = True,
 ) -> Planned | RunReport:
-    """Plan a run on *state* held in memory, which saves nothing."""
+    """Plan a run on *state* held in memory, which saves nothing (see `plan_run`)."""
     return await plan_run(
         documents,
         client,
         Store(state),
         version=version,
         complete=complete,
+        stamps_comments=stamps_comments,
         checks_values=checks_values,
     )
 

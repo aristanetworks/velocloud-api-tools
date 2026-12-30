@@ -209,7 +209,7 @@ def role_lines(
             if any(_relisted(change, at, hub) for change in changes.get(key, ())):
                 continue
             call = calls.get((key, segment, hub))
-            sends = "" if call is None else f"; the next apply sends: {call}"
+            sends = "" if call is None else f"; an apply sends: {call}"
             yield (
                 f"{_at(key, at, files)}: the role of {hub} differs from the list{sends}"
             )

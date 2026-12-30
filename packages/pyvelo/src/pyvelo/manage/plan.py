@@ -2,6 +2,8 @@
 
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final
 
 from pyvelo.core.json import ABSENT
 from pyvelo.manage.compare import (
@@ -181,23 +183,44 @@ def _line(change: FieldChange) -> str:  # noqa: PLR0911 (one return per outcome)
         case FieldOutcome.REFUSED:
             return f"x {path}: {change.reason}"
         case FieldOutcome.HELD:
-            return f"? {path}: {change.reason} (held)"
+            return _held_line(change.path, change.reason)
         case FieldOutcome.RELEASED:
             return f"> {path}: no longer stated; the VCO keeps {observed}"
         case FieldOutcome.NOTHING:
             raise ValueError("a change is never NOTHING")
 
 
-def _lines(comparison: ResourceComparison) -> Iterator[str]:
+def _held_line(path: FieldPath, why: str | None) -> str:
+    return f"? {render_path(path)}: {why} (held)"
+
+
+def _lines(
+    comparison: ResourceComparison, held: Mapping[FieldPath, str]
+) -> Iterator[str]:
     key = comparison.key
     reason = f": {comparison.reason}" if comparison.reason else ""
     yield f"{comparison.action} {key.label}{reason}"
     for change in sorted(comparison.changes, key=lambda c: c.path):
-        yield f"  {_line(change)}"
+        why = held.get(change.path)
+        yield f"  {_line(change) if why is None else _held_line(change.path, why)}"
 
 
-def render_plan(plan: Plan) -> str:
-    """*plan* as text: a header per resource, then a line per change."""
+_NOTHING_HELD: Final[Mapping[ResourceKey, Mapping[FieldPath, str]]] = MappingProxyType(
+    {}
+)
+
+
+def render_plan(
+    plan: Plan,
+    *,
+    held: Mapping[ResourceKey, Mapping[FieldPath, str]] = _NOTHING_HELD,
+) -> str:
+    """*plan* as text: a header per resource, then a line per change.
+
+    A change that *held* has a reason for is shown as held, not as made.
+    """
     return "".join(
-        f"{line}\n" for comparison in plan.resources for line in _lines(comparison)
+        f"{line}\n"
+        for comparison in plan.resources
+        for line in _lines(comparison, held.get(comparison.key, {}))
     )

@@ -25,7 +25,7 @@ from pyvelo.manage.plan_run import BeforeWrites, Planned, plan_unwritten
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.read import read_snapshot, render_observations
 from pyvelo.manage.run import apply, roll_back
-from pyvelo.manage.run_plan import render_drift, render_run_plan, run_plan_status
+from pyvelo.manage.run_plan import Shown, show_drift, show_run_plan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.selection import (
     EVERYTHING,
@@ -177,7 +177,7 @@ def _reported(report: RunReport | None, *, show_defaults: bool = False) -> int:
 
 def _printing_plan(documents: Documents) -> BeforeWrites:
     def show(planned: Planned) -> None:
-        sys.stdout.write(render_run_plan(planned, documents))
+        sys.stdout.write(show_run_plan(planned, documents).text)
         sys.stdout.flush()
 
     return show
@@ -289,20 +289,26 @@ def _show_run(
     documents: Documents,
     state: Path,
     client: VcoClientProtocol | None,
-    render: Callable[[Planned | RunReport, Documents], str],
+    show: Callable[[Planned | RunReport, Documents], Shown],
+    *,
+    stamps_comments: bool,
 ) -> int:
-    """Print the next apply's plan as *render* says it; nothing is sent or saved."""
+    """Print what *show* says of an apply's plan; nothing is sent or saved."""
     planned = _reached(
         client,
         lambda vco: plan_unwritten(
-            documents, vco, read_state(state, documents.target.name)
+            documents,
+            vco,
+            read_state(state, documents.target.name),
+            stamps_comments=stamps_comments,
         ),
         read_only=True,
     )
     if planned is None:
         return FAILED
-    sys.stdout.write(render(planned, documents))
-    return run_plan_status(planned)
+    shown = show(planned, documents)
+    sys.stdout.write(shown.text)
+    return shown.status
 
 
 def _explained(command: Callable[[], int]) -> int:
@@ -348,7 +354,9 @@ def main(
             client,
             show_defaults=args.show_defaults,
         ),
-        "drift": lambda: _show_run(documents, args.state, client, render_drift),
+        "drift": lambda: _show_run(
+            documents, args.state, client, show_drift, stamps_comments=False
+        ),
         "rollback": lambda: _rollback(
             documents, args.state, _named(args), args.commit, client
         ),
@@ -358,7 +366,9 @@ def main(
         "plan": lambda: (
             _print_plan(documents)
             if args.state is None
-            else _show_run(documents, args.state, client, render_run_plan)
+            else _show_run(
+                documents, args.state, client, show_run_plan, stamps_comments=True
+            )
         ),
     }
     return _explained(commands[args.command])

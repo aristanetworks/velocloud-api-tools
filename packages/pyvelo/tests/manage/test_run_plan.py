@@ -2,8 +2,6 @@ import asyncio
 import io
 import sys
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
-from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Final
 
@@ -15,6 +13,10 @@ from execute_helpers import (
     group_applied,
     group_folder,
     ids_of,
+    leave_group,
+    make_cloud_security_unreadable,
+    u1_applied,
+    with_group,
     writes,
 )
 from fake_vco import FakeVco
@@ -30,29 +32,32 @@ from pyvelo.manage.selection import Named
 from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
 from schedule_documents import GROUP_ONLY, leaving
-from schedule_edits import SPOKE_FILE
-from schedule_helpers import GROUP, HUB_AND_SPOKES, copy_hub_and_spokes, edit
+from schedule_edits import (
+    SPOKE_EDGE_FILES,
+    SPOKE_FILE,
+    remove_guest_addresses,
+    remove_guest_vlan,
+)
+from schedule_helpers import (
+    GROUP,
+    HUB_AND_SPOKES,
+    SPOKE,
+    copy_hub_and_spokes,
+    edit,
+)
 from state_helpers import contents
 
 REFUSAL: Final = "refused: the token may not do this"
+CHANGED: Final = with_group(GROUP_ONLY, GROUP.name, None)
+BLOCKS_X: Final = """\
+          destination: {address_group: ut1-dc-servers}
+        action: deny
+"""
 CREATES_THE_GROUP: Final = "create AddressGroup ut1-dc-servers\n"
 
 
 def add_prefix(folder: Path) -> None:
     edit(folder, GROUP_FILE, "prefixes: [", "prefixes: [10.98.0.0/16, ")
-
-
-def with_a_prefix_more() -> Documents:
-    group = GROUP_ONLY.address_groups[GROUP.name]
-    more = (*group.prefixes, IPv4Network("10.98.0.0/16"))
-    changed = group.model_copy(update={"prefixes": more})
-    return replace(GROUP_ONLY, address_groups={GROUP.name: changed})
-
-
-def leave_group(folder: Path) -> None:
-    (folder / GROUP_FILE).unlink()
-    with (folder / "target.yaml").open("a") as file:
-        _ = file.write(f"stop_managing:\n  address_groups: [{GROUP.name}]\n")
 
 
 def test_plan_with_state_sends_only_reads_and_leaves_the_state_folder_alone(
@@ -101,7 +106,7 @@ def test_apply_starts_with_what_plan_with_state_printed(
         _ = file.write(ON_GE2)
     planned = applied_as_planned("c2")
     assert f'{GROUP_FILE} prefixes["10.7.0.0/16"]: last applied' in planned
-    assert "Edge ut1-spoke-2: the next apply sets high availability" in planned
+    assert "Edge ut1-spoke-2: an apply sets high availability" in planned
     edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
     delete_group(fake, GROUP.name)
     refused = printed("plan")
@@ -175,6 +180,67 @@ def test_plan_with_state_ends_like_drift(
     assert (out == "") is (told == "")
 
 
+async def test_a_change_the_run_holds_back_is_planned_as_held_with_its_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    remove_guest_vlan(folder)
+    remove_guest_addresses(folder, *SPOKE_EDGE_FILES)
+    edit(folder, SPOKE_EDGE_FILES[1], "10.2.10.1/24", "10.2.11.1/24")
+    _ = make_cloud_security_unreadable(fake, SPOKE.name)
+    command = ["plan", str(folder), "--state", str(state)]
+    assert await asyncio.to_thread(main, command, fake.client()) == 4
+    unreadable = "cloud security: no service with logicalId None"
+    security = 'segments["Global Segment"].cloud_security'
+    why = f"held with {security}: {unreadable} (held)"
+    kept = f"kept while Profile ut1-spoke keeps VLAN guest, whose removal is {why}"
+    fields = (
+        "addressing",
+        "advertise",
+        "dhcp",
+        "dns_proxy",
+        "ping_response",
+        "segment",
+        "vlan_id",
+    )
+    assert capsys.readouterr().out.splitlines() == [
+        "update Profile ut1-spoke",
+        f"  ? models.edge6X0.interfaces.GE2: {why}",
+        f"  ? {security}: {unreadable} (held)",
+        *(f"  ? vlans.guest.{field}: {why}" for field in fields),
+        "update Edge ut1-spoke-1",
+        f"  ? vlans.guest.address: {kept}",
+        f"  ? vlans.guest.fixed: {kept}",
+        "update Edge ut1-spoke-2",
+        '  + vlans.corp.address = "10.2.11.1/24"',
+        f"  ? vlans.guest.address: {kept}",
+        f"  ? vlans.guest.fixed: {kept}",
+        f"{SPOKE_FILE} {security} (device settings): cannot be read: {unreadable}",
+    ]
+
+
+def test_plan_with_state_refuses_a_comment_whose_author_is_not_found_as_apply_does(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), copy_hub_and_spokes(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    edit(folder, SPOKE_FILE, BLOCKS_X, f"{BLOCKS_X}        comments: [a]\n")
+    _ = capsys.readouterr()
+    printed: list[str] = []
+    for command in (["plan", *common], ["apply", *common, "--commit", "c2"]):
+        fake.fail_next("enterprise/getApiTokens")
+        assert main(command, client=fake.client()) == 3
+        printed.append(capsys.readouterr().out)
+    planned, applied = printed
+    assert planned.startswith("the author of the comments the run adds is not found: ")
+    assert applied == planned
+    tokens_read = fake.count("enterprise/getApiTokens")
+    assert main(["drift", *common], client=fake.client()) == 0
+    assert fake.count("enterprise/getApiTokens") == tokens_read
+
+
 type Run = Callable[
     [Documents, VcoClientProtocol, Store, BeforeWrites], Awaitable[RunReport]
 ]
@@ -219,14 +285,14 @@ async def test_a_refusal_before_the_writes_sends_none(tmp_path: Path, run: Run) 
         return REFUSAL
 
     with opened_store(tmp_path, "lab") as store:
-        report = await run(with_a_prefix_more(), fake.client(), store, refuse)
+        report = await run(CHANGED, fake.client(), store, refuse)
     assert report.refused == REFUSAL
     assert not report.ok
     assert [planned.plan for planned in given] == [report.plan]
     assert writes(fake) == sent
     assert contents(tmp_path) == before
     with opened_store(tmp_path, "lab") as store:
-        _ = await run(with_a_prefix_more(), fake.client(), store, lambda _: None)
+        _ = await run(CHANGED, fake.client(), store, lambda _: None)
     assert len(writes(fake)) > len(sent)
 
 

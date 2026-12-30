@@ -331,6 +331,12 @@ def group_folder(root: Path) -> Path:
     return folder
 
 
+def leave_group(folder: Path) -> None:
+    (folder / GROUP_FILE).unlink()
+    with (folder / "target.yaml").open("a") as file:
+        _ = file.write(f"stop_managing:\n  address_groups: [{GROUP.name}]\n")
+
+
 def device_settings_row(fake: FakeVco, configuration: int) -> Row:
     (settings,) = (
         row

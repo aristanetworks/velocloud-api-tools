@@ -3,7 +3,7 @@
 from collections.abc import Collection, Iterator, Mapping
 
 from pyvelo.manage.compliance import render_compliance
-from pyvelo.manage.flatten import Flat, render_path
+from pyvelo.manage.flatten import FieldPath, Flat, render_path
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
@@ -42,6 +42,14 @@ def _why(hold: Hold) -> str:
             return f"held with {field}: {reason}"
         case _:
             return f"{reason}"
+
+
+def held_reasons(schedule: Schedule) -> dict[ResourceKey, dict[FieldPath, str]]:
+    """Why each change that *schedule* holds is not made, by resource and path."""
+    reasons: dict[ResourceKey, dict[FieldPath, str]] = {}
+    for hold in schedule.held:
+        reasons.setdefault(hold.resource, {})[hold.change.path] = _why(hold)
+    return reasons
 
 
 def _lines(schedule: Schedule, *, show_defaults: bool) -> Iterator[str]:
