@@ -124,13 +124,13 @@ NOTHING_READ: Final = Snapshot({}, {}, {}, {}, (), {}, {}, {}, {}, {}, {}, {})
 
 def _object(value: Json) -> dict[str, Json]:
     if not is_dict(value):
-        raise TypeError(f"expected a JSON object, got {value!r}")
+        raise TypeError(f"expected a JSON object, got {type(value).__name__}")
     return value
 
 
 def _rows(value: Json) -> list[dict[str, Json]]:
     if not is_list(value):
-        raise TypeError(f"expected a JSON array, got {value!r}")
+        raise TypeError(f"expected a JSON array, got {type(value).__name__}")
     return [_object(row) for row in value]
 
 
