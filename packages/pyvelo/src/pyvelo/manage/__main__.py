@@ -1,4 +1,4 @@
-"""Command line for configuration files (`plan`, `apply`, …), `schema` and `token`."""
+"""Command line for files (`plan`, `apply`, …), `activation`, `schema` and `token`."""
 
 import argparse
 import asyncio
@@ -6,10 +6,17 @@ import json
 import sys
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.manage.activation import (
+    activations_json,
+    activations_text,
+    edges_named,
+    read_activations,
+)
 from pyvelo.manage.adopt import adopt
 from pyvelo.manage.command_line import PROGRAM, CommandParser
 from pyvelo.manage.compliance import observed_compliance, render_compliance
@@ -58,6 +65,17 @@ def _showing_defaults(verb: argparse.ArgumentParser) -> None:
         "--show-defaults",
         action="store_true",
         help="name each default a save in the VCO adds, instead of a count",
+    )
+
+
+def _add_activation_commands(activation: argparse.ArgumentParser) -> None:
+    commands = activation.add_subparsers(dest="activation_command", required=True)
+    show = commands.add_parser(
+        "show", help="print the activation keys of the edges named, or --all"
+    )
+    _selecting(show)
+    show.add_argument(
+        "--json", dest="as_json", action="store_true", help="print them as JSON"
     )
 
 
@@ -120,6 +138,9 @@ def _parser() -> argparse.ArgumentParser:
         "adopt", help="write the VCO's values at the changes named, or --all, into DIR"
     )
     _selecting(adopted)
+    _add_activation_commands(
+        commands.add_parser("activation", help="show the activation keys of edges")
+    )
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")
     schema.add_argument("kind", choices=sorted(json_schemas()))
     add_token_commands(
@@ -173,16 +194,12 @@ def _print_observed(
 ) -> int:
     names = documents.resource_names()
     enterprise = documents.target.enterprise
-    try:
-        with _way(documents, client, trial=None) as way:
-            snapshot = _done(
-                way,
-                lambda vco: observe(vco, enterprise=enterprise, names=names, ids={}),
-                read_only=True,
-            )
-    except ObserveError as error:
-        sys.stderr.write(f"{error}\n")
-        return FAILED
+    with _way(documents, client, trial=None) as way:
+        snapshot = _done(
+            way,
+            lambda vco: observe(vco, enterprise=enterprise, names=names, ids={}),
+            read_only=True,
+        )
     observations = read_snapshot(snapshot)
     sys.stdout.write(render_observations(observations))
     compliance = observed_compliance(snapshot, documents)
@@ -354,6 +371,28 @@ def _plan_with_state(
     return started.status
 
 
+def _show_activations(
+    documents: Documents,
+    state: Path,
+    named: _Named,
+    client: VcoClientProtocol | None,
+    *,
+    as_json: bool,
+) -> int:
+    held = read_state(state, documents.target.name)
+    edges = edges_named(_selection(documents, named), held)
+    with _way(documents, client, trial=None) as way:
+        found = _done(
+            way,
+            lambda vco: read_activations(
+                vco, documents.target, held, edges, now=datetime.now(UTC)
+            ),
+            read_only=True,
+        )
+    sys.stdout.write(activations_json(found) if as_json else activations_text(found))
+    return NOT_DONE if any(one.state is None for one in found) else 0
+
+
 def _explained(command: Callable[[], int]) -> int:
     """*command*'s exit status; what refuses or ends it is said and has its own."""
     try:
@@ -365,15 +404,15 @@ def _explained(command: Callable[[], int]) -> int:
             " continue\n"
         )
         return NOT_DONE
-    except StateError as error:
+    except (StateError, WriteRefused) as error:
         sys.stdout.write(f"refused: {error}\n")
         return REFUSED
     except SelectionRefused as refused:
         sys.stdout.write(f"{refused}\n")
         return REFUSED
-    except WriteRefused as refused:
-        sys.stdout.write(f"refused: {refused}\n")
-        return REFUSED
+    except ObserveError as error:
+        sys.stderr.write(f"{error}\n")
+        return FAILED
     except CommandEndedError as error:
         sys.stderr.write(f"{error}\n")
         return error.status
@@ -412,6 +451,9 @@ def main(
         ),
         "adopt": lambda: _adopt(
             documents, args.directory, args.state, _named(args), client
+        ),
+        "activation": lambda: _show_activations(
+            documents, args.state, _named(args), client, as_json=args.as_json
         ),
         "plan": lambda: (
             _print_plan(documents)

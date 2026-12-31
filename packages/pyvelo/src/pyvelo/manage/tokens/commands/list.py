@@ -4,6 +4,7 @@ import os
 import sys
 from datetime import UTC, datetime
 
+from pyvelo.manage.columns import aligned
 from pyvelo.manage.exit_codes import FAILED
 from pyvelo.manage.tokens.endings import Progress, carried_out
 from pyvelo.manage.tokens.messages import CommandEndedError, printable, unwritten
@@ -31,13 +32,7 @@ def _table() -> str:
         (host, one.whose, printable(one.token.user), _validity(one.token, now))
         for host, one in tokens_of_every_host(tokens)
     ]
-    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
-    return "\n".join(
-        "  ".join(
-            cell.ljust(width) for cell, width in zip(row, widths, strict=True)
-        ).rstrip()
-        for row in rows
-    )
+    return aligned(rows)
 
 
 def _validity(token: SavedToken, now: datetime) -> str:
