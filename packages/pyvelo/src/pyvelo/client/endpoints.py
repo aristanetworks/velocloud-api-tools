@@ -385,7 +385,7 @@ def confirm_rows(
     *uncounted* says what is wrong with an answer that has no count.
     """
     if answer.error:
-        raise VcoUnconfirmedError(operation, answer.error)
+        raise VcoUnconfirmedError(operation, answer.error, is_vco_text=True)
     if answer.rows is None:
         raise VcoUnconfirmedError(operation, uncounted)
     if answer.rows < 1:

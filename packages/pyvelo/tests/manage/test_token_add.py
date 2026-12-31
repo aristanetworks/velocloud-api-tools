@@ -422,7 +422,7 @@ def test_add_replace_that_cannot_revoke_names_the_old_token(
 ) -> None:
     old = commands.save_old("operator")
     new = commands.vco.add_token("operator")
-    commands.rewritten[REVOKE] = (b'"rows":1', instead)
+    commands.rewritten[REVOKE] = (b'{"rows":1}', instead)
     ran = commands.add(new.value, "--replace")
     assert ran.status == 5
     saved, left = ran.out.splitlines()

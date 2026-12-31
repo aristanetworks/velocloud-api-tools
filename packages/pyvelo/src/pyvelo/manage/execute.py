@@ -13,6 +13,7 @@ import httpx2
 from pydantic import ValidationError
 
 from pyvelo.client.exceptions import (
+    NOT_CONFIRMED,
     ConfigConflictError,
     VcoOperationError,
     VcoUnconfirmedError,
@@ -124,6 +125,15 @@ def _lost(error: Exception) -> _Stopped:
     )
 
 
+def _unconfirmed_told(unconfirmed: VcoUnconfirmedError) -> str:
+    """The VCO's own text, or in pyvelo's words why its answer confirms nothing."""
+    text = printable(unconfirmed.error)
+    if unconfirmed.is_vco_text:
+        return f"the VCO answered: {text}"
+    told = "the VCO did not confirm the step"
+    return told if unconfirmed.error == NOT_CONFIRMED else f"{told}: {text}"
+
+
 @contextmanager
 def _telling(unconfirmed: VcoUnconfirmedError | None) -> Generator[None]:
     """End the reason of a stop with the answer that did not confirm the step."""
@@ -132,9 +142,7 @@ def _telling(unconfirmed: VcoUnconfirmedError | None) -> Generator[None]:
     except _Stopped as stopped:
         if unconfirmed is None:
             raise
-        raise _Stopped(
-            f"{stopped}; the VCO answered: {printable(unconfirmed.error)}"
-        ) from unconfirmed
+        raise _Stopped(f"{stopped}; {_unconfirmed_told(unconfirmed)}") from unconfirmed
 
 
 class _Answered(NamedTuple):
@@ -368,7 +376,11 @@ class _Run:
             self._verify_write(step, built)
             # The checked values do not show all of a write, such as a fill it adds.
             if unconfirmed is not None and not module_changed(
-                fetched, self.context.snapshot, key, step.source
+                fetched,
+                self.context.snapshot,
+                key,
+                step.source,
+                refs=not built.changes_data,
             ):
                 raise _Stopped(
                     f"the re-read does not show that {module_label(step)} changed"

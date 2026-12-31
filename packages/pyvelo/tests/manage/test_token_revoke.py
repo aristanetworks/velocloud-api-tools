@@ -198,7 +198,7 @@ def test_an_answer_that_confirms_nothing_keeps_the_entry(
 ) -> None:
     _ = commands.save_old("operator")
     before = commands.path.read_bytes()
-    commands.rewritten[REVOKE] = (b'"rows":1', instead)
+    commands.rewritten[REVOKE] = (b'{"rows":1}', instead)
     assert commands.revoke("operator") == (1, "", f"{why}\n{MAY_BE_REVOKED}")
     assert commands.path.read_bytes() == before
 

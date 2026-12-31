@@ -376,6 +376,12 @@ and service group refs from the rules sent, even when no refs were. With
 `return_data`, some VCOs answer a stale update with the unchanged row and no
 error, so compare the row with what was sent.
 
+An answer that does not confirm the update raises `VcoUnconfirmedError`: one with an
+error text, with neither a module row nor a row count, or that is empty or cannot be
+read. The update may have been stored all the same, so read the module again. Zero
+changed rows without a `version` raise `VcoNothingChangedError`, a kind of
+`VcoUnconfirmedError`.
+
 ### Ref rows
 
 A ref row sits beside a module's `data`, keyed by ref name, and associates the

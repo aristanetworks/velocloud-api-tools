@@ -149,6 +149,7 @@ async def test_an_unconfirmed_write_raises(
     assert type(caught.value) is raised
     assert caught.value.error == text
     assert caught.value.operation == "delete thing"
+    assert caught.value.is_vco_text is (text == "kept")
 
 
 @pytest.mark.parametrize(

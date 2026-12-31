@@ -5,7 +5,9 @@ import pytest
 from execute_helpers import (
     LEASE_8,
     READ,
+    U1,
     applied,
+    configuration_named,
     converged,
     fail_read_after,
     group_applied,
@@ -14,14 +16,18 @@ from execute_helpers import (
     u1_applied,
     writes,
 )
-from fake_vco import DELETE_EDGE, EDGE_LIST, SECRETS, UPDATE, FakeVco
+from fake_vco import DELETE_EDGE, EDGE_LIST, SECRETS, UPDATE, FakeVco, held
 from fake_vco_groups import DELETE_GROUP
 from fake_vco_renames import RENAME_PROFILE
 from hub_role_ways import HUB, OTHER, Wanted, documents, files_at
 from pyvelo.core.json import Json
+from pyvelo.manage import execute as execute_module
 from pyvelo.manage.execute import Executed, Stop, execute
+from pyvelo.manage.execute_write import ModuleWrite
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.state import Sending
+from pyvelo.manage.steps import Write
 from schedule_documents import DOCS, GROUP_ONLY, retiring
 from schedule_helpers import (
     GROUP,
@@ -34,6 +40,22 @@ from state_helpers import stored
 
 BUSY: Final[Json] = {"rows": 1, "error": "busy"}
 NO_ROWS: Final[Json] = {"rows": 0}
+FIREWALL_REFS: Final[dict[str, Json]] = {
+    "firewall:address:group": [
+        {
+            "configurationId": 1,
+            "moduleId": 2,
+            "enterpriseObjectId": 3,
+            "ref": "firewall:address:group",
+        }
+    ]
+}
+UNCONFIRMED: Final = "the VCO did not confirm the step"
+
+
+def add_firewall_ref(fake: FakeVco, profile: str) -> None:
+    row = held(fake, configuration_named(fake, profile), "firewall")
+    row["refs"] = FIREWALL_REFS
 
 
 def stopped(report: RunReport) -> tuple[Executed, Stop]:
@@ -59,12 +81,19 @@ async def test_a_run_goes_on_when_the_reread_shows_what_an_unconfirmed_call_did(
 @pytest.mark.parametrize(
     ("answer", "told"),
     [
-        (BUSY, "busy"),
-        ({"error": "busy\n\x1b[31mnow"}, r"busy\n\x1b[31mnow"),
-        (NO_ROWS, "it changed nothing"),
-        (None, "the VCO did not confirm it"),
+        (BUSY, "the VCO answered: busy"),
+        (
+            {"error": "busy\n\x1b[31mnow"},
+            r"the VCO answered: busy\n\x1b[31mnow",
+        ),
+        (NO_ROWS, f"{UNCONFIRMED}: it changed nothing"),
+        (None, UNCONFIRMED),
+        (
+            {"rows": "?"},
+            f"{UNCONFIRMED}: the answer to {RENAME_PROFILE} cannot be read",
+        ),
     ],
-    ids=["error", "error with control characters", "no rows", "null"],
+    ids=["error", "error with control characters", "no rows", "null", "unreadable"],
 )
 async def test_a_run_stops_with_the_answer_of_a_call_that_had_no_effect(
     tmp_path: Path, answer: Json, told: str
@@ -75,9 +104,10 @@ async def test_a_run_stops_with_the_answer_of_a_call_that_had_no_effect(
     fake.answer_next(RENAME_PROFILE, answer)
     executed, stop = stopped(await run(fake, docs, state))
     assert (executed.done, executed.sent) == (0, 1)
-    assert stop.reason.startswith("no Profile named 'ut1-spoke-x' is read; ")
-    assert stop.reason.endswith(f"; the VCO answered: {told}")
-    assert "nothing sent" not in stop.reason
+    assert stop.reason == (
+        "no Profile named 'ut1-spoke-x' is read; Profile 'ut1-spoke' is still read;"
+        f" {told}"
+    )
     assert stored(state) == before
 
 
@@ -102,7 +132,7 @@ async def test_an_unconfirmed_change_that_no_read_shows_stops_the_run(
     assert stop.rendered.startswith("turn device secrets off on Edge ")
     assert stop.reason == (
         "no reading shows whether the call took effect;"
-        " the VCO answered: it changed nothing"
+        f" {UNCONFIRMED}: it changed nothing"
     )
     assert executed.sent == len(writes(fake))
     assert (await run(fake, DOCS, tmp_path)).ok
@@ -119,23 +149,39 @@ async def test_a_module_write_answered_with_an_error_is_read_again() -> None:
     assert done.sent == fake.count(UPDATE)
 
 
-async def test_a_module_write_that_had_no_effect_stops_with_the_answer() -> None:
+@pytest.mark.parametrize(
+    ("answer", "told"),
+    [
+        (BUSY, "the VCO answered: busy"),
+        (
+            {},
+            f"{UNCONFIRMED}: the result is neither a module row nor a row count",
+        ),
+    ],
+    ids=["error", "no count"],
+)
+async def test_a_module_write_that_had_no_effect_stops_with_the_answer(
+    answer: Json, told: str
+) -> None:
     fake, store, context = await applied(LEASE_8)
     before = store.state
     fake.leave_unchanged(UPDATE)
-    fake.answer_next(UPDATE, BUSY)
+    fake.answer_next(UPDATE, answer)
     done = await execute(steps_of(context, LEASE_8), context, store)
     assert done.stop is not None
     assert (done.done, done.sent) == (0, 1)
     assert "reads differently after the write" in done.stop.reason
-    assert done.stop.reason.endswith("; the VCO answered: busy")
+    assert done.stop.reason.endswith(f"; {told}")
     assert store.state == before
 
 
+@pytest.mark.parametrize("refs_change", [False, True])
 async def test_an_unconfirmed_first_firewall_write_that_had_no_effect_stops(
-    tmp_path: Path,
+    tmp_path: Path, *, refs_change: bool
 ) -> None:
     fake = FakeVco()
+    if refs_change:
+        fake.edit_before_next(UPDATE, lambda: add_firewall_ref(fake, "ut1-hub"))
     fake.leave_unchanged(UPDATE)
     fake.answer_next(UPDATE, BUSY)
     _, stop = stopped(await run(fake, DOCS, tmp_path))
@@ -145,6 +191,32 @@ async def test_an_unconfirmed_first_firewall_write_that_had_no_effect_stops(
         "the re-read does not show that firewall of Profile ut1-hub changed;"
         " the VCO answered: busy"
     )
+
+
+@pytest.mark.parametrize("stored_refs", [True, False])
+async def test_an_unconfirmed_write_of_refs_alone_is_judged_by_the_refs(
+    monkeypatch: pytest.MonkeyPatch, *, stored_refs: bool
+) -> None:
+    fake, store, context = await applied(U1)
+    row = held(fake, configuration_named(fake, SPOKE.name), "firewall")
+    write = ModuleWrite(
+        row["id"],
+        row["version"],
+        row["data"],
+        FIREWALL_REFS,
+        changes=True,
+        changes_data=False,
+        value=None,
+        sending=Sending(frozenset(), {}),
+        preserved=frozenset(),
+    )
+    monkeypatch.setattr(execute_module, "build_write", lambda *_: write)
+    if not stored_refs:
+        fake.leave_unchanged(UPDATE)
+    fake.answer_next(UPDATE, BUSY)
+    done = await execute([Write(SPOKE, "firewall", (), "build")], context, store)
+    assert done.sent == 1
+    assert (done.stop is None) is stored_refs
 
 
 async def test_an_unconfirmed_hub_swap_write_that_cannot_be_read_is_finished_later(

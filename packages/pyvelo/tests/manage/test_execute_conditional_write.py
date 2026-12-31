@@ -418,6 +418,7 @@ async def test_a_skipped_rule_write_of_an_edge_names_the_groups_too(
         data(used=sent) | {"changed": True},
         None,
         changes=True,
+        changes_data=True,
         value=None,
         sending=Sending(frozenset(), {}),
         preserved=frozenset(),

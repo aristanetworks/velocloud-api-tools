@@ -194,6 +194,16 @@ NOT_CONFIRMED: Final = "the VCO did not confirm it"
 class VcoUnconfirmedError(VcoOperationError):
     """Raised when the VCO answered a write but did not confirm that it was done."""
 
+    is_vco_text: bool
+    """Whether ``error`` is the VCO's own text, not pyvelo's words for its answer."""
+
+    def __init__(
+        self, operation: str, error: str, *, is_vco_text: bool = False
+    ) -> None:
+        """The unconfirmed *operation*, with what is wrong with its answer."""
+        super().__init__(operation, error)
+        self.is_vco_text = is_vco_text
+
 
 class VcoNothingChangedError(VcoUnconfirmedError):
     """Raised when the VCO answered a write with zero changed rows.

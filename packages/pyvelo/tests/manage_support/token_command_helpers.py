@@ -419,10 +419,15 @@ WHOSE_ID: Final = pytest.mark.parametrize(
     "of_new", [True, False], ids=["ID of the new token", "ID of another user's token"]
 )
 NOT_REVOKED: Final = [
-    pytest.param(b'"rows":0', "the VCO did not confirm it", id="no rows"),
-    pytest.param(b'"rows":1,"error":"kept"', "kept", id="an error"),
+    pytest.param(b'{"rows":0}', "the VCO did not confirm it", id="no rows"),
+    pytest.param(b'{"rows":1,"error":"kept"}', "kept", id="an error"),
     pytest.param(
-        b'"rows":"?"', "the answer to network/revokeApiToken cannot be read", id="odd"
+        b'{"rows":"?"}', "the answer to network/revokeApiToken cannot be read", id="odd"
+    ),
+    pytest.param(
+        b"null",
+        "VCO API returned an empty result for network/revokeApiToken",
+        id="null",
     ),
 ]
 

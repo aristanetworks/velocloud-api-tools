@@ -119,7 +119,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoWebSocketDisconnectedError("gone"),
         VcoWebSocketValidationError("rejected"),
         VcoUserTypeUnknownError(),
-        VcoUnconfirmedError("delete thing", "kept"),
+        VcoUnconfirmedError("delete thing", "kept", is_vco_text=True),
         VcoNothingChangedError("delete thing", "it changed nothing"),
         VcoCredentialsError("VCO_HOST is not set"),
         VcoTokenOwnerError("The API token's row has no network."),
