@@ -14,7 +14,7 @@ from pyvelo.core.json import (
     is_list,
     same_json,
 )
-from pyvelo.manage.flatten import FieldPath, Leaves, starts_with
+from pyvelo.manage.flatten import FieldPath, Leaves, path_order, starts_with
 from pyvelo.manage.model_path import (
     PathStep,
     is_order,
@@ -57,7 +57,9 @@ def misplaced(
     reordered = {p[:-1] for p in subtrees if steps[p][-1].role == "item"}
     asked = {*subtrees, *(p[:-1] for p in subtrees if is_tag(steps[p]))}
     wrong: list[FieldPath] = []
-    for path in sorted(before.keys() | expected.keys() | after.keys() | orders):
+    for path in sorted(
+        before.keys() | expected.keys() | after.keys() | orders, key=path_order
+    ):
         want: Value
         if path in orders:
             want = edits[path]

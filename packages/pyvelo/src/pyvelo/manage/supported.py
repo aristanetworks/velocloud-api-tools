@@ -8,7 +8,7 @@ resource.
 from collections.abc import Collection, Iterator
 from typing import Final
 
-from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.flatten import FieldPath, name_order, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.manage.model.edge import stays_on
@@ -161,7 +161,11 @@ def _edge_changes(
     if stays_on(desired.profile, observed, held):
         return
     stated_units = (
-        ("while overriding", sorted(_taken_over(desired)), "no overrides or lags"),
+        (
+            "while overriding",
+            sorted(_taken_over(desired), key=name_order),
+            "no overrides or lags",
+        ),
         ("with local VLANs", list(desired.local_vlans), "none"),
     )
     for held_as, names, remedy in stated_units:
@@ -181,7 +185,7 @@ def _edge_changes(
             f"moving to profile {desired.profile} while {' and '.join(unread)}"
             " cannot be read is not supported yet",
         )
-    if dropped := sorted((overridden | _held_units(held)) - stated):
+    if dropped := sorted((overridden | _held_units(held)) - stated, key=name_order):
         yield Problem(
             None,
             "profile",

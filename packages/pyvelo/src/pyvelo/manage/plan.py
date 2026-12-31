@@ -21,6 +21,7 @@ from pyvelo.manage.flatten import (
     Flat,
     entry_of,
     flatten,
+    path_order,
     render_path,
     render_value,
 )
@@ -200,7 +201,7 @@ def _lines(
     key = comparison.key
     reason = f": {comparison.reason}" if comparison.reason else ""
     yield f"{comparison.action} {key.label}{reason}"
-    for change in sorted(comparison.changes, key=lambda c: c.path):
+    for change in sorted(comparison.changes, key=lambda c: path_order(c.path)):
         why = held.get(change.path)
         yield f"  {_line(change) if why is None else _held_line(change.path, why)}"
 

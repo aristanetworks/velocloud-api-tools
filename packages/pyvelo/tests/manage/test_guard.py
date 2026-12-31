@@ -123,3 +123,11 @@ def test_an_unconfirmed_write_refreshes_nothing() -> None:
     seen = resumed(SPOKE_LEAVES, without_guest(EDGE_LEAVES))
     assert refreshed(in_flight(), seen, DOCS, {SPOKE, SPOKE_1}) == {}
     assert guarded_after_refresh(seen) == {"ut1-spoke-1"}
+
+
+def test_the_paths_of_a_guarded_resource_sort_digits_as_numbers() -> None:
+    vlans: dict[FieldPath, Json] = {("vlans", name): True for name in ("10", "2")}
+    changed = {HUB: Flat(HUB_LEAVES | vlans, frozenset())}
+    assert guarded(building(HUB), changed, {HUB}) == (
+        Guarded(HUB, (("vlans", "2"), ("vlans", "10"))),
+    )

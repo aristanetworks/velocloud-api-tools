@@ -18,6 +18,7 @@ from pyvelo.manage.flatten import (
     flatten,
     is_model,
     item_type,
+    path_order,
     render_path,
     shape_of,
     starts_with,
@@ -150,7 +151,7 @@ def written(
     model = type(observed)
     parts: dict[str, object] = dict(observed)
     segments = {s: dict(v) for s, v in segments_of(observed).items()}
-    for at in sorted(fields, key=lambda f: f.path):
+    for at in sorted(fields, key=lambda f: path_order(f.path)):
         with _checking(model, at.path):
             value = _desired(desired, at) if new else _rebuilt(model, at, leaves)
         if not new and at.segment is None:

@@ -4,12 +4,15 @@ import re
 import sys
 from collections.abc import Hashable
 from pathlib import PurePosixPath
-from typing import Any, cast, override
+from typing import Any, Final, cast, override
 
 import yaml
 
 from pyvelo.core.json import Json
 from pyvelo.manage.problems import DocumentError, Problem
+
+_STR_TAG: Final = "tag:yaml.org,2002:str"
+_INT_TAG: Final = "tag:yaml.org,2002:int"
 
 _BOOL = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
 _INT = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
@@ -29,15 +32,46 @@ class _Loader(yaml.SafeLoader):
         for key_node, _ in node.value:
             key = self.construct_object(key_node, deep=True)  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
             if not isinstance(key, Hashable):
-                raise yaml.constructor.ConstructorError(
-                    None, None, "found an unhashable key", key_node.start_mark
-                )
+                raise _refused("found an unhashable key", key_node)
             if key in seen:
-                raise yaml.constructor.ConstructorError(
-                    None, None, f"duplicate key {key!r}", key_node.start_mark
-                )
+                named = f"key {key}" if key_node.value else "empty key"
+                raise _refused(f"duplicate {named}", key_node)
             seen.add(key)
         return super().construct_mapping(node, deep=deep)
+
+
+class _TextKeyLoader(_Loader):
+    """The loader of configuration files, where every key is text."""
+
+    @override
+    def construct_mapping(
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Hashable, Any]:
+        node.value = [(self._text_key(key), value) for key, value in node.value]
+        return super().construct_mapping(node, deep=deep)
+
+    def _text_key(self, node: yaml.Node) -> yaml.Node:
+        """*node* as a text key; a new node, since an alias may share *node*."""
+        if not isinstance(node, yaml.ScalarNode) or node.tag == _STR_TAG:
+            return node
+        text = str(node.value)
+        number = _int(self, node) if node.tag == _INT_TAG else None
+        if number is None or number < 0:
+            named = f"the key {text}" if text else "an empty key"
+            raise _refused(
+                f"{named} is not text; put it in quotes if it is a name", node
+            )
+        if text != str(number):
+            raise _refused(
+                f"the key {text} is a number in another form; write {number},"
+                " or put it in quotes if it is a name",
+                node,
+            )
+        return yaml.ScalarNode(_STR_TAG, text, node.start_mark, node.end_mark)
+
+
+def _refused(problem: str, node: yaml.Node) -> yaml.constructor.ConstructorError:
+    return yaml.constructor.ConstructorError(None, None, problem, node.start_mark)
 
 
 def _bool(_: yaml.SafeLoader, node: yaml.ScalarNode) -> bool:
@@ -51,7 +85,7 @@ def _int(_: yaml.SafeLoader, node: yaml.ScalarNode) -> int:
             return int(text[2:], 8 if text[1] == "o" else 16)
         return int(text)
     except ValueError as error:
-        raise _unreadable("an integer", node) from error
+        raise _refused("cannot be read as an integer", node) from error
 
 
 def _float(_: yaml.SafeLoader, node: yaml.ScalarNode) -> float:
@@ -63,13 +97,7 @@ def _float(_: yaml.SafeLoader, node: yaml.ScalarNode) -> float:
             else text
         )
     except ValueError as error:
-        raise _unreadable("a number", node) from error
-
-
-def _unreadable(what: str, node: yaml.Node) -> yaml.constructor.ConstructorError:
-    return yaml.constructor.ConstructorError(
-        None, None, f"cannot be read as {what}", node.start_mark
-    )
+        raise _refused("cannot be read as a number", node) from error
 
 
 def _null(_loader: yaml.SafeLoader, _node: yaml.ScalarNode) -> None:
@@ -90,15 +118,19 @@ _Loader.yaml_constructors = {
     for tag in (*(f"tag:yaml.org,2002:{name}" for name in ("str", "seq", "map")), None)
 }
 _Loader.add_constructor("tag:yaml.org,2002:bool", _bool)
-_Loader.add_constructor("tag:yaml.org,2002:int", _int)
+_Loader.add_constructor(_INT_TAG, _int)
 _Loader.add_constructor("tag:yaml.org,2002:float", _float)
 _Loader.add_constructor("tag:yaml.org,2002:null", _null)
 
 
-def load_yaml(text: str, file: PurePosixPath) -> Json:
-    """The one non-empty document in *text*; raises DocumentError naming *file*."""
+def load_yaml(text: str, file: PurePosixPath, *, text_keys: bool = False) -> Json:
+    """The one non-empty document in *text*; raises DocumentError naming *file*.
+
+    With *text_keys*, a number key is read as its text, and a key that is neither
+    text nor a plain number is refused.
+    """
     try:
-        loader = _Loader(text)
+        loader = (_TextKeyLoader if text_keys else _Loader)(text)
     except yaml.reader.ReaderError as error:
         line = text.count("\n", 0, error.position) + 1
         raise DocumentError((Problem(file, f"line {line}", error.reason),)) from error
@@ -140,7 +172,7 @@ def _text(dumper: yaml.SafeDumper, text: str) -> yaml.ScalarNode:
         style = '"'
     elif len(lines) > 1:
         style = "|"
-    return dumper.represent_scalar("tag:yaml.org,2002:str", text, style)
+    return dumper.represent_scalar(_STR_TAG, text, style)
 
 
 # The dumper quotes a text that the loader would take for another type.

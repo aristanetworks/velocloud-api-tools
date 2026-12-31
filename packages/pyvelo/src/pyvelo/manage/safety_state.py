@@ -14,7 +14,7 @@ from typing import Final, Literal
 from pydantic import BaseModel
 
 from pyvelo.manage.compare import FieldChange
-from pyvelo.manage.flatten import FieldPath, entry_of, overlaps
+from pyvelo.manage.flatten import FieldPath, entry_of, overlaps, path_order
 from pyvelo.manage.markers import MarkerSite, map_keys, marker_sites
 from pyvelo.manage.model import Resource, ResourceKey
 from pyvelo.manage.ownership import KeysOf
@@ -92,7 +92,9 @@ class State:
 
     def binding_fields(self, key: ResourceKey) -> list[FieldPath]:
         """Every binding field of *key* with a marker site in desired or observed."""
-        return sorted({f for side in _SIDES for f in self._sites(key, side)})
+        return sorted(
+            {f for side in _SIDES for f in self._sites(key, side)}, key=path_order
+        )
 
     def map_keys(self, key: ResourceKey, path: FieldPath) -> frozenset[str] | None:
         """The keys of the map at *path* of *key*; None when held.

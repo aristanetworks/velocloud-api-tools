@@ -373,3 +373,14 @@ def test_a_segment_field_unread_in_one_segment_holds_that_segment_field(
         ("segments", "Global Segment", "firewall"): RELAY.reason
     }
     assert observed_flat(observation).leaves[("segments", "Global Segment")] == {}
+
+
+def test_render_observations_sorts_digits_as_numbers() -> None:
+    key = ResourceKey("Profile", "ut1-hub")
+    profile = Profile(
+        kind="Profile", name="ut1-hub", segments={"10": Segment(), "2": Segment()}
+    )
+    held = {("vlans", name): "unread" for name in ("10", "2")}
+    text = render_observations({key: Observation(profile, held)})
+    assert text.index("  segments.2") < text.index("  segments.10")
+    assert text.endswith("  ? vlans.2: unread\n  ? vlans.10: unread\n")

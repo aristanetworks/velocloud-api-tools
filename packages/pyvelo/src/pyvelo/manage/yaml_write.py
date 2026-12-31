@@ -13,6 +13,7 @@ from typing import NamedTuple, final, override
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.emitter import RoundTripEmitter
+from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
 from pyvelo.core.json import Json, Value, is_dict
 from pyvelo.manage.flatten import FieldPath, flatten, render_path
@@ -21,6 +22,7 @@ from pyvelo.manage.model_path import PathRefused
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.yaml import load_yaml
 from pyvelo.manage.yaml_check import intended, misplaced
+from pyvelo.manage.yaml_comments import Key
 from pyvelo.manage.yaml_edit import apply_edits, edited_spans
 
 _DROPS = "ruamel.yaml would drop a comment line of this file; edit it by hand"
@@ -81,14 +83,24 @@ class Replacement(NamedTuple):
     destination: Path
 
 
-def _root(yaml: YAML, text: str) -> dict[str, object]:
+def _root(yaml: YAML, text: str) -> dict[Key, object]:
     root: object = yaml.load(text)
     if not isinstance(root, dict):
         raise PathRefused((), "the document is not a mapping")
     return root
 
 
-def _dumped(yaml: YAML, root: dict[str, object]) -> str:
+def _unreadable(error: YAMLError) -> str:
+    """Why ruamel.yaml refused a file that the strict loader reads."""
+    mark = error.problem_mark if isinstance(error, MarkedYAMLError) else None
+    where = "" if mark is None else f" at line {mark.line + 1}"
+    return (
+        f"ruamel.yaml cannot read the file{where}; if a key there looks like a"
+        " number, such as 1_000, put it in quotes"
+    )
+
+
+def _dumped(yaml: YAML, root: dict[Key, object]) -> str:
     stream = StringIO()
     yaml.dump(root, stream)
     return stream.getvalue()
@@ -123,7 +135,10 @@ def checked_text(
     paths = tuple(edits)
     before = flatten(_validated(file, model, as_written, (), "as written")).leaves
     yaml = _yaml()
-    root = _root(yaml, text)
+    try:
+        root = _root(yaml, text)
+    except YAMLError as error:
+        raise WriteRefused(file, paths, _unreadable(error)) from error
     if _comment_lines(_dumped(yaml, root)) != _comment_lines(text):
         raise WriteRefused(file, paths, _DROPS)
     try:
@@ -182,7 +197,7 @@ def _comment_lines(text: str, outside: Sequence[range] = ()) -> list[str]:
 
 def _loaded(text: str, file: Path, what: str) -> Json:
     try:
-        document = load_yaml(text, PurePosixPath(file.name))
+        document = load_yaml(text, PurePosixPath(file.name), text_keys=True)
     except DocumentError as error:
         raise WriteRefused(file, (), f"{what} does not load: {error}") from error
     if empty := empty_values(document):

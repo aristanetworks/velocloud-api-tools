@@ -18,6 +18,7 @@ from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.flatten import Flat, flatten
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.plan import Plan, holds_refusals, plan, plan_offline, render_plan
 from pyvelo.manage.read import observed_flat, read_snapshot, render_observations
 from schedule_documents import DOCS
@@ -411,3 +412,12 @@ def test_plan_removes_an_abandoned_create() -> None:
         " created by an unfinished run and no longer in the files; deleted"
     )
     assert [c.key for c in result.resources] == [spoke]
+
+
+def test_a_plan_sorts_digits_as_numbers() -> None:
+    spoke = DOCS.profiles["ut1-spoke"]
+    segments = {**spoke.segments, "10": Segment(), "2": Segment()}
+    changed = spoke.model_copy(update={"segments": segments})
+    docs = dataclasses.replace(DOCS, profiles={**DOCS.profiles, spoke.name: changed})
+    text = render_plan(plan_offline(docs))
+    assert text.index("  + segments.2") < text.index("  + segments.10")

@@ -285,6 +285,21 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
     assert flatten(load(folder).profiles[SPOKE.name]).leaves == vco
 
 
+def test_adopted_entries_named_by_digits_are_written_in_number_order() -> None:
+    stated: dict[str, Json] = {"kind": "Profile", "name": "p", "segments": {}}
+    ten, two = ("segments", "10"), ("segments", "2")
+    backhaul = ("vpn", "conditional_backhaul")
+    observed: dict[FieldPath, Value] = {
+        (*ten, *backhaul): True,
+        (*two, *backhaul): True,
+    }
+    assert list(adopted_edits(Profile, stated, observed)) == [two, ten]
+    del stated["segments"]
+    segments = adopted_edits(Profile, stated, observed)["segments",]
+    assert is_dict(segments)
+    assert list(segments) == ["2", "10"]
+
+
 def test_adopting_a_field_the_vco_cleared_leaves_its_key_out(
     tmp_path: Path,
 ) -> None:

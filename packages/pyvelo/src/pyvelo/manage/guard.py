@@ -9,7 +9,14 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyvelo.manage.compare import same_at
-from pyvelo.manage.flatten import FieldPath, Flat, Leaves, starts_with, within
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Flat,
+    Leaves,
+    path_order,
+    starts_with,
+    within,
+)
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import keys_of_sites, references, via_name
 from pyvelo.manage.model import ResourceKey
@@ -38,10 +45,13 @@ def _changed(building: Building, observed: Leaves) -> tuple[FieldPath, ...]:
     reading = building.reading
     return tuple(
         sorted(
-            path
-            for path in reading.keys() | observed.keys()
-            if not same_at(path, reading, observed)
-            and not _intended(path, observed, building.sending)
+            (
+                path
+                for path in reading.keys() | observed.keys()
+                if not same_at(path, reading, observed)
+                and not _intended(path, observed, building.sending)
+            ),
+            key=path_order,
         )
     )
 

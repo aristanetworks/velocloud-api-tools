@@ -14,7 +14,13 @@ from typing import Final, NamedTuple
 from pyvelo.manage.bindings.base import is_module
 from pyvelo.manage.changes import names_in
 from pyvelo.manage.compare import OUTSIDE, RENAMED_OUTSIDE, FieldChange, FieldOutcome
-from pyvelo.manage.flatten import FieldPath, render_bare, render_path, starts_with
+from pyvelo.manage.flatten import (
+    FieldPath,
+    in_path_order,
+    render_bare,
+    render_path,
+    starts_with,
+)
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.listed import MOST_LINES, moves, place, too_many_moves
 from pyvelo.manage.model import RESOURCES, ResourceKey
@@ -175,7 +181,7 @@ def unread_lines(
 ) -> Iterator[str]:
     """A line per setting of the files' resources that cannot be read, with why."""
     for key in sorted(files.keys() & seen.keys(), key=resource_order):
-        for path, reason in sorted(seen[key].held.items()):
+        for path, reason in in_path_order(seen[key].held):
             at = _at(key, path, files) if path else _where(key, files)
             yield f"{at}: cannot be read: {reason}"
 

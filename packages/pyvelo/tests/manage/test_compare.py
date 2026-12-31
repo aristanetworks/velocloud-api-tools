@@ -283,6 +283,20 @@ def test_header_says_what_will_be_written(
     )
 
 
+def test_new_entries_named_by_digits_come_in_number_order() -> None:
+    ten, two = ("segments", "10", "bgp"), ("segments", "2", "bgp")
+    empty = flat({})
+    result = compare_resource(
+        EDGE,
+        empty,
+        flat({ten: {}, two: {}}),
+        empty,
+        unfinished=False,
+        life=Life.RECORDED,
+    )
+    assert [change.path for change in result.changes] == [two, ten]
+
+
 def test_nothing_changed_is_no_action() -> None:
     same = flat({("a",): 1})
     assert compare_resource(

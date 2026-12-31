@@ -8,7 +8,7 @@ from pyvelo.manage import yaml_edit, yaml_write
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import folder_of
 from pyvelo.manage.model import RESOURCES, Profile, Target
-from pyvelo.manage.yaml_comments import take_before
+from pyvelo.manage.yaml_comments import Key, take_before
 from pyvelo.manage.yaml_write import (
     Replacement,
     WriteRefused,
@@ -62,8 +62,35 @@ vlans:
 """
 
 
+_NUMBERED = """\
+kind: Profile
+name: p
+segments:
+  # before 100
+  100:  # the segment 100
+    vpn: {conditional_backhaul: true}
+    # its rules
+    firewall:
+      - name: x
+        match: {}
+        action: deny
+  # after 100
+# after segments
+"""
+_NUMBER = ("segments", "100")
+_as_number_or_text = pytest.mark.parametrize(
+    "text", [_NUMBERED, _NUMBERED.replace("100:", "'100':")], ids=["number", "text"]
+)
+
+
 def _edited(edits: Mapping[FieldPath, Value]) -> str:
     return edited_text(_PROFILE, Profile, edits)
+
+
+def _checked(folder: Path, text: str, edits: Mapping[FieldPath, Value]) -> str:
+    file = folder / "p.yaml"
+    file.write_text(text, encoding="utf-8")
+    return checked_text(read_written(file), Profile, edits)
 
 
 @pytest.mark.parametrize("file", _COMMITTED, ids=lambda p: str(p.relative_to(_CONFIG)))
@@ -125,6 +152,101 @@ def test_a_new_entry_goes_last_before_the_comments_that_follow_the_map() -> None
     assert text.endswith(
         "  voice:\n    vlan_id: 30\n    segment: Global Segment\n"
         "    addressing: {mode: per_edge}\n    advertise: true\n# after vlans\n"
+    )
+
+
+@_as_number_or_text
+def test_a_field_under_a_number_key_is_set_and_the_key_stays_as_written(
+    tmp_path: Path, text: str
+) -> None:
+    edited = _checked(
+        tmp_path, text, {(*_NUMBER, "vpn", "conditional_backhaul"): False}
+    )
+    assert edited == text.replace("true", "false")
+
+
+@_as_number_or_text
+def test_an_entry_with_a_number_key_is_replaced_and_the_key_stays_as_written(
+    tmp_path: Path, text: str
+) -> None:
+    edited = _checked(tmp_path, text, {_NUMBER: {"vpn": {}}})
+    key = text.splitlines()[4]
+    assert edited == (
+        "kind: Profile\nname: p\nsegments:\n  # before 100\n"
+        f"{key}\n    vpn: {{}}\n  # after 100\n# after segments\n"
+    )
+
+
+@_as_number_or_text
+def test_an_entry_with_a_number_key_is_removed(tmp_path: Path, text: str) -> None:
+    text = text.replace("# after segments\n", "  other: {}\n# after segments\n")
+    assert _checked(tmp_path, text, {_NUMBER: ABSENT}) == (
+        "kind: Profile\nname: p\nsegments:\n  # before 100\n  # after 100\n"
+        "  other: {}\n# after segments\n"
+    )
+
+
+@_as_number_or_text
+def test_items_of_a_list_under_a_number_key_are_added_and_ordered(
+    tmp_path: Path, text: str
+) -> None:
+    rules = (*_NUMBER, "firewall")
+    rule: Json = {"name": "y", "match": {}, "action": "allow"}
+    edited = _checked(tmp_path, text, {(*rules, "y"): rule, rules: ["y", "x"]})
+    assert edited.index("# its rules") < edited.index("name: y")
+    assert edited.index("name: y") < edited.index("name: x")
+    assert edited.index("name: x") < edited.index("# after 100")
+
+
+@_as_number_or_text
+def test_a_new_entry_named_by_digits_is_written_last_and_in_quotes(
+    tmp_path: Path, text: str
+) -> None:
+    after = "  # after 100\n# after segments\n"
+    edited = _checked(tmp_path, text, {("segments", "200"): {"vpn": {}}})
+    assert edited == text.replace(after, f"  '200':\n    vpn: {{}}\n{after}")
+
+
+@_as_number_or_text
+def test_a_new_parent_named_by_digits_is_written_in_quotes(
+    tmp_path: Path, text: str
+) -> None:
+    edited = _checked(tmp_path, text, {("segments", "200", "vpn"): {}})
+    new = ["  '200':", "    vpn: {}"]
+    lines = edited.splitlines()
+    assert [line for line in lines if line in new] == new
+    assert [line for line in lines if line not in new] == text.splitlines()
+
+
+@pytest.mark.parametrize("keys", [("1_000", "1000"), ("0b11", "3")])
+def test_two_keys_that_ruamel_reads_as_one_number_are_refused(
+    tmp_path: Path, keys: tuple[str, str]
+) -> None:
+    entries = "".join(f"  {key}: {{}}\n" for key in keys)
+    text = f"kind: Profile\nname: p\nsegments:\n{entries}"
+    with pytest.raises(WriteRefused) as caught:
+        _checked(tmp_path, text, {("version",): 1})
+    assert caught.value.reason == (
+        "ruamel.yaml cannot read the file at line 5; if a key there looks like a"
+        " number, such as 1_000, put it in quotes"
+    )
+
+
+def test_a_key_that_is_the_text_itself_comes_before_one_ruamel_reads_as_it(
+    tmp_path: Path,
+) -> None:
+    text = "kind: Profile\nname: p\nsegments:\n  1_000: {}\n  '1000': {}\n"
+    edited = _checked(tmp_path, text, {("segments", "1000"): {"vpn": {}}})
+    assert edited == text.replace("'1000': {}", "'1000':\n    vpn: {}")
+
+
+@_as_number_or_text
+def test_a_field_is_added_to_a_file_that_ends_in_a_number_key(
+    tmp_path: Path, text: str
+) -> None:
+    edited = _checked(tmp_path, text, {("version",): 1, ("renamed_from",): "q"})
+    assert edited == text.replace("name: p\n", "name: p\nrenamed_from: q\n").replace(
+        "  # after 100\n", "version: 1\n  # after 100\n"
     )
 
 
@@ -273,7 +395,7 @@ def test_a_written_file_that_reads_back_otherwise_is_refused(
     file = tmp_path / "p.yaml"
     file.write_text(_PROFILE, encoding="utf-8")
 
-    def elsewhere(root: dict[str, object], *_: object) -> None:
+    def elsewhere(root: dict[Key, object], *_: object) -> None:
         vlans = root["vlans"]
         assert isinstance(vlans, CommentedMap)
         vlans["guest"]["vlan_id"] = 22
@@ -294,7 +416,7 @@ def test_an_edit_that_lands_on_another_node_is_refused(
     apply_edits = yaml_edit.apply_edits
 
     def misplaced(
-        root: dict[str, object],
+        root: dict[Key, object],
         model: type[BaseModel],
         edits: Mapping[FieldPath, Value],
     ) -> None:
@@ -319,7 +441,7 @@ def test_an_edit_that_drops_a_comment_outside_the_edited_nodes_is_refused(
     apply_edits = yaml_edit.apply_edits
 
     def dropping(
-        root: dict[str, object],
+        root: dict[Key, object],
         model: type[BaseModel],
         edits: Mapping[FieldPath, Value],
     ) -> None:

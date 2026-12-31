@@ -434,3 +434,11 @@ def test_overriding_a_switched_port_as_switched_is_supported(
 ) -> None:
     docs = spoke_2_with(overrides=EdgeOverrides(interfaces={"GE1": override}))
     assert list(unsupported(docs)) == []
+
+
+def test_the_vlans_that_stop_a_move_sort_digits_as_numbers() -> None:
+    edge = edge_at("17-spoke-edges", "ut1-spoke-2")
+    with_vlans = edge.model_copy(update={"local_vlans": {"10": CAMS, "2": CAMS}})
+    moved = edge.model_copy(update={"profile": "ut1-hub"})
+    [problem] = messages(list(unsupported_changes(moved, with_vlans, held=())))
+    assert "turning off the overrides of 2, 10 is" in problem

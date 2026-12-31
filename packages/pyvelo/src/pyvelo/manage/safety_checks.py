@@ -15,6 +15,7 @@ from pyvelo.manage.flatten import (
     is_model,
     item_type,
     marked,
+    name_order,
     render_path,
     unwrap,
 )
@@ -108,7 +109,7 @@ def _lacking(
     if not isinstance(value, dict):
         return
     dropped = state.dropped.get((key, binding_field(path)), frozenset())
-    names = sorted(set(map_keys(value)) - dropped)
+    names = sorted(set(map_keys(value)) - dropped, key=name_order)
     for target in state.via(key, marker):
         if target not in state.exists:
             continue

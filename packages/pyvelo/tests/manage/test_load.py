@@ -153,6 +153,11 @@ def test_vlan_named_no_is_a_string(root: Path) -> None:
     assert "no" in load_documents(root).profiles["ut1-spoke"].vlans
 
 
+def test_a_segment_named_with_a_number_key_loads(root: Path) -> None:
+    edit(root, str(SPOKE), "segments:\n", "segments:\n  100: {}\n")
+    assert "100" in load_documents(root).profiles["ut1-spoke"].segments
+
+
 def test_yaml_one_point_one_scalars_stay_strings_or_fail() -> None:
     data = load_yaml("a: yes\nb: 0o17\nc: 0777\nd: 1:30\ne: 2001-01-01\n", SPOKE)
     assert data == {"a": "yes", "b": 15, "c": 777, "d": "1:30", "e": "2001-01-01"}
@@ -172,7 +177,7 @@ def test_duplicate_key_names_its_line(root: Path) -> None:
     [problem] = problems_of(root)
     assert problem.file == SPOKE
     assert problem.location == f"line {line}"
-    assert "duplicate key 'vlans'" in problem.message
+    assert "duplicate key vlans" in problem.message
 
 
 @pytest.mark.parametrize("text", ["", "# only a comment\n", "---\n"])
@@ -351,7 +356,7 @@ class EmptyKey(NamedTuple):
             "edges/ut1-spoke-1.yaml",
             "  corp: {address: 10.1.10.1/24}",
             "  100:{}",
-            'vlans["100"]',
+            "vlans.100",
         ),
         EmptyKey(
             str(SPOKE),
@@ -363,7 +368,7 @@ class EmptyKey(NamedTuple):
             str(SPOKE),
             FIREWALL_RULE,
             "destination:{}",
-            'segments["Global Segment"].firewall["0"].match.destination',
+            'segments["Global Segment"].firewall.0.match.destination',
         ),
     ],
 )
@@ -421,13 +426,13 @@ EMPTY_ITEM = "the list item is empty; give a value or remove the item"
             "objects/address-groups/ut1-dc-servers.yaml",
             "prefixes: [10.99.0.0/16]",
             "prefixes:\n  - 10.99.0.0/16\n  -\n",
-            'prefixes["1"]',
+            "prefixes.1",
         ),
         EmptyKey(
             str(SPOKE),
             "vlans: [corp, guest, voice]",
             "vlans: [corp, ~, voice]",
-            'models.edge6X0.interfaces.GE2.vlans["1"]',
+            "models.edge6X0.interfaces.GE2.vlans.1",
         ),
     ],
 )

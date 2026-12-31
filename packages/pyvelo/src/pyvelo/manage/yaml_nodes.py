@@ -21,6 +21,7 @@ from pyvelo.manage.yaml_comments import (
     keys_of,
     put_item_comments,
     set_style,
+    stored_key,
     take_before,
     take_item_comments,
     take_leading,
@@ -58,18 +59,20 @@ def node(
 
 
 def put_entry(
-    mapping: dict[str, object],
-    key: str,
+    mapping: dict[Key, object],
+    name: str,
     value: Json,
     *,
     flow: bool | None = None,
     after: str | None = None,
-) -> object:
-    """Set *key* to *value*; a flow collection it replaces stays flow.
+) -> Key:
+    """Set the entry read as *name* to *value*; return its key, kept as written.
 
-    A new key goes right after *after* when the mapping holds it, else last.
+    A flow collection it replaces stays flow. A new entry goes right after *after*
+    when the mapping holds it, else last.
     """
-    if key in mapping:
+    key = stored_key(mapping, name)
+    if key is not None:
         old = mapping[key]
         owner = (mapping, key)
         header = take_leading(old, owner) if is_block(old) and len(old) else ""
@@ -79,15 +82,17 @@ def put_entry(
             give_leading(new, owner, header)
         else:
             lines = header + lines
-    elif isinstance(mapping, CommentedMap) and after is not None and after in mapping:
+        give_trailing(mapping, key, lines)
+        return key
+    if isinstance(mapping, CommentedMap) and after is not None and after in mapping:
         lines = take_trailing(mapping, after)
-        mapping.insert(list(mapping).index(after) + 1, key, node(value, flow=flow))
+        mapping.insert(list(mapping).index(after) + 1, name, node(value, flow=flow))
     else:
         keys = keys_of(mapping)
         lines = take_trailing(mapping, keys[-1]) if keys else ""
-        mapping[key] = node(value, flow=flow)
-    give_trailing(mapping, key, lines)
-    return mapping[key]
+        mapping[name] = node(value, flow=flow)
+    give_trailing(mapping, name, lines)
+    return name
 
 
 def insert_item(sequence: list[object], index: int, value: Json) -> None:
@@ -109,10 +114,10 @@ def remove_entry(container: Container, key: Key, owner: Owner) -> Emptied | None
     keys = keys_of(container)
     lines = take_before(container, key) + take_trailing(container, key)
     at = keys.index(key)
-    if isinstance(container, dict) and isinstance(key, str):
+    if isinstance(container, dict):
         del container[key]
         drop_comments(container, key)
-    elif isinstance(container, list) and isinstance(key, int):
+    elif isinstance(key, int):
         del container[key]
     if at:
         give_trailing(container, keys[at - 1], lines)

@@ -313,7 +313,7 @@ EDGE_READS: Final = (
         EdgeReadCase(
             "edge fixed IPs",
             {"fixedIp": [PRINTER_ROW | {"lanIp": address}]},
-            f': fixed["0"]: {address} is {what}; write another address',
+            f": fixed.0: {address} is {what}; write another address",
         )
         for address, what in (
             ("10.71.1.1", "the edge's own address on the VLAN"),
