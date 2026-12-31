@@ -1,6 +1,7 @@
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from inspect import iscoroutinefunction
+from typing import Final, Protocol, runtime_checkable
 from uuid import UUID
 
 import pytest
@@ -12,6 +13,7 @@ from pyvelo.client import (
 from pyvelo.client.endpoints import Declared
 from pyvelo.client.enums import DegradationViewBy
 from pyvelo.client.enums.metrics import FirewallIdpsViewBy
+from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import group_types
 from pyvelo.client.schemas.edge import GetEdge
 from pyvelo.client.schemas.monitoring import LinkInsightsInterval
@@ -57,6 +59,17 @@ def declared() -> Iterator[tuple[str, AnyOperation]]:
 
 
 OPERATIONS: Final = dict(declared())
+NAMING_FIELDS: Final = [
+    (name, field)
+    for name, operation in OPERATIONS.items()
+    if name not in MANY_ENTERPRISES
+    for field in (
+        "enterprise_id",
+        operation.enterprise_list,
+        *sorted(operation.enterprise_selectors),
+    )
+    if field is not None and field in operation.model.model_fields
+]
 NAMING: Final[Mapping[str, Send]] = {
     "Call": lambda c, n: c.edge.get_edge(id_=1, enterprise_id=n),
     "HandledCall": lambda c, n: c.edge.delete_edge(id_=1, enterprise_id=n),
@@ -82,6 +95,39 @@ NAMING: Final[Mapping[str, Send]] = {
         enterprise_id=n
     ),
 }
+
+
+@runtime_checkable
+class Sender(Protocol):
+    def send(self, request: VcoModel, /) -> object: ...
+
+
+def sender(operation: AnyOperation, whole: VcoClientProtocol) -> Sender:
+    bound = operation.on(operation.owner(whole, enterprise_id=OWN))
+    assert isinstance(bound, Sender)
+    return bound
+
+
+LAZY_NAMING_FIELDS: Final = [
+    (name, field)
+    for name, field in NAMING_FIELDS
+    if not iscoroutinefunction(
+        sender(OPERATIONS[name], make_client(recorder([], {}))).send
+    )
+]
+
+
+def naming_own(operation: AnyOperation, field: str) -> VcoModel:
+    own = [OWN] if field == operation.enterprise_list else OWN
+    return operation.model.model_construct().model_copy(update={field: own})
+
+
+def name_other(request: VcoModel, field: str) -> None:
+    named: object = vars(request)[field]
+    if isinstance(named, list):
+        named.append(OTHER)
+    else:
+        setattr(request, field, OTHER)
 
 
 async def assert_refused(
@@ -116,6 +162,37 @@ def test_each_operation_sends_the_enterprise_or_is_refused(
         with pytest.raises(NotForOneEnterpriseError) as refused:
             _ = operation.prepared(group, request)
         assert refused.value.operation == operation.method
+
+
+@pytest.mark.parametrize(("name", "field"), NAMING_FIELDS)
+def test_a_checked_request_is_out_of_the_caller_s_reach(
+    sent: list[JsonObject], name: str, field: str
+) -> None:
+    operation = OPERATIONS[name]
+    whole = make_client(recorder(sent, {}))
+    request = naming_own(operation, field)
+    checked = operation.prepared(operation.owner(whole, enterprise_id=OWN), request)
+    before = checked.model_copy(deep=True)
+    name_other(request, field)
+    assert vars(checked)[field] == vars(before)[field] != vars(request)[field]
+
+
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+@pytest.mark.parametrize(("name", "field"), LAZY_NAMING_FIELDS)
+async def test_a_lazy_read_sends_the_enterprise_that_was_checked(
+    sent: list[JsonObject], name: str, field: str
+) -> None:
+    operation = OPERATIONS[name]
+    request = naming_own(operation, field)
+    page: JsonObject = {"data": [], "metaData": {"more": False}}
+    async with make_client(recorder(sent, page)) as whole:
+        read = sender(operation, whole).send(request)
+        assert isinstance(read, Paged)
+        name_other(request, field)
+        _ = await read.collect(5)
+    alias = operation.model.model_fields[field].serialization_alias
+    assert alias is not None
+    assert [params[alias] for params in sent] == [OWN]
 
 
 @pytest.mark.parametrize("name", MANY_ENTERPRISES)

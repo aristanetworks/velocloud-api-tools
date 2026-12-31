@@ -175,6 +175,20 @@ async def test_firewall_logs_of_another_enterprise_are_refused(
     assert server.calls == []
 
 
+async def test_firewall_logs_are_read_for_the_enterprise_that_was_checked(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch(_hit_rows(1, timedelta(minutes=1)))
+    group = FirewallGroup(await mock_vco_client(server), enterprise_id=7)
+    request = _request()
+    read = group.get_firewall_logs(request)
+    request.enterprise_id = 9
+
+    _ = await read
+
+    assert server.enterprises_asked == [7]
+
+
 async def test_a_filtered_read_asks_for_one_row_first_then_sends_the_filter(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:

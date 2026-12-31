@@ -96,20 +96,18 @@ class Group:
         return enterprise_id
 
     def scoped[R: VcoModel](self, request: R) -> R:
-        """*request* for the group's own enterprise; one that names another is refused.
+        """A copy of *request* for the group's own enterprise; another is refused.
 
-        A request without an ``enterprise_id`` field is given back as it is.
+        A group bound to none, and a request without an ``enterprise_id`` field, give
+        the request back as it is.
         """
+        own = self.enterprise_id
+        if own is None or "enterprise_id" not in type(request).model_fields:
+            return request
         named = _given(request, "enterprise_id")
         if named is not None:
-            _refuse_other(self.enterprise_id, named)
-            return request
-        if (
-            self.enterprise_id is None
-            or "enterprise_id" not in type(request).model_fields
-        ):
-            return request
-        return request.model_copy(update={"enterprise_id": self.enterprise_id})
+            _refuse_other(own, named)
+        return request.model_copy(update={"enterprise_id": own})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -165,7 +163,8 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
         """Apply enterprise scope before the operation adjustment.
 
         For a group bound to one enterprise, a request that names another one or
-        cannot name one is refused.
+        cannot name one is refused, and the result is a copy: what the caller does to
+        the request after the check is not sent.
         """
         return self.adjusted(self._for_own_enterprise(group, request))
 
@@ -176,7 +175,7 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
         if self.many_enterprises:
             raise NotForOneEnterpriseError(self.method)
         if self.about_the_vco:
-            return request
+            return request.model_copy()
         if self.enterprise_list is not None:
             listed = _given(request, self.enterprise_list)
             if listed is not None and listed != [own]:
@@ -192,7 +191,7 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
         for named in selected:
             _refuse_other(own, named)
         scoped = group.scoped(request)
-        return request if selected else scoped
+        return request.model_copy() if selected else scoped
 
     def adjusted(self, request: Req) -> Req:
         """Apply the operation adjustment independently of enterprise scope."""
