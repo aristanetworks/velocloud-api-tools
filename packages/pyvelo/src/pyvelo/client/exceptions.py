@@ -302,9 +302,12 @@ def is_dead_token(error: VcoOperationError) -> bool:
 
 
 _ACCESS_REFUSED_CODE: Final = -32603
+_USER_TYPE_REFUSED: Final = re.compile(
+    r"user type \[[^]]*\] not allowed to method \[[^]]*\]"
+)
 _ACCESS_REFUSED: Final = re.compile(
     r"user does not have privilege(?:s| \[[^]]*\]) required to access \[[^]]*\]"
-    r"|user type \[[^]]*\] not allowed to method \[[^]]*\]"
+    rf"|{_USER_TYPE_REFUSED.pattern}"
     r"|MSP user does not have permission to access requested enterprise"
 )
 
@@ -316,9 +319,21 @@ def is_access_refusal(error: VcoOperationError) -> bool:
     is not one of the MSP's. An MSP is told the same of an enterprise that does not
     exist; an operator is told that it does not exist, which is no refusal of access.
     """
+    return _is_refused_with(_ACCESS_REFUSED, error)
+
+
+def is_user_type_refusal(error: VcoOperationError) -> bool:
+    """Whether *error* says that the method is closed to the caller's type of user.
+
+    A caller of the right type that lacks a privilege gets another refusal.
+    """
+    return _is_refused_with(_USER_TYPE_REFUSED, error)
+
+
+def _is_refused_with(text: re.Pattern[str], error: VcoOperationError) -> bool:
+    """Whether *error* is a refusal of access whose whole message matches *text*."""
     return (
-        error.code == _ACCESS_REFUSED_CODE
-        and _ACCESS_REFUSED.fullmatch(error.error) is not None
+        error.code == _ACCESS_REFUSED_CODE and text.fullmatch(error.error) is not None
     )
 
 
