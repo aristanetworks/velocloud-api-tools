@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from typing import Final
 
-from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, json_pairs, merged
 from pyvelo.manage.bindings.backhaul_refs import backhaul_refs
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.business_policy_get import (
@@ -22,9 +22,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.policy_action_get import ActionParts, Place
 from pyvelo.manage.bindings.policy_action_put import write_action
 from pyvelo.manage.bindings.put_helpers import (
-    lacked,
     put_keyed,
-    rebuilt,
     segment_entry,
     stamped,
     with_module,
@@ -44,16 +42,15 @@ from pyvelo.manage.model.policy import (
     PolicyMatch,
 )
 from pyvelo.manage.snapshot import RULE_LISTS, ProfileWire
-from pyvelo.wire import template
 
 
-def _rule_action() -> Json:
-    return as_object(template("business_policy_rule")).get("action")
+def _rule_action() -> dict[str, Json]:
+    return as_object(stamped("business_policy_rule").get("action"))
 
 
-_RULE_ACTIONS: Final[Mapping[str, Callable[[], Json]]] = {
+_RULE_ACTIONS: Final[Mapping[str, Callable[[], dict[str, Json]]]] = {
     "rules": _rule_action,
-    "defaults": lambda: template("default_rule_action"),
+    "defaults": lambda: stamped("default_rule_action"),
 }
 """The action whose key set an edited rule gets, per list of rules."""
 
@@ -76,9 +73,13 @@ def _parts(action: DefaultRuleAction) -> ActionParts:
 
 
 def _action(
-    existing: Json, model: Json, action: DefaultRuleAction, place: Place, ctx: Desired
+    existing: Json,
+    model: Mapping[str, Json],
+    action: DefaultRuleAction,
+    place: Place,
+    ctx: Desired,
 ) -> dict[str, Json]:
-    found = as_object(rebuilt(model, existing))
+    found = merged(existing, model, only_base_keys=True) if is_dict(existing) else {}
     scope = action.scope if isinstance(action, PolicyAction) else None
     write_action(found, scope, _parts(action), place, ctx)
     return found
@@ -222,14 +223,18 @@ def rule_keys_added(
 ) -> tuple[tuple[str, ...], ...]:
     """The action keys the rules *built* changes lack in *held*, each named once."""
     found: dict[tuple[str, ...], None] = {}
+    models = {rules: model() for rules, model in _RULE_ACTIONS.items()}
     for old, new in zip(
         rows_at(held, "segments"), rows_at(built, "segments"), strict=False
     ):
-        for rules, model in _RULE_ACTIONS.items():
+        for rules, model in models.items():
             before = {rule_name(row): row for row in rows_at(old, rules)}
             for row in rows_at(new, rules):
                 was = before.get(rule_name(row))
                 if was is not None and was != row:
-                    paths = lacked(model(), was.get("action"))
-                    found |= dict.fromkeys((rules, "action", *p) for p in paths)
+                    found |= dict.fromkeys(
+                        (rules, "action", *map(str, path))
+                        for path, _, stored in json_pairs(model, was.get("action"))
+                        if stored is ABSENT
+                    )
     return tuple(found)

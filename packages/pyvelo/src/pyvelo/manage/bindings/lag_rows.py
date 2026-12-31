@@ -9,7 +9,7 @@ Member row: one constant row, `slave: true`, whatever the profile's port is; so 
 from collections import Counter
 from collections.abc import Iterable, Mapping
 
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, merged
 from pyvelo.manage.bindings.base import PerKey, Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
@@ -29,7 +29,7 @@ from pyvelo.manage.bindings.override_rows import (
     read_disabled,
     read_override_as,
 )
-from pyvelo.manage.bindings.put_helpers import edge_family_of, fill_absent, stamped
+from pyvelo.manage.bindings.put_helpers import edge_family_of, stamped
 from pyvelo.manage.bindings.resources_get import edge_family
 from pyvelo.manage.bindings.switched_rows import (
     given_back_switched,
@@ -174,8 +174,7 @@ def give_back_lag(wire: EdgeWire, module: dict[str, Json], name: str) -> None:
     """Give LAG *name* back to the profile, whose LAGs have no members."""
     made, stored = _lag_rows(wire, module, name)
     row = inherited_row(made, EdgeInterface(), stored=stored)
-    fill_absent(row, TAKE_OVER_OF["lag"])
-    _ = rewritten(module, ROUTED, name, row)
+    _ = rewritten(module, ROUTED, name, merged(row, TAKE_OVER_OF["lag"]))
 
 
 def put_lag(wire: EdgeWire, module: dict[str, Json], name: str, want: Lag) -> None:

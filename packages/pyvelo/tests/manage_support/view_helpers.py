@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any, Final, cast
 
 from lab_vco import LabVco, Row
+from pyvelo.core.json import Json, JsonPath, map_nodes
 from pyvelo.view import TenantView, open_tenant
 
 STAGE: Final = "19-spoke1-activated"
@@ -41,6 +42,10 @@ def with_edges(vco: LabVco, count: int) -> LabVco:
 
 
 def changed(value: Any) -> Any:
+    return map_nodes(value, _other)
+
+
+def _other(_: JsonPath, value: Json) -> Json:
     match value:
         case bool():
             return not value
@@ -51,8 +56,6 @@ def changed(value: Any) -> Any:
         case None:
             return "x"
         case dict():
-            return {k: changed(v) for k, v in value.items()} or {"enabled": True}
+            return value or {"enabled": True}
         case list():
-            return [*map(changed, value), {"enabled": True, "name": "x"}]
-        case _:
-            raise TypeError(type(value))
+            return [*value, {"enabled": True, "name": "x"}]

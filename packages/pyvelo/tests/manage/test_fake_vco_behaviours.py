@@ -17,7 +17,14 @@ from lab_stages import FIXTURES, VLAN_UI, WRITE_CHECKS, stage_json
 from manage_testing.answers import ERRORS
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
-from pyvelo.core.json import Json, is_dict, is_list, map_scalars
+from pyvelo.core.json import (
+    Json,
+    JsonPath,
+    is_dict,
+    is_list,
+    map_nodes,
+    map_scalars,
+)
 from pyvelo.manage.bindings.helpers import module_refs
 from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
 from pyvelo.wire.fills import completed, newest_fill
@@ -828,15 +835,16 @@ def test_changing_a_group_rewrites_its_rule_ref_rows_data_as_the_vco_does() -> N
 
 
 def without_rules_on(value: Json, group: str) -> Json:
-    if is_dict(value):
-        return {k: without_rules_on(v, group) for k, v in value.items()}
-    if is_list(value):
+    def kept(_: JsonPath, node: Json) -> Json:
+        if not is_list(node):
+            return node
         return [
-            without_rules_on(item, group)
-            for item in value
+            item
+            for item in node
             if not (is_dict(item) and group in group_ids_used(item.get("match")))
         ]
-    return value
+
+    return map_nodes(value, kept)
 
 
 def test_the_fake_refuses_deleting_a_referenced_group_as_the_vco_does() -> None:

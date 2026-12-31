@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Final, Literal
 
-from pyvelo.core.json import Json, dig, is_dict, is_list, same_json
+from pyvelo.core.json import Json, dig, is_dict, is_list, merged, same_json
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import (
@@ -21,7 +21,6 @@ from pyvelo.manage.bindings.interface_rows import (
 )
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.put_helpers import (
-    rebuilt,
     segment_id,
     stamped,
     with_module,
@@ -89,7 +88,7 @@ def _placed(
                     " LAN and WAN is not supported yet"
                 )
             kept = {k: v for k, v in row.items() if k == "subinterfaces"}
-            row = as_object(rebuilt(template, row)) | kept
+            row = merged(row, template, only_base_keys=True) | kept
             rows[:] = with_named(rows, port, row)
         return row
     if named_row(others, port) is None:

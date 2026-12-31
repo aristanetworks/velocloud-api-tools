@@ -5,16 +5,15 @@ import pytest
 from fake_vco_ui import differences
 from lab_stages import profile_at, readable, snapshot
 from put_context import desired_at
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list, merged
 from pyvelo.manage.bindings import PROFILE
 from pyvelo.manage.bindings.business_policy_get import BUSINESS_POLICY
 from pyvelo.manage.bindings.desired import Desired, PutError
-from pyvelo.manage.bindings.helpers import segment_ids
+from pyvelo.manage.bindings.helpers import as_object, segment_ids
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.put_helpers import (
     put_keyed,
     put_refs,
-    rebuilt,
     ref_row,
     segment_entry,
     segment_id,
@@ -28,7 +27,6 @@ from pyvelo.manage.bindings.puts import (
 )
 from pyvelo.manage.bindings.vlans_get import VLANS
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.wire import template
 from templates_at import captured, root
 
 ROUTES: Final = (
@@ -51,8 +49,8 @@ def _rows(stage: str, rows: str) -> dict[str, dict[str, Json]]:
     return {str(row["name"]): row for row in found if is_dict(row)}
 
 
-def _action(stage: str, rows: str, name: str) -> Json:
-    return _rows(stage, rows)[name]["action"]
+def _action(stage: str, rows: str, name: str) -> dict[str, Json]:
+    return as_object(_rows(stage, rows)[name]["action"])
 
 
 def _keyed(
@@ -69,21 +67,20 @@ def _keyed(
     )
 
 
-def test_rebuilt_takes_the_template_key_set() -> None:
-    before = _rows("29-seeded-rules-saved", "defaults")
-    after = _rows("30-default-rules-saved", "defaults")
-    assert len(before) == 4
-    for name, row in before.items():
-        assert (
-            rebuilt(template("default_rule_action"), row["action"])
-            == after[name]["action"]
-        )
+def test_a_saved_default_rule_has_the_keys_of_the_template() -> None:
+    before, after = "29-seeded-rules-saved", "30-default-rules-saved"
+    names = _rows(before, "defaults").keys()
+    assert len(names) == 4
+    for name in names:
+        action, made = _action(before, "defaults", name), stamped("default_rule_action")
+        found = merged(action, made, only_base_keys=True)
+        assert found == _action(after, "defaults", name)
 
 
-def test_rebuilt_keeps_existing_values() -> None:
-    rule = template("business_policy_rule")
-    assert is_dict(rule)
-    found = rebuilt(rule["action"], _action("30-default-rules-saved", "rules", RULE))
+def test_a_saved_rule_keeps_its_values_over_the_template() -> None:
+    action = _action("30-default-rules-saved", "rules", RULE)
+    made = as_object(stamped("business_policy_rule")["action"])
+    found = merged(action, made, only_base_keys=True)
     expected = {
         f"{route}.{key}" for route in ROUTES for key in ("linkPolicy", "serviceGroup")
     }
