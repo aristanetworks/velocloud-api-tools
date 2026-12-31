@@ -804,12 +804,29 @@ async def test_a_vlan_that_an_edges_own_port_carries_is_not_taken_away(
     else:
         renumber(folder, corp=10, guest=21)
     since = len(fake.calls)
+    way_out = "give GE1 back" if disabled else "take it off GE1"
     assert (await run(fake, load(folder), state)).refused == (
         "refused: profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
         " refused while port GE1 of edge ut1-spoke-2 carries it in the VCO, which"
-        " refuses the change; take it off GE1 on the edge first"
+        f" refuses the change; {way_out} on the edge first"
     )
     assert writes(fake, since) == []
+
+
+async def test_a_vlan_is_removed_once_the_edge_gives_its_disabled_port_back(
+    tmp_path: Path,
+) -> None:
+    on_guest = "{mode: access, vlan: 20}"
+    fake, state, folder = await with_disabled_port(tmp_path, on_guest)
+    edit(folder, SPOKE_2_FILE, own_port("{mode: disabled}"), "")
+    edit(folder, SPOKE_2_FILE, "  GE2: {}\n", "  GE1: {}\n  GE2: {}\n")
+    assert (await run(fake, load(folder), state)).ok
+    edit(folder, SPOKE_FILE, on_guest, "{mode: access, vlan: 10}")
+    remove_guest_vlan(folder)
+    remove_guest_addresses(folder, *SPOKE_EDGE_FILES)
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
+    assert 20 not in spoke_vlans(fake, state, SPOKE_2)
 
 
 async def test_a_removed_vlan_taken_over_and_on_an_own_port_is_one_problem(

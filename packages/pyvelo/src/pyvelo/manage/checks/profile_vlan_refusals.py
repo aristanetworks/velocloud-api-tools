@@ -134,6 +134,12 @@ class _ProfileVlans:
 class _OwnPort(NamedTuple):
     name: str
     ids: frozenset[int]
+    disabled: bool
+
+    @property
+    def way_out(self) -> str:
+        """What to do on the edge first so that the port carries no removed VLAN."""
+        return f"give {self.name} back" if self.disabled else f"take it off {self.name}"
 
 
 def _own_ports(wire: EdgeWire) -> Iterator[_OwnPort]:
@@ -141,7 +147,8 @@ def _own_ports(wire: EdgeWire) -> Iterator[_OwnPort]:
         if isinstance(name := row.get("name"), str):
             carried = (*as_list(row.get("vlanIds")), row.get("untaggedVlan"))
             ids = (whole(vlan_id) for vlan_id in carried)
-            yield _OwnPort(name, frozenset(n for n in ids if n is not None))
+            carries = frozenset(n for n in ids if n is not None)
+            yield _OwnPort(name, carries, disabled=row.get("disabled") is True)
 
 
 def _removed(
@@ -160,13 +167,13 @@ def _removed(
             f"edge {edge} takes it over in the VCO, which would keep it as a local"
             " VLAN of the edge; give it back on the edge first",
         )
-    for port, ids in _own_ports(wire):
+    for port in _own_ports(wire):
         # The VCO accepts the change for a port whose VLAN the edge also takes over.
-        for vlan_id in sorted((ids & removed) - taken_over):
+        for vlan_id in sorted((port.ids & removed) - taken_over):
             yield refused(
                 vlan_id,
-                f"port {port} of edge {edge} carries it in the VCO, which refuses the"
-                f" change; take it off {port} on the edge first",
+                f"port {port.name} of edge {edge} carries it in the VCO, which refuses"
+                f" the change; {port.way_out} on the edge first",
             )
 
 
