@@ -19,7 +19,7 @@ from pyvelo.client.token_owner import token_details, token_owner
 from pyvelo.core.errors import VcoError
 from pyvelo.testing import make_jsonrpc_response
 
-from ._client_support import make_client
+from ._client_support import make_client, whole_or_of_enterprise_1
 from ._type_support import JsonObject, JsonValue, parse_json_object
 
 TOKEN_UUID: Final = "00000000-0000-0000-0000-00000000aaaa"
@@ -167,7 +167,7 @@ async def test_the_owner_is_read_by_scope_never_with_the_clients_enterprise(  # 
     fake = _ScriptedVco(_answers({scope: [{**row, "tokenUuid": OTHER_UUID}, row]}))
     fake.answers[read] = _user(expected.user_id)
     whole = make_client(fake, token=TOKEN, read_only=read_only)
-    client = whole.for_enterprise(1) if of_one_enterprise else whole
+    client = whole_or_of_enterprise_1(whole, of_one_enterprise=of_one_enterprise)
     assert await token_owner(client) == expected
     expected_scopes = SCOPES[: SCOPES.index(scope) + 1]
     assert fake.calls == [

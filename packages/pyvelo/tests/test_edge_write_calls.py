@@ -19,7 +19,7 @@ from pyvelo.client.schemas.edge import (
 )
 from pyvelo.testing import make_jsonrpc_response
 
-from ._client_support import make_client
+from ._client_support import make_client, whole_or_of_enterprise_1
 from ._type_support import JsonObject, parse_json_object
 
 type Write = Callable[[VcoClientProtocol, int | MISSING], Awaitable[BaseModel]]
@@ -95,7 +95,7 @@ async def test_each_write_sends_its_method_and_params(
 ) -> None:
     sent: list[JsonObject] = []
     whole = make_client(_capture(sent))
-    client = whole.for_enterprise(1) if of_one_enterprise else whole
+    client = whole_or_of_enterprise_1(whole, of_one_enterprise=of_one_enterprise)
     _ = await case.write(client, enterprise_id)
     assert [(body["method"], body["params"]) for body in sent] == [
         (case.method, case.params)

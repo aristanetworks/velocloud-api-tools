@@ -30,7 +30,7 @@ class OwnerProbe[Req: VcoModel, Res: BaseModel]:
         self.request: Req = request
 
     async def answered(self, client: VcoClientBaseProtocol) -> Res:
-        """The answer to *client*, whatever its default enterprise is."""
+        """The answer to *client*, with no enterprise named in the request."""
         return await self.call.unscoped(client, self.request)
 
 

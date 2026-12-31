@@ -16,7 +16,7 @@ from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core.filters import F
 from pyvelo.testing import make_jsonrpc_response
 
-from ._client_support import make_client
+from ._client_support import make_client, whole_or_of_enterprise_1
 from ._type_support import JsonObject, JsonValue, parse_json_object
 
 ROWS: list[JsonValue] = [
@@ -119,7 +119,7 @@ async def test_rows_come_back_as_sent_unknown_keys_included(
 ) -> None:
     sent: list[JsonObject] = []
     whole = make_client(_answering(case.answer, sent), read_only=read_only)
-    client = whole.for_enterprise(1) if of_one_enterprise else whole
+    client = whole_or_of_enterprise_1(whole, of_one_enterprise=of_one_enterprise)
     assert await case.read(client, enterprise_id) == ROWS
     assert [(body["method"], body["params"]) for body in sent] == [
         (case.method, case.params)

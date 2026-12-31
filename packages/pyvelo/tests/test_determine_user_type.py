@@ -173,7 +173,7 @@ class TestDetermineUserType:
         assert "networkId" not in captured_params["network/getNetworkEnterprises"]
 
 
-async def test_probes_ignore_the_clients_default_enterprise(
+async def test_probes_ignore_the_default_enterprise_of_a_group(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []

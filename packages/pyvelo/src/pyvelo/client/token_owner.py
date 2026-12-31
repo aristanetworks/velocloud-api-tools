@@ -44,7 +44,7 @@ _JWT_SEGMENTS: Final = 3
 
 @final
 class _TokenOwnerCalls(Group):
-    """The reads of the lookup, sent without the client's default enterprise."""
+    """The reads of the lookup, sent with no enterprise named."""
 
     network_tokens = ListCall(
         method="network/getApiTokens",
