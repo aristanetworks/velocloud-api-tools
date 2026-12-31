@@ -38,6 +38,13 @@ def record(runs: Runs, ids: dict[str, int], enterprise: uuid.UUID = LOGICAL_ID) 
             store.set_id(ResourceKey("Edge", name), id_)
 
 
+def record_pending(runs: Runs, *names: str) -> None:
+    with opened_store(runs.state, "lab") as store:
+        store.assign_enterprise(LOGICAL_ID)
+        for name in names:
+            store.set_pending(ResourceKey("Edge", name))
+
+
 def hold(runs: Runs, edges: dict[str, dict[str, str]]) -> None:
     ids = {name: 700 + number for number, name in enumerate(edges)}
     for name, id_ in ids.items():
@@ -184,6 +191,25 @@ def test_a_state_without_edges_is_refused_with_all(runs: Runs) -> None:
     assert runs.commands.vco.arrived == []
 
 
+def test_all_names_each_edge_that_has_no_id_yet(runs: Runs) -> None:
+    hold(runs, {"store-1": activation("ACTIVATED")})
+    record_pending(runs, "store-3", "store-2")
+    assert show(runs, "--all") == (
+        5,
+        "Edge store-1  activated\n",
+        f"Edge store-2: {NO_ID}\nEdge store-3: {NO_ID}\n",
+    )
+
+
+@pytest.mark.parametrize("words", [("--all",), ("--all", "--json")])
+def test_all_with_only_edges_that_have_no_id_yet_contacts_nobody(
+    runs: Runs, words: tuple[str, ...]
+) -> None:
+    record_pending(runs, "store-1")
+    assert show(runs, *words) == (5, "", f"Edge store-1: {NO_ID}\n")
+    assert runs.commands.vco.arrived == []
+
+
 def test_the_state_of_another_enterprise_is_refused(runs: Runs) -> None:
     hold(runs, {"store-1": activation("PENDING")})
     runs.fake.enterprise = OTHER_LOGICAL_ID
@@ -209,7 +235,8 @@ def test_show_sends_only_reads_and_leaves_the_state_alone(
 def test_a_failed_read_quotes_no_key(runs: Runs) -> None:
     hold(runs, {"store-1": activation("PENDING"), "store-2": activation("PENDING")})
     runs.commands.secrets.append(KEY)
-    runs.commands.rewritten[EDGES] = (b'"PENDING"', b'"INVENTED"')
+    key = f'"{KEY}"'.encode()
+    runs.commands.rewritten[EDGES] = (key, b"[" + key + b"]")
     ran = show(runs, "--all")
     assert (ran.status, ran.out) == (1, "")
     assert ran.err.startswith("cannot read the edges' activation: ")

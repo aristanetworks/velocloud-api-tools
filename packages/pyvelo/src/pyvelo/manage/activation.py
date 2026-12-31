@@ -33,6 +33,7 @@ _FIELDS: Final = (
     EdgeField.ACTIVATION_KEY,
     EdgeField.ACTIVATION_KEY_EXPIRES,
 )
+_NO_ID: Final = "the state has no ID for it; apply the files first"
 
 
 class EdgeActivation(NamedTuple):
@@ -56,15 +57,26 @@ def _naming_problem(one: Named, edges: Mapping[str, int]) -> str | None:
     if one.path:
         return f"{one.label}: name the edge without a field"
     if one.key.name not in edges:
-        return f"{one.key.label}: the state has no ID for it; apply the files first"
+        return f"{one.key.label}: {_NO_ID}"
     return None
 
 
+def edges_left_out(selection: Selection, state: State) -> list[str]:
+    """Why `--all` leaves out each edge whose create was sent, but got no ID yet."""
+    if selection != EVERYTHING:
+        return []
+    labels = sorted(key.label for key in state.pending if key.kind == "Edge")
+    return [f"{label}: {_NO_ID}" for label in labels]
+
+
 def edges_named(selection: Selection, state: State) -> dict[str, int]:
-    """The recorded ID of each edge that *selection* names; raises SelectionRefused."""
+    """The recorded ID of each edge that *selection* names; raises SelectionRefused.
+
+    It is empty for `--all` when every edge is one of `edges_left_out`.
+    """
     edges = _every_edge(state)
     if selection == EVERYTHING:
-        if not edges:
+        if not edges and not edges_left_out(selection, state):
             raise SelectionRefused(
                 ("the state has no ID for any edge; apply the files first",)
             )

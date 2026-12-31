@@ -14,6 +14,7 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.activation import (
     activations_json,
     activations_text,
+    edges_left_out,
     edges_named,
     read_activations,
 )
@@ -380,7 +381,12 @@ def _show_activations(
     as_json: bool,
 ) -> int:
     held = read_state(state, documents.target.name)
-    edges = edges_named(_selection(documents, named), held)
+    selection = _selection(documents, named)
+    edges = edges_named(selection, held)
+    left_out = edges_left_out(selection, held)
+    sys.stderr.writelines(f"{line}\n" for line in left_out)
+    if not edges:
+        return NOT_DONE
     with _way(documents, client, trial=None) as way:
         found = _done(
             way,
@@ -390,7 +396,8 @@ def _show_activations(
             read_only=True,
         )
     sys.stdout.write(activations_json(found) if as_json else activations_text(found))
-    return NOT_DONE if any(one.state is None for one in found) else 0
+    gone = any(one.state is None for one in found)
+    return NOT_DONE if gone or left_out else 0
 
 
 def _explained(command: Callable[[], int]) -> int:
