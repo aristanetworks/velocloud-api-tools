@@ -6,6 +6,7 @@ collection's last entry and at its end. Lines taken from one entry's trailing
 slot are given to another's so that edits do not drop them.
 """
 
+from collections.abc import Mapping
 from typing import TypeIs
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
@@ -13,7 +14,7 @@ from ruamel.yaml.error import CommentMark
 from ruamel.yaml.tokens import CommentToken
 
 type Key = str | int
-type Container = dict[str, object] | list[object]
+type Container = dict[Key, object] | list[object]
 type Owner = tuple[Container, Key] | None
 """The collection holding a container and its key there; None for the root."""
 type Block = CommentedMap | CommentedSeq
@@ -46,10 +47,15 @@ def set_style(value: object, *, flow: bool) -> None:
         value.fa.set_block_style()
 
 
+def stored_key(mapping: Mapping[Key, object], text: str) -> Key | None:
+    """The key of *mapping* that a file reads as *text*, if it has one."""
+    return next((key for key in mapping if str(key) == text), None)
+
+
 def keys_of(container: Container) -> list[Key]:
     """The keys of a mapping or the indexes of a sequence."""
     if isinstance(container, dict):
-        return [str(key) for key in container]
+        return list(container)
     return list(range(len(container)))
 
 

@@ -21,6 +21,7 @@ from pyvelo.manage.model_path import PathRefused
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.yaml import load_yaml
 from pyvelo.manage.yaml_check import intended, misplaced
+from pyvelo.manage.yaml_comments import Key
 from pyvelo.manage.yaml_edit import apply_edits, edited_spans
 
 _DROPS = "ruamel.yaml would drop a comment line of this file; edit it by hand"
@@ -81,14 +82,14 @@ class Replacement(NamedTuple):
     destination: Path
 
 
-def _root(yaml: YAML, text: str) -> dict[str, object]:
+def _root(yaml: YAML, text: str) -> dict[Key, object]:
     root: object = yaml.load(text)
     if not isinstance(root, dict):
         raise PathRefused((), "the document is not a mapping")
     return root
 
 
-def _dumped(yaml: YAML, root: dict[str, object]) -> str:
+def _dumped(yaml: YAML, root: dict[Key, object]) -> str:
     stream = StringIO()
     yaml.dump(root, stream)
     return stream.getvalue()

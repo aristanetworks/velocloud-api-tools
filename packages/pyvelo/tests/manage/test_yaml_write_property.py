@@ -4,7 +4,7 @@ from io import StringIO
 from pathlib import Path, PurePosixPath
 
 import pytest
-from config_strategies import address_groups, edges, profiles
+from config_strategies import MAYBE_BGP, address_groups, edges, profiles
 from hypothesis import given, reject, settings
 from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
@@ -20,10 +20,12 @@ from pyvelo.core.json import (
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
 from pyvelo.manage.model import AddressGroup, Edge, Profile
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.edge import EdgeSegment
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.model_path import PathStep, model_steps
 from pyvelo.manage.ownership import Ordered
 from pyvelo.manage.yaml import load_yaml
+from pyvelo.manage.yaml_comments import stored_key
 from pyvelo.manage.yaml_nodes import node
 from pyvelo.manage.yaml_write import WriteRefused, edited_text
 from ruamel.yaml import YAML
@@ -31,6 +33,8 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from yaml_files import write_yaml
 
 _COMMENT = re.compile(r"# ([ef]\d+)$", re.MULTILINE)
+_QUOTED_NUMBER_KEY = re.compile(r"(?<![^\s{])'(0|[1-9]\d*)'(?=:\s)")
+_NUMBER_NAMES: st.SearchStrategy[str] = st.sampled_from(("0", "2", "10", "100"))
 _FILE = "doc.yaml"
 
 
@@ -118,10 +122,13 @@ def _span(root: CommentedMap, steps: tuple[PathStep, ...]) -> range | None:
     container: object = root
     span: range | None = None
     for at, step in enumerate(steps):
-        if isinstance(container, CommentedMap) and step.segment in container:
-            value = container[step.segment]
-            start = container.lc.key(step.segment)[0]
-            end = _last_line(value, container.lc.value(step.segment)[0])
+        if isinstance(container, CommentedMap):
+            key = stored_key(container, step.segment)
+            if key is None:
+                return None
+            value = container[key]
+            start = container.lc.key(key)[0]
+            end = _last_line(value, container.lc.value(key)[0])
         elif isinstance(container, CommentedSeq):
             shape = steps[at - 1].shape
             keys = [
@@ -160,12 +167,20 @@ def _commented(lines: list[str], eol: list[bool], full: list[bool]) -> str:
     return "\n".join(out) + "\n"
 
 
+def _some_keys_as_numbers(text: str, data: st.DataObject) -> str:
+    return _QUOTED_NUMBER_KEY.sub(
+        lambda key: key[1] if data.draw(st.booleans()) else key[0], text
+    )
+
+
 def _check(
     model: type[BaseModel], before: BaseModel, after: BaseModel, data: st.DataObject
 ) -> None:
     lines = _plain_lines(before, flow=data.draw(st.booleans()))
     flags = st.lists(st.booleans(), min_size=len(lines), max_size=len(lines))
-    text = _commented(lines, data.draw(flags), data.draw(flags))
+    text = _some_keys_as_numbers(
+        _commented(lines, data.draw(flags), data.draw(flags)), data
+    )
     changes = _edits(model, before, after)
     order = data.draw(st.permutations(sorted(changes)))
     edits = {path: changes[path] for path in order}
@@ -193,7 +208,9 @@ def _check(
     if dropped:
         assert result == text
         return
-    reloaded = model.model_validate(load_yaml(result, PurePosixPath(_FILE)))
+    reloaded = model.model_validate(
+        load_yaml(result, PurePosixPath(_FILE), text_keys=True)
+    )
     assert flatten(reloaded).leaves == flatten(after).leaves
     found = [m[1] for line in result.splitlines() if (m := _COMMENT.search(line))]
     assert len(found) == len(set(found))
@@ -202,9 +219,17 @@ def _check(
 
 @st.composite
 def _profile_pairs(draw: st.DrawFn) -> tuple[Profile, Profile]:
-    before = draw(profiles(name="p"))
+    drawn = draw(profiles(name="p"))
     other = draw(profiles(name="p")).model_dump(mode="json")
-    dump = before.model_dump(mode="json")
+    contents = st.sampled_from(
+        (drawn.segments[GLOBAL_SEGMENT].model_dump(mode="json"), {})
+    )
+    numbered = st.dictionaries(_NUMBER_NAMES, contents, max_size=2)
+    dump = drawn.model_dump(mode="json")
+    dump["segments"].update(draw(numbered))
+    before = Profile.model_validate(dump)
+    dump["segments"] = {GLOBAL_SEGMENT: dump["segments"][GLOBAL_SEGMENT]}
+    dump["segments"].update(draw(numbered))
     fields = draw(st.sets(st.sampled_from(tuple(Segment.model_fields))))
     segment = dump["segments"][GLOBAL_SEGMENT]
     segment.update({f: other["segments"][GLOBAL_SEGMENT][f] for f in fields})
@@ -224,13 +249,21 @@ def test_profile_edits_read_back_as_intended_and_keep_other_comments(
     _check(Profile, *pair, data)
 
 
+@st.composite
+def _numbered_edges(draw: st.DrawFn, profile: Profile) -> Edge:
+    edge = draw(edges(profile, name="e1"))
+    segment = st.builds(EdgeSegment, bgp=MAYBE_BGP)
+    numbered = draw(st.dictionaries(_NUMBER_NAMES, segment, max_size=2))
+    return edge.model_copy(update={"segments": {**edge.segments, **numbered}})
+
+
 @settings(deadline=None)
 @given(profiles(name="p"), st.data())
 def test_edge_edits_read_back_as_intended_and_keep_other_comments(
     profile: Profile, data: st.DataObject
 ) -> None:
-    before = data.draw(edges(profile, name="e1"))
-    after = data.draw(edges(profile, name="e1"))
+    before = data.draw(_numbered_edges(profile))
+    after = data.draw(_numbered_edges(profile))
     _check(Edge, before, after, data)
 
 

@@ -6,7 +6,7 @@ from pydantic import BaseModel, ValidationError
 
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.manage.compare import same_value
-from pyvelo.manage.flatten import FieldPath, flatten, starts_with
+from pyvelo.manage.flatten import FieldPath, flatten, path_order, starts_with
 from pyvelo.manage.model_path import (
     PathRefused,
     PathStep,
@@ -35,7 +35,12 @@ def adopted_edits(
     orders = [p for p in observed if is_order(steps[p], observed[p])]
     subtrees = [p for p in observed if p not in orders]
     outermost = sorted(
-        p for p in subtrees if not any(q != p and starts_with(p, q) for q in subtrees)
+        (
+            p
+            for p in subtrees
+            if not any(q != p and starts_with(p, q) for q in subtrees)
+        ),
+        key=path_order,
     )
     full = _edited_document(
         model, stated, {p: observed[p] for p in [*outermost, *orders]}

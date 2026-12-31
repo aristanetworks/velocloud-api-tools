@@ -15,7 +15,7 @@ from pyvelo.manage.model_path import (
     model_steps,
 )
 from pyvelo.manage.ownership import Ordered, Set
-from pyvelo.manage.yaml_comments import Container, Key, Owner, line_span
+from pyvelo.manage.yaml_comments import Container, Key, Owner, line_span, stored_key
 from pyvelo.manage.yaml_nodes import (
     Emptied,
     finish,
@@ -28,7 +28,7 @@ from pyvelo.manage.yaml_nodes import (
 
 
 def apply_edits(
-    root: dict[str, object],
+    root: dict[Key, object],
     model: type[BaseModel],
     edits: Mapping[FieldPath, Value],
 ) -> None:
@@ -55,21 +55,22 @@ def _refuse_nested(
 
 
 def _apply(
-    root: dict[str, object], path: FieldPath, steps: Sequence[PathStep], value: Value
+    root: dict[Key, object], path: FieldPath, steps: Sequence[PathStep], value: Value
 ) -> Emptied | None:
     owner: Owner = None
     container: Container = root
     for step in steps[:-1]:
-        child = _child(container, step, path)
-        if child is None:
+        key, child = _entry(container, step.segment, path)
+        if key is None or child is None:
             if isinstance(value, Absent):
                 return None
             mapping = _mapping(container, step.segment, path)
             flow = isinstance(step.shape, Set)
-            child = put_entry(mapping, step.segment, step.empty, flow=flow)
+            key = put_entry(mapping, step.segment, step.empty, flow=flow)
+            child = mapping[key]
         if not isinstance(child, dict | list):
             raise PathRefused(path, f"the file holds a scalar at {step.segment!r}")
-        owner, container = (container, step.segment), child
+        owner, container = (container, key), child
     if not isinstance(value, Absent):
         _set(container, path, steps, value)
         return None
@@ -80,7 +81,7 @@ def _apply(
 
 
 def edited_spans(
-    root: dict[str, object], model: type[BaseModel], edits: Mapping[FieldPath, Value]
+    root: dict[Key, object], model: type[BaseModel], edits: Mapping[FieldPath, Value]
 ) -> list[range]:
     """The lines of *root*'s text that hold the nodes *edits* replace or delete."""
     spans: list[range] = []
@@ -90,7 +91,7 @@ def edited_spans(
             continue
         container: Container = root
         for step in steps[:-1]:
-            child = _child(container, step, path)
+            _, child = _entry(container, step.segment, path)
             if not isinstance(child, dict | list):
                 break
             container = child
@@ -110,22 +111,26 @@ def _set(
     elif last.role == "item":
         _put_item(container, steps, value, path)
     elif isinstance(last.shape, Ordered):
-        owner = (container, last.segment)
-        _reorder(_child(container, last, path), owner, last.shape, value, path)
+        _reorder(container, last.segment, last.shape, value, path)
     else:
         mapping = _mapping(container, last.segment, path)
         after = NAME[-1] if path == RENAMED_FROM else None
         put_entry(mapping, last.segment, value, after=after)
 
 
-def _mapping(container: Container, segment: str, path: FieldPath) -> dict[str, object]:
+def _mapping(container: Container, segment: str, path: FieldPath) -> dict[Key, object]:
     if not isinstance(container, dict):
         raise PathRefused(path, f"the file holds a list where {segment!r} is")
     return container
 
 
-def _child(container: Container, step: PathStep, path: FieldPath) -> object:
-    return _mapping(container, step.segment, path).get(step.segment)
+def _entry(
+    container: Container, name: str, path: FieldPath
+) -> tuple[Key | None, object]:
+    """The key and value of the entry read as *name*; None for both without one."""
+    mapping = _mapping(container, name, path)
+    key = stored_key(mapping, name)
+    return key, None if key is None else mapping[key]
 
 
 def _find(
@@ -133,8 +138,7 @@ def _find(
 ) -> Key | None:
     last = steps[-1]
     if last.role in {"field", "entry"}:
-        found = last.segment in _mapping(container, last.segment, path)
-        return last.segment if found else None
+        return _entry(container, last.segment, path)[0]
     keys = item_keys(_list(container, path), steps[-2].shape)
     return keys.index(last.segment) if last.segment in keys else None
 
@@ -171,17 +175,18 @@ def _put_item(
 
 
 def _reorder(
-    container: object,
-    owner: Owner,
+    container: Container,
+    name: str,
     shape: Ordered,
     order: Json,
     path: FieldPath,
 ) -> None:
-    if not isinstance(container, list):
+    key, items = _entry(container, name, path)
+    if key is None or not isinstance(items, list):
         raise PathRefused(path, "the file holds no list here to order")
-    keys = item_keys(container, shape)
+    keys = item_keys(items, shape)
     if not is_list(order) or sorted(map(str, order)) != sorted(keys):
         raise PathRefused(path, f"the order must name each item once: {keys}")
     moved = [keys.index(str(k)) for k in order]
     if moved != list(range(len(keys))):
-        reorder(container, owner, moved)
+        reorder(items, (container, key), moved)
