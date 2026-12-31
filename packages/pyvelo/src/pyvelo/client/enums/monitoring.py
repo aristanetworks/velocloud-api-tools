@@ -50,6 +50,10 @@ class GatewayState(StrEnum):
     CONNECTED = "CONNECTED"
     OFFLINE = "OFFLINE"
     DEGRADED = "DEGRADED"
+    NEVER_ACTIVATED = "NEVER_ACTIVATED"
+    QUIESCED = "QUIESCED"
+    DISABLED = "DISABLED"
+    OUT_OF_SERVICE = "OUT_OF_SERVICE"
 
 
 class DegradationViewBy(StrEnum):
