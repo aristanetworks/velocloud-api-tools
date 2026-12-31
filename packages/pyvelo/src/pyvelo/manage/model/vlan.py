@@ -33,6 +33,7 @@ __all__ = [
     "Vlan",
     "VlanName",
     "VlanSettings",
+    "local_vlan_label",
     "name_key",
     "names_by_id",
     "numbered_vlan",
@@ -54,6 +55,11 @@ def numbered_vlan(vlan_id: int, name: str | None = None) -> str:
 def vlan_label(vlan_id: int, name: str | None = None) -> str:
     """A VLAN as text names it: VLAN 10 (corp), or VLAN 10 with no name."""
     return f"VLAN {numbered_vlan(vlan_id, name)}"
+
+
+def local_vlan_label(vlan_id: int, name: str | None = None) -> str:
+    """An edge's local VLAN as text names it: local VLAN 10 (corp)."""
+    return f"local {vlan_label(vlan_id, name)}"
 
 
 class PerEdge(UserModel):

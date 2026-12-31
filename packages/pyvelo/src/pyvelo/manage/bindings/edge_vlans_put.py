@@ -29,6 +29,7 @@ from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.manage.model.vlan import (
     DhcpServer,
     PerEdge,
+    local_vlan_label,
     numbered_vlan,
     vlan_label,
 )
@@ -165,7 +166,7 @@ class VlanRows:
                 continue
             if (made := self._profile.by_id.get(vlan_id)) is not None:
                 label = vlan_label(vlan_id, made.vlan.name)
-                local_label = f"local {vlan_label(vlan_id, want.name)}"
+                local_label = local_vlan_label(vlan_id, want.name)
                 raise PutError(f"{local_label}: the profile has {label}")
             base = local_base(want.name, vlan_id, row or {})
             self._replace(row, base, vlan_id, want)

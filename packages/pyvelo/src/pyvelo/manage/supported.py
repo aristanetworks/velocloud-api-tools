@@ -13,10 +13,10 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.manage.model.edge import stays_on
 from pyvelo.manage.model.edge_overrides import (
-    LOCAL_VLANS,
     OWN_PORTS,
     PORT_OVERRIDES,
     UNITS_TAKEN_OVER,
+    VLAN_MAPS,
     VLAN_OVERRIDES,
     PortOverride,
 )
@@ -26,6 +26,7 @@ from pyvelo.manage.model.vlan import (
     VLANS_FIELD,
     PerEdge,
     Shared,
+    local_vlan_label,
     names_by_id,
     numbered_vlan,
     prefix_length,
@@ -36,7 +37,6 @@ from pyvelo.manage.problems import Problem
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
 SHARED_VLAN_OVERRIDE: Final = "overriding a shared VLAN is not supported yet"
 PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
-_VLAN_UNITS: Final = (VLAN_OVERRIDES, LOCAL_VLANS)
 _UNIT_FIELDS: Final = tuple(dict.fromkeys(at[:1] for at in UNITS_TAKEN_OVER))
 
 
@@ -64,11 +64,15 @@ def _edge_prefix_problems(
     documents: Documents, name: str, edge: Edge
 ) -> Iterator[Problem]:
     file = documents.files.get(ResourceKey("Edge", name))
+    profile = documents.profiles.get(edge.profile)
+    names = {} if profile is None else names_by_id(profile.vlans)
     for path, vlans in edge.vlan_maps:
         for vlan_id, vlan in vlans.items():
             length = vlan.address.network.prefixlen
-            label = vlan_label(
-                vlan_id, vlan.name if isinstance(vlan, LocalVlan) else None
+            label = (
+                local_vlan_label(vlan_id, vlan.name)
+                if isinstance(vlan, LocalVlan)
+                else vlan_label(vlan_id, names.get(vlan_id))
             )
             if length not in SUPPORTED_VLAN_PREFIXES:
                 yield Problem(
@@ -166,7 +170,7 @@ def _taken_over(edge: Edge) -> set[_Unit]:
 
 def _held_units(held: Collection[FieldPath]) -> set[_Unit]:
     return {
-        int(path[-1]) if path[:-1] in _VLAN_UNITS else path[-1]
+        int(path[-1]) if path[:-1] in VLAN_MAPS else path[-1]
         for path in held
         if path[:-1] in UNITS_TAKEN_OVER
     }

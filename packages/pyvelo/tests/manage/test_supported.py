@@ -14,7 +14,7 @@ from pyvelo.manage.model.edge_overrides import (
     RoutedLanOverride,
     RoutedWanOverride,
 )
-from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
+from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.manage.model.profile import (
     Access,
     Disabled,
@@ -354,7 +354,31 @@ def test_an_edge_vlan_address_outside_the_checked_range_is_refused() -> None:
     narrow = CAMS.model_copy(update={"address": IPv4Interface("10.2.40.1/31")})
     docs = spoke_2_with(local_vlans={40: narrow})
     assert messages(list(unsupported(docs))) == [
-        "VLAN 40 (cams): a /31 prefix is not supported yet"
+        "local VLAN 40 (cams): a /31 prefix is not supported yet"
+    ]
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"vlans": {20: EdgeVlan(address=IPv4Interface("10.2.20.1/31"))}},
+        {
+            "overrides": EdgeOverrides(
+                vlans={
+                    20: VlanOverride(
+                        address=IPv4Interface("10.2.20.1/31"), advertise=True
+                    )
+                }
+            )
+        },
+    ],
+    ids=["address", "take-over"],
+)
+def test_an_address_outside_the_checked_range_names_the_profiles_vlan(
+    update: dict[str, object],
+) -> None:
+    assert messages(list(unsupported(spoke_2_with(**update)))) == [
+        "VLAN 20 (guest): a /31 prefix is not supported yet"
     ]
 
 

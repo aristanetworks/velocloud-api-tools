@@ -30,7 +30,7 @@ from pyvelo.manage.bindings.vlans_get import (
     vlan_id_of,
 )
 from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
-from pyvelo.manage.model.vlan import Shared, vlan_label
+from pyvelo.manage.model.vlan import Shared, local_vlan_label, vlan_label
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
 
@@ -67,7 +67,7 @@ def _override(
 def _local(
     raw: dict[str, Json], name: str, vlan_id: int, segments: Mapping[int, str]
 ) -> Read[LocalVlan]:
-    label = f"local {vlan_label(vlan_id, name)}"
+    label = local_vlan_label(vlan_id, name)
     base = local_base(name, vlan_id, raw)
     return _whole(
         label,
@@ -115,10 +115,10 @@ def vlan_overrides(wire: EdgeWire, profile: Read[ProfileVlans] | None) -> VlanOv
                 )
             elif not isinstance(name, str):
                 issue = Unrepresentable(
-                    f"local {vlan_label(vlan_id)}: its name is {name!r}"
+                    f"{local_vlan_label(vlan_id)}: its name is {name!r}"
                 )
             elif vlan_id in local:
-                label = f"local {vlan_label(vlan_id)}"
+                label = local_vlan_label(vlan_id)
                 issue = listed_twice(label, names[vlan_id], name)
             else:
                 names[vlan_id] = name
