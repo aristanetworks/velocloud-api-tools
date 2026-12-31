@@ -1,6 +1,6 @@
 """The state written as each step verifies (terms as in `execute_context`)."""
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Final
 
@@ -26,8 +26,14 @@ from pyvelo.manage.lifecycle import LifecycleError, possible
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import is_create, is_delete, is_rename
 from pyvelo.manage.plan import resource_order
+from pyvelo.manage.profile_effects import EdgeEffect, shown_of
 from pyvelo.manage.read import Observation, Seen, building_of, observed_flat
-from pyvelo.manage.state import has_line, state_after, taken_at, with_changes
+from pyvelo.manage.state import (
+    has_line,
+    state_after,
+    taken_at,
+    with_changes,
+)
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, Write, holding_field
 from pyvelo.manage.store_writes import (
@@ -192,6 +198,46 @@ def _resent_as_stored(key: ResourceKey, step: Write, context: Context) -> Flat:
     return taken_at(context.previous[key], before, step.resent.keys())
 
 
+def _stored_as(key: ResourceKey, context: Context) -> ResourceKey:
+    """The key the store has *key* under: the old one until its rename is verified."""
+    renaming = context.renaming.get(key)
+    return key if renaming is None else renaming.old
+
+
+def store_profile_effects(
+    effects: Mapping[ResourceKey, EdgeEffect], context: Context, store: Store
+) -> None:
+    """Store what a profile's write about to be sent does to its edges."""
+    for key, (reading, effect) in effects.items():
+        store.write_building(_stored_as(key, context), building_of(reading, effect))
+
+
+def drop_profile_effects(
+    effects: Collection[ResourceKey], context: Context, store: Store
+) -> None:
+    """Forget what a profile's write that was not made would have done."""
+    for key in effects:
+        store.drop_building(_stored_as(key, context))
+
+
+def record_profile_effects(
+    effects: Mapping[ResourceKey, EdgeEffect],
+    context: Context,
+    store: Store,
+    *,
+    after: Seen,
+) -> None:
+    """Record what a verified profile's write did to its edges, as *after* shows it."""
+    for key, (_, effect) in effects.items():
+        found = after.get(key)
+        if found is None or not (shown := shown_of(effect, found)):
+            store.drop_building(_stored_as(key, context))
+            continue
+        flat = taken_at(context.previous[key], effect.leaves, shown)
+        context.previous[key] = flat
+        store.record(_stored_as(key, context), flat)
+
+
 def record_effects(
     later: Sequence[Step],
     context: Context,
@@ -219,8 +265,7 @@ def record_effects(
             continue
         flat = taken_at(previous, now, changed)
         context.previous[key] = flat
-        renaming = context.renaming.get(key)
-        store.record(key if renaming is None else renaming.old, flat)
+        store.record(_stored_as(key, context), flat)
 
 
 def _released(comparison: ResourceComparison | None) -> tuple[FieldChange, ...]:

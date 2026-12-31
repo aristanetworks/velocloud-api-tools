@@ -11,8 +11,10 @@ from pyvelo.manage.bindings.desired import Desired
 from pyvelo.manage.bindings.module_writes import module_payload, put_source
 from pyvelo.manage.flatten import FieldPath, Leaves, parse_path, under
 from pyvelo.manage.load import Documents, load_documents
-from pyvelo.manage.profile_effects import edge_after
-from pyvelo.manage.read import Seen, observed_flat, read_snapshot
+from pyvelo.manage.overlay import resource_of
+from pyvelo.manage.profile_effects import edge_after, effect_on, shown_of
+from pyvelo.manage.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.manage.state import Sending
 from schedule_edits import (
     GUEST_VLAN,
     SPOKE_EDGE_FILES,
@@ -89,6 +91,93 @@ def test_a_profile_write_gives_the_edge(
 ) -> None:
     other: Leaves = {("profile",): "ut1-spoke"}
     assert edge_after({**other, **edge}, before, after) == {**other, **then}
+
+
+POOL_START: Final = parse_path("overrides.vlans.20.pool.start")
+TAKEN_NO_POOL: Final = {p: v for p, v in TAKEN.items() if p != POOL_START}
+LOCAL_NO_POOL: Final = {
+    p: v for p, v in LOCAL.items() if p != parse_path("local_vlans.20.pool.start")
+}
+OTHER_ADDRESS: Final = vlans("vlans.20", address="10.2.99.1/24", fixed=[])
+
+
+def replaced(old: Leaves, new: Leaves) -> Sending:
+    return Sending(frozenset(old.keys() | new.keys()), new)
+
+
+@pytest.mark.parametrize(
+    ("edge", "recorded", "after", "effect"),
+    [
+        pytest.param(OWN, OWN, SHARED, replaced(OWN, NONE), id="address removed"),
+        pytest.param(TAKEN, TAKEN, NONE, replaced(TAKEN, LOCAL), id="becomes local"),
+        pytest.param(OWN, OWN, profile(name="lab"), None, id="nothing changes"),
+        pytest.param(TAKEN, NONE, NONE, None, id="taken over by someone else"),
+        pytest.param(TAKEN, OWN, NONE, None, id="taken over since it was recorded"),
+        pytest.param(OTHER_ADDRESS, OWN, SHARED, None, id="address changed outside"),
+        pytest.param(
+            TAKEN, {**TAKEN, POOL_START: 30}, NONE, None, id="pool changed outside"
+        ),
+        pytest.param(
+            TAKEN,
+            TAKEN_NO_POOL,
+            NONE,
+            replaced(TAKEN_NO_POOL, LOCAL_NO_POOL),
+            id="pool that is not recorded",
+        ),
+    ],
+)
+def test_only_what_pyvelo_recorded_is_an_effect(
+    edge: Leaves, recorded: Leaves, after: Leaves, effect: Sending | None
+) -> None:
+    assert effect_on(edge, recorded, profile(), after) == effect
+
+
+@pytest.mark.parametrize(
+    ("held", "known"),
+    [
+        ("vlans.20.fixed", False),
+        ("vlans", False),
+        ("local_vlans", False),
+        ("overrides.vlans.20", False),
+        ("overrides", False),
+        ("", False),
+        ("vlans.30", True),
+        ("overrides.interfaces", True),
+    ],
+)
+def test_a_vlan_the_edge_could_not_show_has_no_effect(
+    held: str, *, known: bool
+) -> None:
+    path = parse_path(held) if held else ()
+    effect = effect_on(OWN, OWN, profile(), SHARED, held=[path])
+    assert (effect is not None) is known
+
+
+PORTS: Final = (*(f"GE{n}" for n in range(1, 7)), "SFP1", "SFP2")
+
+
+def on_an_edge(leaves: Leaves, *held: FieldPath) -> Observation:
+    fixed: Leaves = {
+        ("kind",): "Edge",
+        ("name",): "e",
+        ("profile",): "p",
+        ("model",): "edge6X0",
+        **{("interfaces", port): {} for port in PORTS},
+    }
+    return Observation(
+        resource_of("Edge", {**fixed, **leaves}), dict.fromkeys(held, "")
+    )
+
+
+def test_an_effect_is_shown_by_whole_vlans_that_are_read() -> None:
+    on_30 = vlans("vlans.30", address="172.16.30.1/24", fixed=[])
+    effect = replaced(OWN, on_30)
+    assert shown_of(effect, on_an_edge(on_30)) == effect.fields
+    assert shown_of(effect, on_an_edge({**OWN, **on_30})) == on_30.keys()
+    by_hand = {**on_30, parse_path("vlans.30.address"): "10.9.30.1/24"}
+    assert shown_of(effect, on_an_edge(by_hand)) == OWN.keys()
+    assert shown_of(effect, on_an_edge(on_30, ("vlans", "20"))) == on_30.keys()
+    assert shown_of(effect, on_an_edge(NONE, ("vlans",))) == frozenset()
 
 
 def on_edge(settings: str = "") -> Edit:

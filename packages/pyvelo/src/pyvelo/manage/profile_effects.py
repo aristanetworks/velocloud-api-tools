@@ -1,14 +1,39 @@
-"""What a write of a profile's device settings does to its edges' VLANs."""
+"""What a write of a profile's device settings does to its edges' VLANs.
+
+effect = the paths of an edge's VLANs that the write changes, and their new values.
+"""
+
+from collections.abc import Collection, Iterable, Mapping
+from typing import NamedTuple
 
 from pyvelo.core.json import Json
-from pyvelo.manage.flatten import FieldPath, Leaves, under
-from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_OVERRIDES
+from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.checks.edge_reader import is_on
+from pyvelo.manage.compare import same_at
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Flat,
+    Leaves,
+    entry_of,
+    flatten,
+    overlaps,
+    under,
+)
+from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.model.edge_overrides import (
+    LOCAL_VLANS,
+    VLAN_MAPS,
+    VLAN_OVERRIDES,
+)
 from pyvelo.manage.model.vlan import (
     VLANS_FIELD,
     serves_dhcp_at,
     shared_address_at,
     vlan_names_at,
 )
+from pyvelo.manage.read import Observation, observed_flat, read_edge, read_resource
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import Sending
 
 
 def _taken_out(leaves: dict[FieldPath, Json], at: FieldPath) -> Leaves:
@@ -50,3 +75,109 @@ def edge_after(edge: Leaves, before: Leaves, after: Leaves) -> dict[FieldPath, J
         elif under(now, (own,)) and not serves_dhcp_at(own, after):
             _put(now, own, {("fixed",): []})
     return now
+
+
+def _by_vlan(paths: Iterable[FieldPath]) -> dict[str, set[FieldPath]]:
+    """Those of *paths* that lie in a VLAN of an edge, by VLAN ID."""
+    found: dict[str, set[FieldPath]] = {}
+    for path in paths:
+        for at in VLAN_MAPS:
+            if (vlan_id := entry_of(path, at)) is not None:
+                found.setdefault(vlan_id, set()).add(path)
+    return found
+
+
+def _is_held(vlan_id: str, held: Collection[FieldPath]) -> bool:
+    """Whether any of what an edge may have for the VLAN could not be read."""
+    return any(overlaps((*at, vlan_id), path) for at in VLAN_MAPS for path in held)
+
+
+def effect_on(
+    edge: Leaves,
+    recorded: Leaves,
+    before: Leaves,
+    after: Leaves,
+    *,
+    held: Collection[FieldPath] = (),
+) -> Sending | None:
+    """What changing its profile from *before* to *after* does to an edge's VLANs.
+
+    *edge* is its reading before the write, without the *held* paths, and *recorded*
+    its last applied values. Left out is each VLAN with a held path or with a recorded
+    value that changed outside, and each value that comes from one not recorded.
+    """
+    then, ours = (edge_after(leaves, before, after) for leaves in (edge, recorded))
+    outside = _by_vlan(p for p in recorded if not same_at(p, edge, recorded))
+    fields = frozenset(
+        path
+        for vlan_id, paths in _by_vlan(edge.keys() | then.keys()).items()
+        if vlan_id not in outside and not _is_held(vlan_id, held)
+        for path in paths
+        if not same_at(path, edge, then)
+        and same_at(path, edge, recorded)
+        and same_at(path, then, ours)
+    )
+    if not fields:
+        return None
+    return Sending(fields, {p: then[p] for p in fields if p in then})
+
+
+def shown_of(effect: Sending, edge: Observation) -> frozenset[FieldPath]:
+    """The paths of *effect* in each VLAN that the reading *edge* shows as it has it.
+
+    A VLAN counts whole or not at all: part of one is no valid value to record.
+    """
+    now = observed_flat(edge).leaves
+    return frozenset(
+        path
+        for vlan_id, paths in _by_vlan(effect.fields).items()
+        if not _is_held(vlan_id, edge.held)
+        and all(same_at(p, now, effect.leaves) for p in paths)
+        for path in paths
+    )
+
+
+class EdgeEffect(NamedTuple):
+    """What a profile's write does to one edge, and the edge's reading before it."""
+
+    reading: Observation
+    effect: Sending
+
+
+def effects_of_write(
+    profile: ResourceKey,
+    value: Profile,
+    snapshot: Snapshot,
+    recorded: Mapping[ResourceKey, Flat],
+) -> dict[ResourceKey, EdgeEffect]:
+    """What writing *value* does to each *recorded* edge that it changes.
+
+    *snapshot* is what the VCO holds before the write, which also gives the edges that
+    are on the profile then.
+    """
+    names = Names.of(snapshot)
+    read = read_resource(snapshot, profile, names)
+    if read is None or any(overlaps(VLANS_FIELD, path) for path in read.held):
+        return {}
+    before, after = (
+        under(leaves, (VLANS_FIELD,))
+        for leaves in (observed_flat(read).leaves, flatten(value).leaves)
+    )
+    if before == after:
+        return {}
+    found: dict[ResourceKey, EdgeEffect] = {}
+    for name, wire in snapshot.edges.items():
+        key = ResourceKey("Edge", name)
+        if key not in recorded or not is_on(wire, snapshot, profile):
+            continue
+        edge = read_edge(wire, names)
+        effect = effect_on(
+            observed_flat(edge).leaves,
+            recorded[key].leaves,
+            before,
+            after,
+            held=edge.held,
+        )
+        if effect is not None:
+            found[key] = EdgeEffect(edge, effect)
+    return found
