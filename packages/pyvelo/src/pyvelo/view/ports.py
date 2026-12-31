@@ -89,8 +89,9 @@ def _stored_take_over(row: Mapping[str, Json]) -> str:
     if row.get("disabled") is True:
         stated = ["disabled"]
     elif "portMode" in row:
+        noun = "vlan" if row["portMode"] == "access" else "vlans"
         vlan_ids = " ".join(map(str, as_list(row.get("vlanIds"))))
-        stated = [str(row["portMode"]), f"vlan ids {vlan_ids}"]
+        stated = [str(row["portMode"]), f"{noun} {vlan_ids}"]
     else:
         stated = ["routed", f"addressing {kind}", _address(row)]
     return ", ".join([*filter(None, stated), REST_NOT_SHOWN])

@@ -50,7 +50,7 @@ async def test_an_address_is_found_in_the_vlan_that_holds_it() -> None:
     found = groups_of(await asked(lab(), "10.2.10.7"))
     assert found["edge ut1-spoke-2  section=vlans"] == [
         (
-            "  corp: vlan_id 10, advertise true, addressing per_edge [profile];"
+            "  10 (corp): advertise true, addressing per_edge [profile];"
             " address 10.2.10.1/24 [edge]"
         )
     ]
@@ -65,11 +65,11 @@ async def test_an_address_in_a_group_leads_to_the_rules_that_use_the_group() -> 
 
 async def test_a_prefix_matches_those_inside_it_and_those_around_it() -> None:
     inside = await asked(lab(), "10.2.0.0/16")
-    assert "  corp: " in inside.text
-    assert "  guest: " in inside.text
+    assert "  10 (corp): " in inside.text
+    assert "  20 (guest): " in inside.text
     around = await asked(lab(), "10.2.10.128/25")
-    assert "  corp: " in around.text
-    assert "  guest: " not in around.text
+    assert "  10 (corp): " in around.text
+    assert "  20 (guest): " not in around.text
 
 
 async def test_an_address_says_that_rules_for_any_address_are_left_out() -> None:
