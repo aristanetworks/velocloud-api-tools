@@ -23,6 +23,7 @@ from httpx2.websockets import (
     WebSocketDisconnect,
 )
 
+from pyvelo.client._hidden_secrets import refuse_hidden_secrets
 from pyvelo.client.exceptions import (
     VcoReadOnlyError,
     VcoWebSocketConnectionError,
@@ -49,6 +50,10 @@ _SEND_INTERVAL = 0.1  # minimum seconds between outgoing messages
 
 # Correlation key type: (action,) | (action, logicalId) | (action, logicalId, test)
 _Key = tuple[str] | tuple[str, uuid.UUID | str] | tuple[str, uuid.UUID | str, str]
+
+
+def _method_name(action: str) -> str:
+    return f"remoteDiagnostics/{action}"
 
 
 def _reader_error(exc: BaseException) -> VcoWebSocketError:
@@ -308,9 +313,11 @@ class VcoWebSocket:
         if ws is not self._ws:
             raise VcoWebSocketDisconnectedError("WebSocket changed before send")
         payload = {"action": action, "data": data, "token": self._token}
+        content = json.dumps(payload, default=str)
+        refuse_hidden_secrets(_method_name(action), content)
         logger.info("Sending action=%s", action)
         logger.debug("Sending payload: %s", data)
-        await ws.send_text(json.dumps(payload, default=str))
+        await ws.send_text(content)
         self._send_times[dest] = current_time()
 
     async def _reader_loop(self) -> VcoWebSocketError | None:
@@ -507,7 +514,7 @@ class VcoWebSocket:
 
     def _refuse_in_read_only(self, action: str) -> None:
         if self._read_only:
-            raise VcoReadOnlyError(f"remoteDiagnostics/{action}")
+            raise VcoReadOnlyError(_method_name(action))
 
     @staticmethod
     def _diagnostic_data(

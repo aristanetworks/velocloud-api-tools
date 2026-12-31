@@ -40,6 +40,19 @@ class VcoReadOnlyError(VcoError):
         )
 
 
+class VcoHiddenSecretError(VcoError):
+    """Raised before a request is sent with asterisks in place of a hidden secret."""
+
+    def __init__(self, method: str, place: str) -> None:
+        """The error for *method*, with *place* the path of the asterisks in it."""
+        self.method: str = method
+        self.place: str = place
+        super().__init__(
+            f"{method} was not sent: {place} holds asterisks in place of a secret; "
+            "pass the secret's get_secret_value()"
+        )
+
+
 class StreamCursorError(VcoError):
     """Raised for a stream cursor that cannot be read, or cannot be polled on a VCO."""
 

@@ -21,6 +21,7 @@ from pyvelo.client import (
     VcoCredentialsError,
     VcoEmptyResultError,
     VcoError,
+    VcoHiddenSecretError,
     VcoHttpError,
     VcoOperationError,
     VcoRateLimitError,
@@ -74,6 +75,7 @@ __all__ = [
     "VcoCredentialsError",
     "VcoEmptyResultError",
     "VcoError",
+    "VcoHiddenSecretError",
     "VcoHttpError",
     # Models
     "VcoModel",
