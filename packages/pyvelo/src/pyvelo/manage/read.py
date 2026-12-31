@@ -27,8 +27,10 @@ from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
     flatten,
+    in_path_order,
     render_path,
     render_value,
+    segment_order,
     shape_of,
     within,
 )
@@ -319,7 +321,9 @@ def role_differences(
     """Each hub of the profile *key* whose backhaul role differs from the list."""
     if not isinstance(observation.value, Profile):
         return
-    for name, segment in sorted(observation.value.segments.items()):
+    for name, segment in sorted(
+        observation.value.segments.items(), key=lambda item: segment_order(item[0])
+    ):
         if within(("segments", name, "vpn", "backhaul"), observation.held):
             continue
         listed = {*segment.vpn.backhaul} if segment.vpn is not None else set[str]()
@@ -330,9 +334,9 @@ def role_differences(
 
 def _lines(key: ResourceKey, observation: Observation) -> Iterator[str]:
     yield key.label
-    for path, value in sorted(observed_flat(observation).leaves.items()):
+    for path, value in in_path_order(observed_flat(observation).leaves):
         yield f"  {render_path(path)} = {render_value(value)}"
-    for held, reason in sorted(observation.held.items()):
+    for held, reason in in_path_order(observation.held):
         yield f"  ? {render_path(held) or '(all)'}: {reason}"
     for segment, hub, has in role_differences(key, observation):
         path: FieldPath = ("segments", segment, "vpn", "backhaul")

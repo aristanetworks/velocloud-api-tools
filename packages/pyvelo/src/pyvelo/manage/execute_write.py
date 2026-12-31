@@ -22,7 +22,7 @@ from pyvelo.manage.bindings.put_helpers import with_module
 from pyvelo.manage.bindings.unreadable_rules import stored_rules, without_rules
 from pyvelo.manage.compliance import PutModule
 from pyvelo.manage.execute_context import Context, new_resources
-from pyvelo.manage.flatten import FieldPath, flatten, under
+from pyvelo.manage.flatten import FieldPath, flatten, path_order, under
 from pyvelo.manage.identity import wire_of
 from pyvelo.manage.merged_values import merged_value, released_by
 from pyvelo.manage.model import Edge, Profile, ResourceKey
@@ -108,7 +108,7 @@ def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
         reading = read_profile(read, ctx.names, filed_as=key.name)
     released = released_by(step, reading.held)
     if newly := released - context.released.get(key, frozenset()):
-        told = "; ".join(reading.held[path] for path in sorted(newly))
+        told = "; ".join(reading.held[path] for path in sorted(newly, key=path_order))
         raise PutError(f"{key.label} can no longer be read as planned: {told}")
     ctx = replace(ctx, released=released)
     built = merged_value(step, reading, context, new=key in new_resources(context))

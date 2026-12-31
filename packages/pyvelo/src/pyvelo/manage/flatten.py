@@ -34,7 +34,8 @@ from pyvelo.manage.ownership import (
 
 type FieldPath = tuple[str, ...]
 
-_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_DIGITS = re.compile(r"[0-9]+")
+_BARE_SEGMENT = re.compile(rf"[A-Za-z_][A-Za-z0-9_-]*|{_DIGITS.pattern}")
 _DECODER = json.JSONDecoder()
 
 
@@ -79,6 +80,25 @@ def under(leaves: Leaves, fields: Iterable[FieldPath]) -> dict[FieldPath, Json]:
     return {p: v for p, v in leaves.items() if within(p, fields)}
 
 
+def segment_order(segment: str) -> tuple[int, int, str]:
+    """A sort key for one part of a path: digits as numbers, then names as text."""
+    if not _DIGITS.fullmatch(segment):
+        return 1, 0, segment
+    # int() refuses very long digits; the segment itself keeps 010 and 10 apart.
+    number = segment.lstrip("0")
+    return 0, len(number), number + segment
+
+
+def path_order(path: FieldPath) -> tuple[tuple[int, int, str], ...]:
+    """A sort key for paths that puts `vlans.2` before `vlans.10`."""
+    return tuple(map(segment_order, path))
+
+
+def in_path_order[V](values: Mapping[FieldPath, V]) -> list[tuple[FieldPath, V]]:
+    """The entries of *values*, sorted by path."""
+    return sorted(values.items(), key=lambda entry: path_order(entry[0]))
+
+
 def flatten(value: BaseModel) -> Flat:
     """The leaves of *value*, each exactly as Pydantic dumps it to JSON."""
     walk = _Walk()
@@ -90,7 +110,7 @@ def render_path(path: FieldPath) -> str:
     """*path* as text: `segments["Global Segment"].vpn.hubs`."""
     parts: list[str] = []
     for segment in path:
-        if _IDENTIFIER.fullmatch(segment):
+        if _BARE_SEGMENT.fullmatch(segment):
             parts.append(f".{segment}" if parts else segment)
         else:
             parts.append(f"[{json.dumps(segment, ensure_ascii=False)}]")
@@ -124,7 +144,7 @@ def parse_path(text: str) -> FieldPath:
                 if text[at] != ".":
                     raise _malformed(text)
                 at += 1
-            match = _IDENTIFIER.match(text, at)
+            match = _BARE_SEGMENT.match(text, at)
             if match is None:
                 raise _malformed(text)
             segment, at = match.group(), match.end()

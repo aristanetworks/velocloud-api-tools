@@ -11,7 +11,7 @@ from enum import StrEnum
 from typing import Final
 
 from pyvelo.core.json import ABSENT, Value, same_json
-from pyvelo.manage.flatten import FieldPath, Flat, Leaves, starts_with
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, path_order, starts_with
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
@@ -184,7 +184,9 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
         observed,
         stand_in=previous is not recorded,
     )
-    changes = tuple(sorted(_changes(rule, fixed, held), key=_path))
+    changes = tuple(
+        sorted(_changes(rule, fixed, held), key=lambda c: path_order(c.path))
+    )
     renamed = _name_conflict(changes) if desired is None else None
     as_removed = changes if renamed is None else tuple(map(_dropping_name, changes))
     action, refusal = _action(
@@ -297,10 +299,6 @@ def _written(outcomes: set[FieldOutcome]) -> Action:
     if outcomes & _HELD:
         return Action.DRIFT
     return Action.CONVERGED if outcomes else Action.NONE
-
-
-def _path(change: FieldChange) -> FieldPath:
-    return change.path
 
 
 def _changes(

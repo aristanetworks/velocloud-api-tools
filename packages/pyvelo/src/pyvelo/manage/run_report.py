@@ -22,7 +22,7 @@ from pyvelo.manage.drift_report import drift_lines, drifted
 from pyvelo.manage.execute import Executed
 from pyvelo.manage.execute_context import call_fields
 from pyvelo.manage.execute_record import read_back
-from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.flatten import FieldPath, path_order, render_path
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.high_availability_report import (
     StoredHighAvailability,
@@ -157,7 +157,7 @@ def stuck_of(
             found.append(
                 Stuck(
                     key,
-                    tuple(sorted(paths, key=render_path)),
+                    tuple(sorted(paths, key=path_order)),
                     unfinished=life in UNDER_CONSTRUCTION,
                     kept=keys,
                 )

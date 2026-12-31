@@ -3,7 +3,16 @@ from typing import Annotated, Literal
 
 import pytest
 from pydantic import BaseModel, Field
-from pyvelo.manage.flatten import flatten, item_type, marked, under, within
+from pyvelo.manage.flatten import (
+    flatten,
+    item_type,
+    marked,
+    parse_path,
+    path_order,
+    render_path,
+    under,
+    within,
+)
 from pyvelo.manage.model import RESOURCES, ServiceGroup
 from pyvelo.manage.model_path import model_steps
 from pyvelo.manage.overlay import field_value
@@ -198,3 +207,43 @@ def test_within_and_under_take_any_of_the_fields() -> None:
     assert within(("a", "b"), [("x",), ("a",)])
     assert not within(("ab",), [("a",)])
     assert under({("a", "b"): 1, ("c",): 2}, [("a",)]) == {("a", "b"): 1}
+
+
+def test_digits_in_a_path_need_no_quotes() -> None:
+    assert render_path(("vlans", "10", "name")) == "vlans.10.name"
+    assert (
+        parse_path("vlans.10.name")
+        == parse_path('vlans["10"].name')
+        == ("vlans", "10", "name")
+    )
+
+
+def test_only_plain_digits_go_without_quotes() -> None:
+    assert render_path(("segments", "10a")) == 'segments["10a"]'
+    arabic = "\N{ARABIC-INDIC DIGIT ONE}\N{ARABIC-INDIC DIGIT ZERO}"
+    assert render_path(("segments", arabic)) == f'segments["{arabic}"]'
+    with pytest.raises(ValueError, match="not a field path"):
+        _ = parse_path("segments.10a")
+
+
+def test_paths_sort_digits_as_numbers() -> None:
+    paths = [("vlans", "10"), ("vlans", "corp"), ("vlans", "2"), ("vlans", "2", "name")]
+    assert sorted(paths, key=path_order) == [
+        ("vlans", "2"),
+        ("vlans", "2", "name"),
+        ("vlans", "10"),
+        ("vlans", "corp"),
+    ]
+
+
+def test_a_name_of_very_many_digits_sorts() -> None:
+    long = ("segments", "9" * 5000)
+    assert min([long, ("segments", "10")], key=path_order) == ("segments", "10")
+
+
+def test_leading_zeros_do_not_change_the_number_a_path_sorts_by() -> None:
+    names = ["10", "099", "010", "9"]
+    expected = ["9", "010", "10", "099"]
+    for given in (names, names[::-1]):
+        paths = [("segments", name) for name in given]
+        assert [path[1] for path in sorted(paths, key=path_order)] == expected

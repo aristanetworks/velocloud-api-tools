@@ -356,7 +356,7 @@ class EmptyKey(NamedTuple):
             "edges/ut1-spoke-1.yaml",
             "  corp: {address: 10.1.10.1/24}",
             "  100:{}",
-            'vlans["100"]',
+            "vlans.100",
         ),
         EmptyKey(
             str(SPOKE),
@@ -368,7 +368,7 @@ class EmptyKey(NamedTuple):
             str(SPOKE),
             FIREWALL_RULE,
             "destination:{}",
-            'segments["Global Segment"].firewall["0"].match.destination',
+            'segments["Global Segment"].firewall.0.match.destination',
         ),
     ],
 )
@@ -426,13 +426,13 @@ EMPTY_ITEM = "the list item is empty; give a value or remove the item"
             "objects/address-groups/ut1-dc-servers.yaml",
             "prefixes: [10.99.0.0/16]",
             "prefixes:\n  - 10.99.0.0/16\n  -\n",
-            'prefixes["1"]',
+            "prefixes.1",
         ),
         EmptyKey(
             str(SPOKE),
             "vlans: [corp, guest, voice]",
             "vlans: [corp, ~, voice]",
-            'models.edge6X0.interfaces.GE2.vlans["1"]',
+            "models.edge6X0.interfaces.GE2.vlans.1",
         ),
     ],
 )

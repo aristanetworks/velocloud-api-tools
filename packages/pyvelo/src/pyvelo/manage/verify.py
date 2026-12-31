@@ -4,7 +4,14 @@ from collections.abc import Collection
 from typing import assert_never
 
 from pyvelo.manage.compare import same_at
-from pyvelo.manage.flatten import FieldPath, Leaves, flatten, render_path, within
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Leaves,
+    flatten,
+    path_order,
+    render_path,
+    within,
+)
 from pyvelo.manage.identity import ids_by_name, names_shown
 from pyvelo.manage.model import Resource, ResourceKey
 from pyvelo.manage.operations import Operation, is_rename
@@ -21,7 +28,9 @@ def _differing(
 ) -> tuple[str, ...]:
     paths = {path for path in read.keys() | sent.keys() if within(path, fields)}
     return tuple(
-        render_path(path) for path in sorted(paths) if not same_at(path, read, sent)
+        render_path(path)
+        for path in sorted(paths, key=path_order)
+        if not same_at(path, read, sent)
     )
 
 
@@ -41,7 +50,10 @@ def write_problems(
         *binding_fields(observation.value, source),
     }
     keys = {p for p in observation.held if is_held_key(p) and p in preserved}
-    unread = sorted(p for p in observation.held if within(p, fields) and p not in keys)
+    unread = sorted(
+        (p for p in observation.held if within(p, fields) and p not in keys),
+        key=path_order,
+    )
     if unread:
         return tuple(map(render_path, unread))
     sent = {p: v for p, v in flatten(value).leaves.items() if not within(p, keys)}
