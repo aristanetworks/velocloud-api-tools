@@ -212,7 +212,6 @@ def empty_values(document: Json) -> list[FieldProblem]:
             lists.add(path)
         elif value is None and path:
             message = _EMPTY_ITEM if path[:-1] in lists else _EMPTY_KEY
-            # A YAML key can be a number, such as 100.
             found.append((tuple(map(str, path)), message))
     return found
 
@@ -221,7 +220,8 @@ def _mapping(
     root: Path, file: PurePosixPath, problems: list[Problem]
 ) -> dict[str, Json] | None:
     try:
-        data = load_yaml((root / file).read_text(encoding="utf-8"), file)
+        text = (root / file).read_text(encoding="utf-8")
+        data = load_yaml(text, file, text_keys=True)
     except DocumentError as error:
         problems.extend(error.problems)
         return None

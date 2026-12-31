@@ -182,7 +182,7 @@ def _comment_lines(text: str, outside: Sequence[range] = ()) -> list[str]:
 
 def _loaded(text: str, file: Path, what: str) -> Json:
     try:
-        document = load_yaml(text, PurePosixPath(file.name))
+        document = load_yaml(text, PurePosixPath(file.name), text_keys=True)
     except DocumentError as error:
         raise WriteRefused(file, (), f"{what} does not load: {error}") from error
     if empty := empty_values(document):
