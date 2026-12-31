@@ -125,6 +125,10 @@ class VcoModel(BaseModel):
         apply_vco_markers(cls)
 
 
+class VcoRequest(VcoModel, extra="forbid"):
+    """The base of every request the client sends: it refuses a field it lacks."""
+
+
 def wire_name(model: type[VcoModel], name: str) -> str:
     """The JSON key field *name* of *model* is written under.
 

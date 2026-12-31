@@ -13,7 +13,7 @@ from pydantic import MISSING, Field, SecretStr
 
 from pyvelo.client.enums.common import PendingActionStatus
 from pyvelo.client.enums.diagnostic_bundles import DiagnosticBundleType
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity
 
@@ -32,12 +32,12 @@ __all__ = [
 ]
 
 
-class DiagnosticDumpOptions(VcoModel):
+class DiagnosticDumpOptions(VcoRequest):
     type: Literal["diagnosticDump"] = "diagnosticDump"
     max_cores: int | MISSING = MISSING
 
 
-class PacketCaptureOptions(VcoModel):
+class PacketCaptureOptions(VcoRequest):
     type: Literal["packetCapture"] = "packetCapture"
     interface: str
     duration: str | MISSING = MISSING
@@ -45,7 +45,7 @@ class PacketCaptureOptions(VcoModel):
     filter: str | MISSING = MISSING
 
 
-class InsertDiagnosticBundle(VcoModel):
+class InsertDiagnosticBundle(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
     enterprise_id: int | MISSING = MISSING
     reason: str | MISSING = MISSING
@@ -56,12 +56,12 @@ class InsertDiagnosticBundleResult(VcoModel):
     id_: Annotated[int, Alias("id")]
 
 
-class GetDiagnosticBundle(VcoModel):
+class GetDiagnosticBundle(VcoRequest):
     id_: Annotated[int, Alias("id")]
     enterprise_id: int | MISSING = MISSING
 
 
-class GetDiagnosticBundles(VcoModel):
+class GetDiagnosticBundles(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
@@ -113,16 +113,16 @@ class DiagnosticBundle(VcoModel):
     type: str | None | MISSING = MISSING
 
 
-class DeleteDiagnosticBundle(VcoModel):
+class DeleteDiagnosticBundle(VcoRequest):
     id_: Annotated[int, Alias("id")]
     enterprise_id: int | MISSING = MISSING
 
 
-class UpdateDiagnosticBundleFields(VcoModel):
+class UpdateDiagnosticBundleFields(VcoRequest):
     age_out_time: datetime | None
 
 
-class UpdateDiagnosticBundle(VcoModel):
+class UpdateDiagnosticBundle(VcoRequest):
     id_: Annotated[int, Alias("id")]
     enterprise_id: int | MISSING = MISSING
     update: Annotated[UpdateDiagnosticBundleFields, Alias("_update")]

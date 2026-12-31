@@ -14,7 +14,7 @@ from pyvelo.client.enums.link_quality import (
     QualityState,
     TrafficType,
 )
-from pyvelo.core import ApiInterval, VcoModel
+from pyvelo.core import ApiInterval, VcoModel, VcoRequest
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity
 
@@ -30,7 +30,7 @@ __all__ = [
 ]
 
 
-class GetLinkQualityEvents(VcoModel):
+class GetLinkQualityEvents(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
     interval: ApiInterval

@@ -44,6 +44,7 @@ from pyvelo.core import (
     ApiInterval,
     PaginatedVcoModel,
     VcoModel,
+    VcoRequest,
     VcoTimestamp,
     as_utc,
 )
@@ -208,7 +209,7 @@ def event_type_set(types: EventTypeInput) -> tuple[EventType | str, ...]:
     return values
 
 
-class EventTypeRule(VcoModel):
+class EventTypeRule(VcoRequest):
     field: Literal["event"] = "event"
     op: Literal["is"] = "is"
     values: list[str]
@@ -219,7 +220,7 @@ class EventTypeRule(VcoModel):
         return cls(values=list(event_type_set(types)))
 
 
-class CreatedRule(VcoModel):
+class CreatedRule(VcoRequest):
     field: Literal["created"] = "created"
     op: CreatedOperator
     values: tuple[str]
@@ -230,7 +231,7 @@ class CreatedRule(VcoModel):
         return cls(op=op, values=(as_utc(when).strftime(_CREATED_TIME_FORMAT),))
 
 
-class IdRule(VcoModel):
+class IdRule(VcoRequest):
     field: Literal["id"] = "id"
     op: IdOperator
     values: tuple[int]
@@ -246,7 +247,7 @@ type EventRule = Annotated[
 ]
 
 
-class EventPageFilter(VcoModel):
+class EventPageFilter(VcoRequest):
     rules: list[EventRule]
     limit: int = Field(ge=1)
 

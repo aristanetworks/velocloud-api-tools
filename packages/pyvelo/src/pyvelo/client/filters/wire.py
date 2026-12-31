@@ -46,7 +46,7 @@ from typing import Annotated, Final, Literal, Self
 
 from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.filters.spec import FilterError, SortDir
-from pyvelo.core import Alias, VcoModel
+from pyvelo.core import Alias, VcoRequest
 from pyvelo.core.envelopes import (
     NULL_TREE_OPERATORS,
     TREE_MAX_DEPTH,
@@ -74,7 +74,7 @@ from pyvelo.core.filters import (
 _LIKE_CHARS: Final = frozenset("%_\\")
 
 
-class SortItem(VcoModel):
+class SortItem(VcoRequest):
     """One ``sortBy`` key; a read's subclass declares the ``attribute`` it takes."""
 
     type_: Annotated[SortDirection, Alias("type")]

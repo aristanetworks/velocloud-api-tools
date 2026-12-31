@@ -7,22 +7,22 @@ from typing import Annotated, Any
 
 from pydantic import MISSING
 
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
 
 
-class GetFunctionalRoleByEnterprise(VcoModel):
+class GetFunctionalRoleByEnterprise(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     user_type: str
     exclude_super_roles: bool | MISSING = MISSING
 
 
-class GetFunctionalRoleByEnterpriseProxy(VcoModel):
+class GetFunctionalRoleByEnterpriseProxy(VcoRequest):
     enterprise_proxy_id: int
     user_type: str
     exclude_super_roles: bool | MISSING = MISSING
 
 
-class GetFunctionalRoleByOperator(VcoModel):
+class GetFunctionalRoleByOperator(VcoRequest):
     network_id: int
     user_type: str
     exclude_super_roles: bool | MISSING = MISSING

@@ -7,10 +7,10 @@ from typing import Annotated
 
 from pydantic import MISSING
 
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
 
 
-class GetOperatorUser(VcoModel):
+class GetOperatorUser(VcoRequest):
     id_: Annotated[int, Alias("id")]
     username: str | MISSING = MISSING
 
@@ -27,7 +27,7 @@ class OperatorUserResult(VcoModel):
     modified: VcoTimestamp | None | MISSING = MISSING
 
 
-class GetOperatorUserApiTokens(VcoModel):
+class GetOperatorUserApiTokens(VcoRequest):
     id_: Annotated[int, Alias("id")]
 
 
@@ -39,7 +39,7 @@ class OperatorUserApiTokenResult(VcoModel):
     is_active: int | None | MISSING = MISSING
 
 
-class GetOperatorUsersStatus(VcoModel):
+class GetOperatorUsersStatus(VcoRequest):
     user_ids: list[int]
 
 

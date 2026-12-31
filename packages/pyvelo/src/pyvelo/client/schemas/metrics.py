@@ -115,14 +115,14 @@ from pyvelo.client.schemas.monitoring import (
     GetEnterpriseEdgeLinkStatusResultItem,
     MetricSummary,
 )
-from pyvelo.core import Alias, ApiInterval, VcoModel, VcoTimestamp
+from pyvelo.core import Alias, ApiInterval, VcoModel, VcoRequest, VcoTimestamp
 from pyvelo.core.envelopes import PaginatedVcoModel
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.filters import Scalar, SortKey
 from pyvelo.core.identity import EdgeIdentity, GatewayIdentity, LinkIdentity
 
 
-class LinkPair(VcoModel):
+class LinkPair(VcoRequest):
     src_link_logical_id: uuid.UUID
     dest_link_logical_id: uuid.UUID | None = None
 
@@ -134,7 +134,7 @@ class LinkPair(VcoModel):
         return v
 
 
-class GetEdgeSdwanPeerPathMetrics(VcoModel):
+class GetEdgeSdwanPeerPathMetrics(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -146,7 +146,7 @@ class GetEdgeSdwanPeerPathMetrics(VcoModel):
     metrics: list[SdwanPeerPathMetric]
 
 
-class GetEdgeSdwanPeerPathSeries(VcoModel):
+class GetEdgeSdwanPeerPathSeries(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -205,7 +205,7 @@ type FlowValue = str | int | float
 type TextId = Annotated[int, PlainSerializer(str, return_type=str)]
 
 
-class EdgeFlowFilter(VcoModel):
+class EdgeFlowFilter(VcoRequest):
     """One condition of an edge's flow read; its values always travel as a list."""
 
     field: FlowFilterField
@@ -213,7 +213,7 @@ class EdgeFlowFilter(VcoModel):
     values: list[FlowValue]
 
 
-class OneValueFilter[F: StrEnum](VcoModel):
+class OneValueFilter[F: StrEnum](VcoRequest):
     """One condition of a read that takes one value each, its field one of *F*."""
 
     field: F
@@ -476,7 +476,7 @@ class EdgeDeviceMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeStatusMetrics(VcoModel):
+class GetEdgeStatusMetrics(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -512,7 +512,7 @@ class EdgeStatusMetricsResult(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeLinkMetrics(VcoModel):
+class GetEdgeLinkMetrics(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -660,7 +660,7 @@ class EdgeLinkMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class FlowVisibilityFilter(VcoModel):
+class FlowVisibilityFilter(VcoRequest):
     """One condition of the flow visibility read; a list value is a membership test."""
 
     field: FlowVisibilityFilterField
@@ -668,7 +668,7 @@ class FlowVisibilityFilter(VcoModel):
     value: FlowValue | list[FlowValue]
 
 
-class FlowVisibilityFilters(VcoModel):
+class FlowVisibilityFilters(VcoRequest):
     conditions: Annotated[list[FlowVisibilityFilter], Alias("and")]
 
 
@@ -768,7 +768,7 @@ class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeLinkSeries(VcoModel):
+class GetEdgeLinkSeries(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -860,7 +860,7 @@ class EdgeLinkSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeStatusSeries(VcoModel):
+class GetEdgeStatusSeries(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1061,7 +1061,7 @@ class EdgeSegmentMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeOsMetrics(VcoModel):
+class GetEdgeOsMetrics(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1091,7 +1091,7 @@ class EdgeOsMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeOsSeries(VcoModel):
+class GetEdgeOsSeries(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1116,7 +1116,7 @@ class EdgeOsSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeNetworkInterfaceMetrics(VcoModel):
+class GetEdgeNetworkInterfaceMetrics(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1153,7 +1153,7 @@ class EdgeNetworkInterfaceMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeNetworkInterfaceSeries(VcoModel):
+class GetEdgeNetworkInterfaceSeries(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1393,7 +1393,7 @@ class EdgeSegmentSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetAggregateEdgeLinkMetrics(VcoModel):
+class GetAggregateEdgeLinkMetrics(VcoRequest):
     interval: ApiInterval
     metrics: list[AggregateEdgeLinkMetric] | MISSING = MISSING
     enterprises: list[int] | MISSING = MISSING
@@ -1524,7 +1524,7 @@ class AggregateEdgeLinkMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetGatewayStatusMetrics(VcoModel):
+class GetGatewayStatusMetrics(VcoRequest):
     gateway_id: Annotated[int, Resolvable(GatewayIdentity, lambda i: i.id)] = Field(
         description="VCO gateway ID"
     )
@@ -1548,7 +1548,7 @@ class GatewayStatusMetricsResult(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetGatewayStatusSeries(VcoModel):
+class GetGatewayStatusSeries(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     gateway_id: Annotated[int, Resolvable(GatewayIdentity, lambda i: i.id)] = Field(
         description="VCO gateway ID"
@@ -1614,7 +1614,7 @@ class FirewallIdpsMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeFirewallIdpsSeries(VcoModel):
+class GetEdgeFirewallIdpsSeries(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1767,7 +1767,7 @@ class GetEnterpriseFirewallIdpsMetrics(FilterableRequest):
 # ---------------------------------------------------------------------------
 
 
-class GetEnterpriseFirewallEdgeCountMetrics(VcoModel):
+class GetEnterpriseFirewallEdgeCountMetrics(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
 
@@ -1904,7 +1904,7 @@ class GetEnterpriseFirewallUrlReputationMetrics(FilterableRequest):
 # ---------------------------------------------------------------------------
 
 
-class GetNsdTunnelStats(VcoModel):
+class GetNsdTunnelStats(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     nsd_logical_id: uuid.UUID = Field(description="NSD tunnel logical ID (UUID)")
     interval: ApiInterval
@@ -1932,7 +1932,7 @@ class NsdTunnelStatsResultItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetNsdEdgeTunnelStats(VcoModel):
+class GetNsdEdgeTunnelStats(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     nsd_logical_id: uuid.UUID = Field(description="NSD tunnel logical ID (UUID)")
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(

@@ -4,10 +4,10 @@ from typing import Annotated, Any
 
 from pydantic import MISSING
 
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
 
 
-class GetSystemProperties(VcoModel):
+class GetSystemProperties(VcoRequest):
     pass
 
 
@@ -22,7 +22,7 @@ class SystemPropertyResult(VcoModel):
     modified: VcoTimestamp | None | MISSING = MISSING
 
 
-class GetSystemProperty(VcoModel):
+class GetSystemProperty(VcoRequest):
     name: str
     network_id: int | MISSING = MISSING
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
@@ -37,7 +37,7 @@ class SystemPropertyDetailResult(VcoModel):
     description: str | None | MISSING = MISSING
 
 
-class GetVersionInfo(VcoModel):
+class GetVersionInfo(VcoRequest):
     pass
 
 

@@ -33,6 +33,7 @@ from pyvelo.core import (
     NoneIsZero,
     Tinyint,
     VcoModel,
+    VcoRequest,
     VcoTimestamp,
 )
 from pyvelo.core.fields import Resolvable
@@ -91,14 +92,14 @@ class Configuration(VcoModel):
     enterprise: EnterpriseConfiguration | None | MISSING = MISSING
 
 
-class ConfigurationModuleUpdate(VcoModel):
+class ConfigurationModuleUpdate(VcoRequest):
     """The ``_update`` payload: raw module data, and refs when they are replaced."""
 
     data: dict[str, Any]
     refs: dict[str, Any] | MISSING = MISSING
 
 
-class UpdateConfigurationModule(VcoModel):
+class UpdateConfigurationModule(VcoRequest):
     configuration_module_id: Annotated[int, Alias("id")]
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
     version: Annotated[str | MISSING, NoneIsMissing] = MISSING
@@ -111,7 +112,7 @@ class InsertConfigurationModuleResult(VcoModel):
     id_: Annotated[int, Alias("id")]
 
 
-class InsertConfigurationModuleBase(VcoModel):
+class InsertConfigurationModuleBase(VcoRequest):
     description: str | None = ""
     configuration_id: Annotated[int, Resolvable(ProfileIdentity, lambda i: i.id)]
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
@@ -137,7 +138,7 @@ type InsertConfigurationModule = Annotated[
 ]
 
 
-class GetConfigurationModules(VcoModel):
+class GetConfigurationModules(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     configuration_id: Annotated[int, Resolvable(ProfileIdentity, lambda i: i.id)]
     no_data: bool | MISSING = MISSING
@@ -155,7 +156,7 @@ class ConfigurationModuleVersion(VcoModel):
     version: str | None
 
 
-class GetConfiguration(VcoModel):
+class GetConfiguration(VcoRequest):
     id_: Annotated[int, Alias("id"), Resolvable(ProfileIdentity, lambda i: i.id)] = (
         Field(description="Configuration ID")
     )
@@ -163,14 +164,14 @@ class GetConfiguration(VcoModel):
     with_: Annotated[list[GetConfigurationWith] | MISSING, Alias("with")] = MISSING
 
 
-class DeleteConfigurationModule(VcoModel):
+class DeleteConfigurationModule(VcoRequest):
     """Request to delete one module of a configuration, by the module's ID."""
 
     id_: Annotated[int, Alias("id")]
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
 
 
-class GetIdentifiableApplications(VcoModel):
+class GetIdentifiableApplications(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
@@ -178,7 +179,7 @@ class GetIdentifiableApplications(VcoModel):
     application_ids: list[int] | MISSING = MISSING
 
 
-class GetRoutableApplications(VcoModel):
+class GetRoutableApplications(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
@@ -231,7 +232,7 @@ class GetAllApplicationsResult(VcoModel):
     routable: GetApplicationsResult
 
 
-class GetAnalyticsConfiguration(VcoModel):
+class GetAnalyticsConfiguration(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -239,21 +240,21 @@ class GetAnalyticsConfigurationResult(VcoModel):
     analytics: dict[str, Any] | None | MISSING = MISSING
 
 
-class DeleteConfiguration(VcoModel):
+class DeleteConfiguration(VcoRequest):
     """Request to delete a configuration/profile."""
 
     id_: Annotated[int, Alias("id"), Resolvable(ProfileIdentity, lambda i: i.id)]
     enterprise_id: int | MISSING = MISSING
 
 
-class ConfigurationUpdate(VcoModel):
+class ConfigurationUpdate(VcoRequest):
     """The ``_update`` payload of a configuration's own attributes."""
 
     name: str | MISSING = MISSING
     description: str | None | MISSING = MISSING
 
 
-class UpdateConfiguration(VcoModel):
+class UpdateConfiguration(VcoRequest):
     """Request to change a configuration's own attributes, such as its name."""
 
     id_: Annotated[int, Alias("id"), Resolvable(ProfileIdentity, lambda i: i.id)]

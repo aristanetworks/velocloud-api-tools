@@ -18,7 +18,6 @@ import annotated_types
 from pydantic import (
     MISSING,
     BaseModel,
-    ConfigDict,
     Discriminator,
     Field,
     StrictFloat,
@@ -30,14 +29,14 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from .base import VcoModel, VcoTimestamp
+from .base import VcoModel, VcoRequest, VcoTimestamp
 from .fields import (
     Alias,
 )
 from .narrowing import is_dict
 
 
-class PaginatedVcoModel(VcoModel):
+class PaginatedVcoModel(VcoRequest):
     """A request of a paginated VCO method; ``next_page_link`` is the page to read."""
 
     next_page_link: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
@@ -153,10 +152,8 @@ type TreeOperator = Literal[
 NULL_TREE_OPERATORS: Final[frozenset[TreeOperator]] = frozenset({"isNull", "isNotNull"})
 
 
-class ApiTreeFilter(VcoModel):
+class ApiTreeFilter(VcoRequest):
     """A leaf of a tree filter; a null test carries no ``value``."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     field: str
     operator: TreeOperator
@@ -203,10 +200,8 @@ def _check_tree_depth(node: ApiTreeAnd | ApiTreeOr) -> None:
         )
 
 
-class ApiTreeAnd(VcoModel):
+class ApiTreeAnd(VcoRequest):
     """A tree filter group that holds when all of its children do."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     and_: Annotated[
         list[ApiFilterTree], annotated_types.Len(min_length=1), Alias("and")
@@ -218,10 +213,8 @@ class ApiTreeAnd(VcoModel):
         return self
 
 
-class ApiTreeOr(VcoModel):
+class ApiTreeOr(VcoRequest):
     """A tree filter group that holds when any one of its children does."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     or_: Annotated[list[ApiFilterTree], annotated_types.Len(min_length=1), Alias("or")]
 
@@ -260,7 +253,7 @@ ApiTreeAnd.model_rebuild(force=True)
 ApiTreeOr.model_rebuild(force=True)
 
 
-class ApiInterval(VcoModel):
+class ApiInterval(VcoRequest):
     """The time interval of a VCO request: its ``start``, and its ``end`` when given."""
 
     start: VcoTimestamp

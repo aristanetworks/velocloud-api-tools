@@ -70,6 +70,7 @@ from pyvelo.core import (
     CoerceInt,
     PaginatedVcoModel,
     VcoModel,
+    VcoRequest,
     VcoTimestamp,
 )
 from pyvelo.core.envelopes import ApiFilterTree
@@ -153,7 +154,7 @@ class EventAggregateMetadata(VcoModel):
     more: bool | None | MISSING = MISSING
 
 
-class NniIdentifier(VcoModel):
+class NniIdentifier(VcoRequest):
     gateway_logical_id: GatewayLogicalId
     segment_logical_id: uuid.UUID
 
@@ -161,7 +162,7 @@ class NniIdentifier(VcoModel):
 # --- Existing schemas (getEnterpriseEdgeLinkStatus) ---
 
 
-class GetEnterpriseEdgeLinkStatus(VcoModel):
+class GetEnterpriseEdgeLinkStatus(VcoRequest):
     network_id: int = 1
     enterprise_proxy_id: int | MISSING = MISSING
     enterprises: list[int] | MISSING = MISSING
@@ -240,7 +241,7 @@ class GetEnterpriseEdgeLinkStatusResultItem(VcoModel):
 # --- getEnterpriseEdgeStatus ---
 
 
-class GetEnterpriseEdgeStatus(VcoModel):
+class GetEnterpriseEdgeStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_ids: list[int] | MISSING = MISSING
     role: HaRole | MISSING = MISSING
@@ -290,11 +291,11 @@ class GetEnterpriseEdgeStatusResultItem(VcoModel):
 # --- getEnterpriseBgpPeerStatus ---
 
 
-class GetEnterpriseBgpPeerStatus(VcoModel):
+class GetEnterpriseBgpPeerStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
-class GetEnterpriseBfdPeerStatus(VcoModel):
+class GetEnterpriseBfdPeerStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -375,7 +376,7 @@ class GetEnterpriseBfdPeerStatusResultItem(VcoModel):
 # --- getEnterpriseEdgeBgpPeerStatus ---
 
 
-class GetEnterpriseEdgeBgpPeerStatus(VcoModel):
+class GetEnterpriseEdgeBgpPeerStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
@@ -410,7 +411,7 @@ class GetEnterpriseEdgeBgpPeerStatusResultItem(VcoModel):
 # --- getEnterpriseEdgeBfdPeerStatus ---
 
 
-class GetEnterpriseEdgeBfdPeerStatus(VcoModel):
+class GetEnterpriseEdgeBfdPeerStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         default=MISSING, description="VCO Edge ID"
@@ -427,7 +428,7 @@ class GetEnterpriseEdgeBfdPeerStatusResultItem(VcoModel):
 # --- getEnterpriseEdgeClusterStatus ---
 
 
-class GetEnterpriseEdgeClusterStatus(VcoModel):
+class GetEnterpriseEdgeClusterStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     role: HaRole | MISSING = MISSING
     metrics: list[HealthStatsMetric] | MISSING = MISSING
@@ -469,7 +470,7 @@ class GetEnterpriseEdgeClusterStatusResultItem(VcoModel):
 # --- getEnterpriseEdgeNvsTunnelStatus ---
 
 
-class GetEnterpriseEdgeNvsTunnelStatus(VcoModel):
+class GetEnterpriseEdgeNvsTunnelStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
@@ -519,7 +520,7 @@ class GetEnterpriseEdgeNvsTunnelStatusResultItem(VcoModel):
 # --- getVPNEdgeActionStatus ---
 
 
-class GetVpnEdgeActionStatus(VcoModel):
+class GetVpnEdgeActionStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -539,7 +540,7 @@ class GetVpnEdgeActionStatusResult(VcoModel):
 # --- getVPNSiteStatus ---
 
 
-class GetVpnSiteStatus(VcoModel):
+class GetVpnSiteStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
@@ -584,11 +585,11 @@ class GetVpnSiteStatusResultItem(VcoModel):
 # --- getAggregateEnterpriseEvents ---
 
 
-class GetAggregateEnterpriseEventsFilter(VcoModel):
+class GetAggregateEnterpriseEventsFilter(VcoRequest):
     limit: int | MISSING = MISSING
 
 
-class GetAggregateEnterpriseEvents(VcoModel):
+class GetAggregateEnterpriseEvents(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
     enterprise_proxy_id: int | MISSING = MISSING
@@ -607,7 +608,7 @@ class GetAggregateEnterpriseEventsResult(VcoModel):
 # --- getAggregates ---
 
 
-class GetAggregates(VcoModel):
+class GetAggregates(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -620,7 +621,7 @@ class GetAggregatesResult(VcoModel):
 # --- getEnterpriseAggregateEdgeNvsTunnelStatus ---
 
 
-class GetEnterpriseAggregateEdgeNvsTunnelStatus(VcoModel):
+class GetEnterpriseAggregateEdgeNvsTunnelStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     provider_type: NvsProviderType = Field(description="NVS provider type filter")
     provider_object_id: int | MISSING = MISSING
@@ -640,7 +641,7 @@ class GetEnterpriseAggregateEdgeNvsTunnelStatusResultItem(VcoModel):
 # --- getEnterpriseNniMetrics ---
 
 
-class GetEnterpriseNniMetrics(VcoModel):
+class GetEnterpriseNniMetrics(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
     metrics: list[NniMetric] | MISSING = MISSING
@@ -663,7 +664,7 @@ class GetEnterpriseNniMetricsResultItem(VcoModel):
 # --- getEnterpriseNniSeries ---
 
 
-class GetEnterpriseNniSeries(VcoModel):
+class GetEnterpriseNniSeries(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
     metrics: list[NniMetric] | MISSING = MISSING
@@ -692,7 +693,7 @@ class GetEnterpriseNniSeriesResultItem(VcoModel):
 # --- getNetworkGatewayStatus ---
 
 
-class GetNetworkGatewayStatus(VcoModel):
+class GetNetworkGatewayStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     network_id: int | MISSING = MISSING
     gateway_ids: list[int] | MISSING = MISSING
@@ -759,7 +760,7 @@ class GetWssLocationCreationStatus(PaginatedVcoModel):
 # --- get_enterprise_gateway_route_table_config ---
 
 
-class GetEnterpriseGatewayRouteTableConfig(VcoModel):
+class GetEnterpriseGatewayRouteTableConfig(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -793,7 +794,7 @@ class EnterpriseGatewayRouteTableConfigResult(VcoModel):
 # --- Link Insights: getLinkInsightsOverviewInfo ---
 
 
-class LinkInsightsInterval(VcoModel):
+class LinkInsightsInterval(VcoRequest):
     """Time interval accepted by Link Insights APIs."""
 
     start: VcoTimestamp

@@ -4,10 +4,10 @@ from typing import Annotated, Any
 
 from pydantic import MISSING, SecretStr
 
-from pyvelo.core import Alias, VcoModel
+from pyvelo.core import Alias, VcoModel, VcoRequest
 
 
-class GetPendingInventory(VcoModel):
+class GetPendingInventory(VcoRequest):
     enterprise_proxy_id: int | MISSING = MISSING
     enterprise_id: int | MISSING = MISSING
     serial_number: str | MISSING = MISSING

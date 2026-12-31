@@ -61,6 +61,7 @@ from pyvelo.client.models.enterprise import (
     NetflowCollectorData,
     NetflowFilterData,
     NetworkSegmentData,
+    NewNetworkSegmentData,
     NvsViaEdgeServiceData,
     PortGroupEntry,
     PrefixTagData,
@@ -101,6 +102,7 @@ from pyvelo.core import (
     PaginatedVcoModel,
     Tinyint,
     VcoModel,
+    VcoRequest,
     VcoTimestamp,
 )
 from pyvelo.core.envelopes import ApiFilterTree
@@ -253,7 +255,7 @@ class PrivateNetworkData(VcoModel):
     private_network_id: int
 
 
-class GetEnterpriseServices(VcoModel):
+class GetEnterpriseServices(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     with_: Annotated[list[EnterpriseServicesParamsWith] | MISSING, Alias("with")] = (
         MISSING
@@ -277,7 +279,7 @@ class EnterpriseServiceSummary(VcoModel):
     type_: Annotated[str, Alias("type")]
 
 
-class InsertEnterpriseService(VcoModel):
+class InsertEnterpriseService(VcoRequest):
     """Request to create a new enterprise service."""
 
     type_: Annotated[str, Alias("type")]
@@ -289,7 +291,7 @@ class InsertEnterpriseService(VcoModel):
     )
 
 
-class DeleteEnterpriseService(VcoModel):
+class DeleteEnterpriseService(VcoRequest):
     """Request to delete an enterprise service."""
 
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
@@ -456,14 +458,14 @@ type AnyEnterpriseService = Annotated[
 ]
 
 
-class GetEnterprisePrivateNetworks(VcoModel):
+class GetEnterprisePrivateNetworks(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     with_: Annotated[list[EnterpriseServicesParamsWith] | MISSING, Alias("with")] = (
         MISSING
     )
 
 
-class GetNsdConfiguration(VcoModel):
+class GetNsdConfiguration(VcoRequest):
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
 
 
@@ -578,13 +580,13 @@ class PrivateNetwork(VcoModel):
     configuration: list[ServiceConfiguration] | MISSING = MISSING
 
 
-class GetObjectGroups(VcoModel):
+class GetObjectGroups(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     type_: Annotated[ObjectGroupType, Alias("type")]
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
 
 
-class InsertObjectGroup(VcoModel):
+class InsertObjectGroup(VcoRequest):
     """Request to create a new object group (address group or port group)."""
 
     name: str
@@ -594,7 +596,7 @@ class InsertObjectGroup(VcoModel):
     description: str | MISSING = MISSING
 
 
-class UpdateObjectGroup(VcoModel):
+class UpdateObjectGroup(VcoRequest):
     """Request to update an existing object group."""
 
     id_: Annotated[int, Alias("id")]
@@ -604,7 +606,7 @@ class UpdateObjectGroup(VcoModel):
     data: list[dict[str, Any]] | MISSING = MISSING
 
 
-class DeleteObjectGroup(VcoModel):
+class DeleteObjectGroup(VcoRequest):
     """Request to delete an object group."""
 
     id_: Annotated[int, Alias("id")]
@@ -738,24 +740,24 @@ type AnyObjectGroup = Annotated[
 ]
 
 
-class GetEnterpriseNetworkSegments(VcoModel):
+class GetEnterpriseNetworkSegments(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     with_: Annotated[
         list[EnterpriseNetworkSegmentsParamsWith] | MISSING, Alias("with")
     ] = MISSING
 
 
-class InsertEnterpriseNetworkSegment(VcoModel):
+class InsertEnterpriseNetworkSegment(VcoRequest):
     """Request to create a new network segment."""
 
     name: str
     type_: Annotated[NetworkSegmentType, Alias("type")]
-    data: NetworkSegmentData
+    data: NewNetworkSegmentData
     enterprise_id: int | MISSING = MISSING
     description: str | None | MISSING = MISSING
 
 
-class DeleteEnterpriseNetworkSegment(VcoModel):
+class DeleteEnterpriseNetworkSegment(VcoRequest):
     """Request to delete a network segment."""
 
     id_: Annotated[int, Alias("id")]
@@ -800,7 +802,7 @@ class NetworkSegment(VcoModel):
     is_all_ctrl_cde: Annotated[bool | None | MISSING, Alias("isAllCtrlCDE")] = MISSING
 
 
-class GetEnterpriseCustomApps(VcoModel):
+class GetEnterpriseCustomApps(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     with_: Annotated[list[EnterpriseCustomAppsParamsWith] | MISSING, Alias("with")] = (
         MISSING
@@ -828,7 +830,7 @@ class CustomApp(VcoModel):
 # --- get_enterprise (enterprise/getEnterprise) ---
 
 
-class GetEnterprise(VcoModel):
+class GetEnterprise(VcoRequest):
     id_: Annotated[
         int | MISSING,
         Alias("id"),
@@ -889,7 +891,7 @@ class EnterpriseResult(VcoModel):
 # --- get_enterprise_users (enterprise/getEnterpriseUsers) ---
 
 
-class GetEnterpriseUsers(VcoModel):
+class GetEnterpriseUsers(VcoRequest):
     enterprise_id: Annotated[
         int | MISSING,
         Field(
@@ -929,7 +931,7 @@ class EnterpriseUser(VcoModel):
 # --- get_enterprise_gateway_handoff (enterprise/getEnterpriseGatewayHandoff) ---
 
 
-class GetEnterpriseGatewayHandoff(VcoModel):
+class GetEnterpriseGatewayHandoff(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -944,7 +946,7 @@ class EnterpriseGatewayHandoffResult(VcoModel):
 # --- get_enterprise_service_license (service/getEnterpriseServiceLicense) ---
 
 
-class GetEnterpriseServiceLicense(VcoModel):
+class GetEnterpriseServiceLicense(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -970,7 +972,7 @@ class EnterpriseServiceLicenseResult(VcoModel):
 # --- get_enterprise_capabilities (enterprise/getEnterpriseCapabilities) ---
 
 
-class GetEnterpriseCapabilities(VcoModel):
+class GetEnterpriseCapabilities(VcoRequest):
     enterprise_id: Annotated[
         int | MISSING,
         Field(
@@ -989,7 +991,7 @@ class EnterpriseCapabilitiesResult(VcoModel):
 # --- get_enterprise_addresses (enterprise/getEnterpriseAddresses) ---
 
 
-class GetEnterpriseAddresses(VcoModel):
+class GetEnterpriseAddresses(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1001,7 +1003,7 @@ class EnterpriseAddressResult(VcoModel):
 # (enterprise/getEnterpriseAllAlertsRecipients) ---
 
 
-class GetEnterpriseAllAlertsRecipients(VcoModel):
+class GetEnterpriseAllAlertsRecipients(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1012,7 +1014,7 @@ class EnterpriseAllAlertsRecipientsResult(VcoModel):
 # --- get_enterprise_rate_limits (enterprise/getEnterpriseRateLimits) ---
 
 
-class GetEnterpriseRateLimits(VcoModel):
+class GetEnterpriseRateLimits(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1023,7 +1025,7 @@ class EnterpriseRateLimitsResult(VcoModel):
 # --- get_enterprise_property (enterprise/getEnterpriseProperty) ---
 
 
-class GetEnterpriseProperty(VcoModel):
+class GetEnterpriseProperty(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     name: str
     id_: Annotated[int | None, Alias("id")] = Field(
@@ -1038,7 +1040,7 @@ class EnterprisePropertyResult(VcoModel):
 # --- get_enterprise_default_operator_configuration ---
 
 
-class GetEnterpriseDefaultOperatorConfiguration(VcoModel):
+class GetEnterpriseDefaultOperatorConfiguration(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1049,7 +1051,7 @@ class EnterpriseDefaultOperatorConfigurationResult(VcoModel):
 # --- get_enterprise_distributed_cost_calculation ---
 
 
-class GetEnterpriseDistributedCostCalculation(VcoModel):
+class GetEnterpriseDistributedCostCalculation(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1060,7 +1062,7 @@ class EnterpriseDistributedCostCalculationResult(VcoModel):
 # --- get_enterprise_maximum_segments ---
 
 
-class GetEnterpriseMaximumSegments(VcoModel):
+class GetEnterpriseMaximumSegments(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1071,7 +1073,7 @@ class EnterpriseMaximumSegmentsResult(VcoModel):
 # --- get_enterprise_network_allocation ---
 
 
-class GetEnterpriseNetworkAllocation(VcoModel):
+class GetEnterpriseNetworkAllocation(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     id_: Annotated[int, Alias("id")]
     network_id: int | MISSING = MISSING
@@ -1088,7 +1090,7 @@ class EnterpriseNetworkAllocationResult(VcoModel):
 # --- get_enterprise_network_allocations ---
 
 
-class GetEnterpriseNetworkAllocations(VcoModel):
+class GetEnterpriseNetworkAllocations(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     network_id: int | MISSING = MISSING
     name: str | MISSING = MISSING
@@ -1105,7 +1107,7 @@ class EnterpriseNetworkAllocationsResult(VcoModel):
 # --- get_enterprise_operator_configuration ---
 
 
-class GetEnterpriseOperatorConfiguration(VcoModel):
+class GetEnterpriseOperatorConfiguration(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     with_: Annotated[GetEnterpriseOperatorConfigurationWith | None, Alias("with")] = (
         None
@@ -1120,7 +1122,7 @@ class EnterpriseOperatorConfigurationResult(VcoModel):
 # --- get_enterprise_specific_operator_configurations ---
 
 
-class GetEnterpriseSpecificOperatorConfigurations(VcoModel):
+class GetEnterpriseSpecificOperatorConfigurations(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     with_modules: bool | MISSING = MISSING
     with_edge_count: bool | MISSING = MISSING
@@ -1133,7 +1135,7 @@ class EnterpriseSpecificOperatorConfigurationsResult(VcoModel):
 # --- get_enterprises_missing_gateway ---
 
 
-class GetEnterprisesMissingGateway(VcoModel):
+class GetEnterprisesMissingGateway(VcoRequest):
     gateway_type: str | None = None
 
 
@@ -1144,7 +1146,7 @@ class EnterprisesMissingGatewayResult(VcoModel):
 # --- get_enterprises_with_property ---
 
 
-class GetEnterprisesWithProperty(VcoModel):
+class GetEnterprisesWithProperty(VcoRequest):
     name: str
     value: str
     enterprise_ids: list[int] | MISSING = MISSING
@@ -1157,7 +1159,7 @@ class EnterprisesWithPropertyResult(VcoModel):
 # --- get_auth_migration_status ---
 
 
-class GetAuthMigrationStatus(VcoModel):
+class GetAuthMigrationStatus(VcoRequest):
     enterprise_ids: list[int]
 
 
@@ -1168,7 +1170,7 @@ class AuthMigrationStatusResult(VcoModel):
 # --- get_user_export_status ---
 
 
-class GetUserExportStatus(VcoModel):
+class GetUserExportStatus(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1179,7 +1181,7 @@ class UserExportStatusResult(VcoModel):
 # --- get_enterprise_api_tokens (enterprise/getApiTokens) ---
 
 
-class GetEnterpriseApiTokens(VcoModel):
+class GetEnterpriseApiTokens(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1190,7 +1192,7 @@ class EnterpriseApiTokenResult(VcoModel):
 # --- get_enterprise_security_objects (enterprise/getSecurityObjects) ---
 
 
-class GetEnterpriseSecurityObjects(VcoModel):
+class GetEnterpriseSecurityObjects(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     type_: Annotated[SecurityObjectType, Alias("type")]
     with_: Annotated[list[GetEnterpriseSecurityObjectsWith] | None, Alias("with")] = (
@@ -1231,7 +1233,7 @@ class EnterpriseSecurityObjectResult(VcoModel):
 # --- get_enterprise_alert_configurations ---
 
 
-class GetEnterpriseAlertConfigurations(VcoModel):
+class GetEnterpriseAlertConfigurations(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1349,7 +1351,7 @@ class GetEnterpriseRouteTable(FilterableRequest):
 # --- get_enterprise_route_configuration ---
 
 
-class GetEnterpriseRouteConfiguration(VcoModel):
+class GetEnterpriseRouteConfiguration(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1360,7 +1362,7 @@ class EnterpriseRouteConfigurationResult(VcoModel):
 # --- get_enterprise_use_nsd_policy ---
 
 
-class GetEnterpriseUseNsdPolicy(VcoModel):
+class GetEnterpriseUseNsdPolicy(VcoRequest):
     enterprise_id: int | MISSING = MISSING
 
 
@@ -1371,7 +1373,7 @@ class EnterpriseUseNsdPolicyResult(VcoModel):
 # --- Cluster Hub Enable/Disable ---
 
 
-class EnableClusterHub(VcoModel):
+class EnableClusterHub(VcoRequest):
     """Designate a cluster as a VPN hub on a profile."""
 
     id_: Annotated[int, Alias("id")]
@@ -1383,7 +1385,7 @@ class EnableClusterHub(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
-class EnableClusterToEdgeBridge(VcoModel):
+class EnableClusterToEdgeBridge(VcoRequest):
     """Designate a cluster hub as a site-to-site bridge on a profile."""
 
     id_: Annotated[int, Alias("id")]
@@ -1395,7 +1397,7 @@ class EnableClusterToEdgeBridge(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
-class EnableClusterBackHaul(VcoModel):
+class EnableClusterBackHaul(VcoRequest):
     """Designate a cluster hub for backhaul on a profile."""
 
     id_: Annotated[int, Alias("id")]
@@ -1407,7 +1409,7 @@ class EnableClusterBackHaul(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
-class DisableClusterHub(VcoModel):
+class DisableClusterHub(VcoRequest):
     """Remove VPN hub designation from a cluster on a profile."""
 
     id_: Annotated[int, Alias("id")]
@@ -1419,7 +1421,7 @@ class DisableClusterHub(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
-class DisableClusterToEdgeBridge(VcoModel):
+class DisableClusterToEdgeBridge(VcoRequest):
     """Remove site-to-site bridge designation from a cluster on a profile."""
 
     id_: Annotated[int, Alias("id")]
@@ -1431,7 +1433,7 @@ class DisableClusterToEdgeBridge(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
-class DisableClusterBackHaul(VcoModel):
+class DisableClusterBackHaul(VcoRequest):
     """Remove backhaul designation from a cluster on a profile."""
 
     id_: Annotated[int, Alias("id")]

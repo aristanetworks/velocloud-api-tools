@@ -4,10 +4,10 @@ from typing import Annotated
 
 from pydantic import MISSING, AwareDatetime, Field
 
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
 
 
-class GetEnterpriseEdgeLicenses(VcoModel):
+class GetEnterpriseEdgeLicenses(VcoRequest):
     enterprise_id: int | MISSING = MISSING
     with_: Annotated[list[str] | MISSING, Alias("with")] = Field(
         default_factory=lambda: ["counts"]
