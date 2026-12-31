@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, MutableMapping
 from unittest.mock import AsyncMock, patch
@@ -171,6 +172,36 @@ async def test_httpx_session_round_trip_and_close(*, cancel_worker: bool) -> Non
             await client.close_websocket()
         await disconnected.wait()
         assert not ws.connected
+
+
+async def test_the_debug_log_holds_no_value_sent_or_received(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    edge = uuid.uuid4()
+    data = {"logicalId": str(edge), "test": "PING", "output": "received-value"}
+    reply = {"action": "runDiagnostics", "token": "session-token", "data": data}
+    messages: asyncio.Queue[str] = asyncio.Queue()
+    messages.put_nowait('{"token":"session-token"}')
+
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        ws = AsyncMock()
+        ws.receive_text = messages.get
+        ws.send_text.side_effect = lambda _text: messages.put_nowait(json.dumps(reply))
+        yield ws
+
+    caplog.set_level(logging.DEBUG, logger="pyvelo")
+    with mock_session(session):
+        async with (
+            asyncio.timeout(3),
+            VcoClient("vco.example.net", "api-token") as client,
+            client.websocket() as ws,
+        ):
+            answer = await ws.run_diagnostic(edge, "PING", {"key": "sent-value"})
+    assert answer == data
+    for value in ("session-token", "sent-value", "received-value"):
+        assert value not in caplog.text
+    assert "Sending data with fields" in caplog.text
+    assert "Received message with fields" in caplog.text
 
 
 async def test_concurrent_and_nested_borrowers_share_one_client_session() -> None:
