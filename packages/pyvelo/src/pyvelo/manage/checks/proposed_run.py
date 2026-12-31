@@ -1,19 +1,19 @@
 """What a check before a run is given."""
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
-from pyvelo.manage.compare import ResourceComparison
 from pyvelo.manage.load import Documents
-from pyvelo.manage.local_vlan_waits import KeptVlan, kept_vlans
-from pyvelo.manage.model import ResourceKey, Wanted
+from pyvelo.manage.local_vlan_waits import KeptVlan, kept_vlans_by_profile
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import Seen
+from pyvelo.manage.safety import ScheduleInputs
 from pyvelo.manage.schedule_cascade import (
     Found,
     inputs_of,
@@ -37,16 +37,12 @@ class ProposedRun:
     edges: EdgeReader
 
     @cached_property
-    def _compared(self) -> dict[ResourceKey, ResourceComparison]:
-        return {found.key: found for found in self.plan.resources}
-
-    @cached_property
-    def _wanted(self) -> Wanted:
-        return dict(self.documents.resources())
+    def _inputs(self) -> ScheduleInputs:
+        return inputs_of(self.plan, self.documents, self.seen)
 
     @cached_property
     def _steps(self) -> Found:
-        inputs = inputs_of(self.plan, self.documents, self.seen)
+        inputs = self._inputs
         return less_covered(steps_alone(inputs, self.seen), inputs, self.seen)
 
     def settings_write(self, key: ResourceKey) -> Write | None:
@@ -73,12 +69,14 @@ class ProposedRun:
             return False
         return self.settings_write(edge) is not None
 
-    def kept_vlans(self, profile: str) -> dict[int, KeptVlan]:
+    @cached_property
+    def _kept_vlans(self) -> Mapping[str, Mapping[int, KeptVlan]]:
+        inputs = self._inputs
+        return kept_vlans_by_profile(inputs.comparisons, inputs.wanted, self.seen)
+
+    def kept_vlans(self, profile: str) -> Mapping[int, KeptVlan]:
         """Each VLAN of *profile* that a held change keeps in the VCO, by VLAN ID."""
-        comparison = self._compared.get(ResourceKey("Profile", profile))
-        if comparison is None:
-            return {}
-        return kept_vlans(comparison, self._wanted, self.seen)
+        return self._kept_vlans.get(profile, {})
 
 
 type Check = Callable[[ProposedRun], Awaitable[Iterable[Problem]]]

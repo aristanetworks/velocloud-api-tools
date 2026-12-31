@@ -39,7 +39,7 @@ class KeptVlan(NamedTuple):
 type _Waiting = dict[FieldPath, KeptVlan]
 
 
-def kept_vlans(
+def _kept_vlans(
     comparison: ResourceComparison, wanted: Wanted, observed: Seen
 ) -> dict[int, KeptVlan]:
     """Each kept VLAN of the profile of *comparison*, by VLAN ID."""
@@ -60,6 +60,19 @@ def kept_vlans(
             case _:
                 pass
     return found
+
+
+def kept_vlans_by_profile(
+    comparisons: Mapping[ResourceKey, ResourceComparison],
+    wanted: Wanted,
+    observed: Seen,
+) -> dict[str, dict[int, KeptVlan]]:
+    """The kept VLANs of each profile that has any, by the profile's name."""
+    return {
+        key.name: kept
+        for key, comparison in comparisons.items()
+        if key.kind == "Profile" and (kept := _kept_vlans(comparison, wanted, observed))
+    }
 
 
 def local_vlans_waiting(
@@ -127,11 +140,7 @@ def waiting_changes(
 ) -> dict[ResourceKey, list[Hold]]:
     """The changes of each edge that wait for a kept VLAN of its profile, by edge."""
     found: dict[ResourceKey, list[Hold]] = {}
-    given_up = {
-        key.name: kept
-        for key, comparison in comparisons.items()
-        if key.kind == "Profile" and (kept := kept_vlans(comparison, wanted, observed))
-    }
+    given_up = kept_vlans_by_profile(comparisons, wanted, observed)
     for key, comparison in comparisons.items():
         edge, seen = wanted.get(key), observed.get(key)
         if not isinstance(edge, Edge) or seen is None:
