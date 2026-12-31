@@ -4,9 +4,11 @@ The VCO keeps a VLAN's fixed IPs while its DHCP server is off, when a file canno
 them. Writing the edge with the server on replaces them with those of its file.
 """
 
-from collections.abc import Iterator, Mapping
-from ipaddress import IPv4Address, IPv4Interface
+from collections.abc import Iterable, Iterator, Mapping
+from ipaddress import IPv4Address
 from typing import NamedTuple
+
+from pydantic import ValidationError
 
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Unrepresentable
@@ -22,11 +24,12 @@ from pyvelo.manage.checks.stated_vlans import (
 )
 from pyvelo.manage.flatten import FieldPath, Leaves, render_path
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_MAPS, VLAN_OVERRIDES
-from pyvelo.manage.model.edge_vlans import FixedIp
+from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.manage.model.vlan import VLANS_FIELD, vlan_label
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in, observed_flat
 from pyvelo.manage.steps import holding
+from pyvelo.manage.yaml import dump_yaml
 
 
 class _EdgeVlan(NamedTuple):
@@ -55,23 +58,35 @@ def _reservation(fixed: FixedIp) -> tuple[str, IPv4Address]:
     return fixed.mac.lower(), fixed.address
 
 
+def _line(address: Json, fixed: Iterable[FixedIp]) -> str | None:
+    """The line that states *fixed* beside *address*; None if no file can."""
+    rows: list[Json] = [f.model_dump(mode="json", exclude_defaults=True) for f in fixed]
+    try:
+        _ = EdgeVlan.model_validate({"address": address, "fixed": rows})
+    except ValidationError:
+        return None
+    return dump_yaml({"fixed": rows}, one_line=True).strip()[1:-1]
+
+
 def _loss(row: Mapping[str, Json], wanted: Leaves, at: FieldPath) -> str | None:
     """What *row* stores that the settings *wanted* at *at* lack, and what to do."""
     remove = "remove them in the VCO first"
     stored = fixed_ips("edge row", row)
     if isinstance(stored, Unrepresentable):
         return f"{stored.reason}; {remove}"
-    stated = map(FixedIp.model_validate, rows_at(wanted.get((*at, "fixed"))))
+    stated = [
+        FixedIp.model_validate(fixed) for fixed in rows_at(wanted.get((*at, "fixed")))
+    ]
     kept = {_reservation(fixed) for fixed in stated}
     lost = [fixed for fixed in stored if _reservation(fixed) not in kept]
     if not lost:
         return None
-    address = wanted.get((*at, "address"))
-    if isinstance(address, str):
-        network = IPv4Interface(address).network
-        if all(fixed.address in network for fixed in lost):
-            remove = f"state them here or {remove}"
-    return f"{', '.join(f'{fixed.address} ({fixed.mac})' for fixed in lost)}; {remove}"
+    what = ", ".join(f"{fixed.address} ({fixed.mac})" for fixed in lost)
+    line = _line(wanted.get((*at, "address")), (*stated, *lost))
+    if line is None:
+        return f"{what}; {remove}"
+    keep = "or keep them with this line in the VLAN's entry here"
+    return f"{what}; {remove}, {keep}: {line}"
 
 
 def _losses(run: ProposedRun, edge: EdgeOnProfile) -> Iterator[tuple[FieldPath, str]]:

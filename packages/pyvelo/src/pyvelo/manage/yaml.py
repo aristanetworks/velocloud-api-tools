@@ -184,8 +184,13 @@ type Dumped = Json | list[Dumped] | dict[str, Dumped] | dict[int, Dumped]
 """What can be dumped: JSON values, and mappings with integer keys."""
 
 
-def dump_yaml(document: dict[str, Dumped]) -> str:
+def dump_yaml(document: dict[str, Dumped], *, one_line: bool = False) -> str:
     """*document* as text that `load_yaml` reads back as the same values."""
     return yaml.dump(
-        document, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=sys.maxsize
+        document,
+        Dumper=_Dumper,
+        default_flow_style=one_line,
+        sort_keys=False,
+        allow_unicode=True,
+        width=sys.maxsize,
     )

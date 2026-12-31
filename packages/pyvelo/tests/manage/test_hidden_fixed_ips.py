@@ -80,7 +80,11 @@ async def outcome(fake: FakeVco, files: Path, state: Path) -> tuple[str | None, 
 
 MAC: Final = "00:00:5e:00:53:01"
 LABELS: Final = {"20": "VLAN 20 (guest)", "60": "VLAN 60 (cams)"}
-STATE: Final = "state them here or remove them in the VCO first"
+LINE: Final = f"fixed: [{{mac: '{MAC}', address: 10.2.20.9, description: x}}]"
+STATE: Final = (
+    "remove them in the VCO first, or keep them with this line in the VLAN's entry"
+    f" here: {LINE}"
+)
 REMOVE: Final = "remove them in the VCO first"
 
 
@@ -266,7 +270,7 @@ async def test_a_fixed_ip_stated_for_another_device_does_not_hide_the_stored_one
     edit(files, SPOKE_FILE, OFF, SERVES)
     other = FIXED.replace("53:01", "53:02")
     edit(files, SPOKE_2_FILE, ADDRESS, f"{ADDRESS}{other}")
-    assert (await outcome(fake, files, state))[0] == lost("vlans.20")
+    assert (await outcome(fake, files, state))[0] == lost("vlans.20", advice=REMOVE)
 
 
 @pytest.mark.parametrize("dhcp", [OFF, SERVES], ids=["off", "server"])
@@ -291,3 +295,25 @@ async def test_a_shared_vlan_given_another_network_does_not_lose_fixed_ips(
         refused or ""
     )
     assert sent == 0
+
+
+@pytest.mark.parametrize("description", ["x", "", "it's: #1, [new]\tdesk\n2"])
+@pytest.mark.parametrize(
+    "beside", ["", "{mac: '00:00:5e:00:53:07', address: 10.2.20.7}"]
+)
+async def test_the_line_in_the_message_keeps_every_fixed_ip(
+    tmp_path: Path, description: str, beside: str
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    spoke_2_vlan(fake, state, 20)["fixedIp"][0]["description"] = description
+    edit(files, SPOKE_FILE, OFF, SERVES)
+    mine = f", fixed: [{beside}]" if beside else ""
+    edit(files, SPOKE_2_FILE, ADDRESS, f"{ADDRESS}{mine}")
+    refused, _ = await outcome(fake, files, state)
+    line = (refused or "").partition(" here: ")[2]
+    edit(files, SPOKE_2_FILE, f"{ADDRESS}{mine}", f"{ADDRESS}, {line}")
+    assert (await outcome(fake, files, state))[0] is None
+    rows = spoke_2_vlan(fake, state, 20)["fixedIp"]
+    assert rows[-1] == ROWS[0] | {"description": description}
+    assert len(rows) == (2 if beside else 1)
+    assert await converged(fake, load(files), state)
