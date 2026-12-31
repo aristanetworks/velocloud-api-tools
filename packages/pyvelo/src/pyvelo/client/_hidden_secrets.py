@@ -11,7 +11,10 @@ _HIDDEN: Final = "**********"
 
 
 def refuse_hidden_secrets(method: str, content: str) -> None:
-    """Raise ``VcoHiddenSecretError`` if a value in the JSON *content* is hidden."""
+    """Raise ``VcoHiddenSecretError`` if a value in the JSON *content* is hidden.
+
+    A real value of exactly ten asterisks looks the same and is refused too.
+    """
     if f'"{_HIDDEN}"' not in content:
         return
     body: Json = json.loads(content)
