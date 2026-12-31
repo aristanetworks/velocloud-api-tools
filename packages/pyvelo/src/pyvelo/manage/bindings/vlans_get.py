@@ -63,6 +63,20 @@ def is_local(row: Mapping[str, Json], profile_ids: Container[int]) -> bool:
     return row.get("override") is True and local
 
 
+def row_name(row: Mapping[str, Json]) -> str | None:
+    """The name a VLAN row stores; None when it stores no name."""
+    name = row.get("name")
+    return name if isinstance(name, str) and name else None
+
+
+def row_label(row: Mapping[str, Json]) -> str:
+    """The VLAN row as a message names it, by its ID if it has one."""
+    vlan_id, name = vlan_id_of(row), row_name(row)
+    if vlan_id is not None:
+        return vlan_label(vlan_id, name)
+    return f"the VLAN named {name!r}" if name else "a VLAN row"
+
+
 def vlan_names(wire: ProfileWire) -> dict[int, str]:
     """The name of each VLAN the profile stores, by VLAN ID."""
     return {
@@ -145,7 +159,7 @@ def read_vlan(
     raw: dict[str, Json], segments: Mapping[int, str]
 ) -> Read[tuple[int, Vlan]]:
     """One VLAN row's VLAN ID and VLAN, given segment names by ID, or why not."""
-    label = f"vlan {raw.get('name')!r}"
+    label = row_label(raw)
     meant = meanings(raw, VLAN_ROW)
     row = typed(label, meant, _Network)
     if isinstance(row, Unrepresentable):
@@ -185,9 +199,10 @@ def vlan_id_of(row: Mapping[str, Json]) -> int | None:
     return whole(row.get("vlanId"))
 
 
-def listed_twice(label: str, first: str, second: str) -> Unrepresentable:
-    """Why VLANs cannot be read when two rows, of these names, have one VLAN ID."""
-    return Unrepresentable(f"{label} is listed twice: as {first} and as {second}")
+def listed_twice(label: str, *names: str) -> Unrepresentable:
+    """Why VLANs cannot be read when two rows, of *names* if said, have one VLAN ID."""
+    said = f": as {' and as '.join(names)}" if names else ""
+    return Unrepresentable(f"{label} is listed twice{said}")
 
 
 def _vlans(wire: ProfileWire, names: Names) -> Read[dict[int, Vlan]]:

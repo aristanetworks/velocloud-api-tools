@@ -110,15 +110,15 @@ class _ProfileVlans:
     def way_out(self, vlan_id: int, edge: str) -> str:
         """How to free *edge* of a clash with VLAN *vlan_id*, as the VCO has it."""
         stated = self.profile.vlans.get(vlan_id)
+        theirs = vlan_label(vlan_id, self.has[vlan_id].name)
         if stated is None:
-            theirs = vlan_label(vlan_id, self.has[vlan_id].name)
             return (
                 f"take edge {edge}'s changes out of the files and roll {theirs} back"
                 " first"
             )
         if name_key(stated) == name_key(self.has[vlan_id]):
             return _FREE_THE_NAME
-        return f"settle VLAN {vlan_id} of the profile with adopt or rollback first"
+        return f"settle {theirs} of the profile with adopt or rollback first"
 
     def gets_its_name(self, vlan_id: int) -> bool:
         """Whether the run gives VLAN *vlan_id* the name it has afterwards."""
@@ -291,11 +291,12 @@ def _not_yet_gone(
             continue
         if not run.writes_first(key, ResourceKey("Profile", name)):
             continue
+        theirs = vlan_label(gone, profile.had[gone].name)
         yield _at_the_edge(
             run,
             key,
             vlan_id,
             f"edge {edge} cannot have local {vlan_label(vlan_id, vlan.name)} while"
-            f" profile {name} still has {vlan_label(gone, profile.had[gone].name)}:"
-            f" this run writes the edge first; remove VLAN {gone} in a run before",
+            f" profile {name} still has {theirs}: this run writes the edge first;"
+            f" remove {theirs} in a run before",
         )

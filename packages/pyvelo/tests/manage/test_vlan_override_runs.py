@@ -249,8 +249,7 @@ def edge_first(local: str, theirs: str, edge: str = "ut1-spoke-2") -> str:
     return (
         f"refused: edges/{edge}.yaml:local_vlans.{vlan_id}: edge {edge} cannot have"
         f" local VLAN {local} while profile ut1-spoke still has VLAN {theirs}: this run"
-        f" writes the edge first; remove VLAN {theirs.partition(' ')[0]} in a run"
-        " before"
+        f" writes the edge first; remove VLAN {theirs} in a run before"
     )
 
 
@@ -270,7 +269,9 @@ def name_in_the_vco(vlan_id: int, file: str = "ut1-spoke-2") -> str:
     )
 
 
-SETTLE_GUEST: Final = "settle VLAN 20 of the profile with adopt or rollback first"
+SETTLE_GUEST: Final = (
+    "settle VLAN 20 (cams) of the profile with adopt or rollback first"
+)
 
 
 def roll_back_first(vlan: str, file: str = "ut1-spoke-2") -> str:

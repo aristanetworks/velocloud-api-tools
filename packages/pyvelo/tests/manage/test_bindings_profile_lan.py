@@ -114,7 +114,7 @@ def test_a_vlan_whose_pool_does_not_fit_its_prefix_holds() -> None:
 
     found = VLANS.get(*changed("10-vlans", "ut1-spoke", narrow_pool))
     assert found == Unrepresentable(
-        "vlan 'corp': the DHCP pool is base 13, 100 addresses,"
+        "VLAN 10 (corp): the DHCP pool is base 13, 100 addresses,"
         " not the 13, 242 a /24 takes"
     )
 
@@ -140,7 +140,7 @@ def test_per_edge_vlan_with_a_non_contiguous_netmask_is_unrepresentable() -> Non
 
     found = VLANS.get(*changed("10-vlans", "ut1-spoke", netmask_holes))
     assert found == Unrepresentable(
-        "vlan 'corp': netmask is \"255.0.255.0\", not a mask of 1 to 32 bits"
+        'VLAN 10 (corp): netmask is "255.0.255.0", not a mask of 1 to 32 bits'
     )
 
 
@@ -168,7 +168,8 @@ def test_a_vlan_row_of_another_shape_is_unrepresentable(
         change(row(data["lan"]["networks"], "corp"))
 
     found = VLANS.get(*changed("10-vlans", "ut1-spoke", edit))
-    assert found == Unrepresentable(f"vlan 'corp': {reason}")
+    label = "the VLAN named 'corp'" if "vlanId" in reason else "VLAN 10 (corp)"
+    assert found == Unrepresentable(f"{label}: {reason}")
 
 
 def test_every_stage_10_vlan_row_holds_only_values_pyvelo_reads() -> None:
@@ -231,7 +232,7 @@ def test_a_trunk_untagged_on_a_vlan_it_does_not_carry_is_unrepresentable() -> No
 
     assert INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change)) == (
         Unrepresentable(
-            "models.edge6X0 port GE2: untaggedVlan 30 is voice,"
+            "models.edge6X0 port GE2: untaggedVlan is VLAN 30 (voice),"
             " not one of the trunk's VLANs"
         )
     )
@@ -635,7 +636,7 @@ def test_a_vlan_row_with_no_vlan_id_is_unrepresentable(vlan_id: int) -> None:
         row(data["lan"]["networks"], "corp")["vlanId"] = vlan_id
 
     assert VLANS.get(*changed("10-vlans", "ut1-spoke", outside)) == (
-        Unrepresentable(f"vlan 'corp': vlanId {vlan_id} is no VLAN ID")
+        Unrepresentable(f"VLAN {vlan_id} (corp): vlanId {vlan_id} is no VLAN ID")
     )
 
 

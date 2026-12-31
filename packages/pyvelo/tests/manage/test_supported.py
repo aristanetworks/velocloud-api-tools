@@ -443,4 +443,4 @@ def test_the_vlans_that_stop_a_move_sort_digits_as_numbers() -> None:
     with_vlans = edge.model_copy(update={"local_vlans": {10: CAMS, 2: CAMS}})
     moved = edge.model_copy(update={"profile": "ut1-hub"})
     [problem] = messages(list(unsupported_changes(moved, with_vlans, held=())))
-    assert "turning off the overrides of VLAN 2, VLAN 10 is" in problem
+    assert "turning off the overrides of VLAN 2 (cams), VLAN 10 (cams) is" in problem

@@ -242,7 +242,7 @@ def test_an_override_unlike_its_take_over_holds_only_that_vlan() -> None:
     found = readable(EdgeLan(edited(wire, renamed), names).networks.taken)
     assert found == {
         20: Unrepresentable(
-            'VLAN 20 \'guest\': name is "lobby", not "guest"; an override that'
+            'VLAN 20 (guest): name is "lobby", not "guest"; an override that'
             " changes it is not supported yet"
         )
     }

@@ -27,6 +27,7 @@ from pyvelo.manage.model.profile import (
     RoutedWan,
     Trunk,
 )
+from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.wire.fills import WirePath
 from pyvelo.wire.routed_rows import (
     PORT_OVERLAYS,
@@ -147,8 +148,14 @@ class RowContext:
 def _vlan_list(label: str, ids: Json, at: RowContext) -> Read[tuple[int, ...]]:
     if not is_list(ids):
         return Unrepresentable(f"{label}: vlanIds is {ids!r}, not a list")
-    found = [n for i in ids if (n := whole(i)) is not None and n in at.vlans]
-    if unknown := [str(i) for i in ids if whole(i) not in at.vlans]:
+    found: list[int] = []
+    unknown: list[str] = []
+    for stored in ids:
+        if (vlan_id := whole(stored)) is not None and vlan_id in at.vlans:
+            found.append(vlan_id)
+        else:
+            unknown.append(str(stored))
+    if unknown:
         return Unrepresentable(f"{label}: vlanIds {', '.join(unknown)} name no VLAN")
     if len(set(found)) < len(found):
         return Unrepresentable(f"{label}: vlanIds {ids} lists a VLAN twice")
@@ -202,7 +209,8 @@ def _untagged(
         return Unrepresentable(f"{label}: untaggedVlan {value} names no VLAN")
     if vlan_id not in vlans:
         return Unrepresentable(
-            f"{label}: untaggedVlan {value} is {name}, not one of the trunk's VLANs"
+            f"{label}: untaggedVlan is {vlan_label(vlan_id, name)}, not one of the"
+            " trunk's VLANs"
         )
     return vlan_id
 

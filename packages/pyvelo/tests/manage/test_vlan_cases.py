@@ -499,7 +499,7 @@ def test_edge_vlan_row_reads(case: EdgeReadCase) -> None:
     found = EdgeLan(wire, EDGE_WIRE[1]).addresses
     if isinstance(case.reads, str):
         label = NAME if case.vlan_id == VLAN_ID else "sh"
-        reason = f"VLAN {case.vlan_id} {label!r}{case.reads}"
+        reason = f"VLAN {case.vlan_id} ({label}){case.reads}"
         assert found == Unrepresentable(reason)
     else:
         assert found == ({} if case.reads is None else {VLAN_ID: case.reads})

@@ -48,7 +48,7 @@ VLANS_FIELD: Final[FieldPath] = ("vlans",)
 
 def numbered_vlan(vlan_id: int, name: str | None = None) -> str:
     """A VLAN in a list of VLANs: 10 (corp), or 10 with no name."""
-    return str(vlan_id) if name is None else f"{vlan_id} ({name})"
+    return f"{vlan_id} ({name})" if name else str(vlan_id)
 
 
 def vlan_label(vlan_id: int, name: str | None = None) -> str:

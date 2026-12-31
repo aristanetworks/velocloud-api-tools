@@ -29,6 +29,7 @@ from pyvelo.manage.flatten import FieldPath, Flat, is_model
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import Refusal, Refusing
 from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.model_path import known_steps
 from pyvelo.manage.operations import is_group_update
 from pyvelo.manage.ownership import is_object_group
@@ -271,7 +272,7 @@ def _why_held(hold: Hold) -> str:
         )
     other, entry, waits_for = hold.kept_with
     done, vlan = (
-        ("removed", f"VLAN {entry[-1]}")
+        ("removed", vlan_label(int(entry[-1])))
         if waits_for is None
         else ("changed", waits_for)
     )

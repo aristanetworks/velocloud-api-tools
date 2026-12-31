@@ -5,7 +5,7 @@ unsupported decides from the documents alone; unsupported_changes needs the obse
 resource.
 """
 
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Final
 
 from pyvelo.manage.flatten import FieldPath, name_order, render_path
@@ -13,6 +13,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.manage.model.edge import stays_on
 from pyvelo.manage.model.edge_overrides import (
+    LOCAL_VLANS,
     OWN_PORTS,
     PORT_OVERRIDES,
     UNITS_TAKEN_OVER,
@@ -35,6 +36,7 @@ from pyvelo.manage.problems import Problem
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
 SHARED_VLAN_OVERRIDE: Final = "overriding a shared VLAN is not supported yet"
 PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
+_VLAN_UNITS: Final = (VLAN_OVERRIDES, LOCAL_VLANS)
 _UNIT_FIELDS: Final = tuple(dict.fromkeys(at[:1] for at in UNITS_TAKEN_OVER))
 
 
@@ -152,21 +154,29 @@ def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
                     )
 
 
-def _taken_over(edge: Edge) -> set[str]:
-    """The ports by name and the profile VLANs by ID that *edge* takes over."""
-    ports = {port for _, taken in edge.port_maps for port in taken}
-    return ports | {*map(str, edge.vlan_overrides)}
+type _Unit = str | int
+"""A port by its name, or a VLAN by its ID."""
 
 
-def _held_units(held: Collection[FieldPath]) -> set[str]:
-    return {path[-1] for path in held if path[:-1] in UNITS_TAKEN_OVER}
+def _taken_over(edge: Edge) -> set[_Unit]:
+    """The ports and the profile VLANs that *edge* takes over."""
+    ports: set[_Unit] = {port for _, taken in edge.port_maps for port in taken}
+    return ports | {*edge.vlan_overrides}
 
 
-def _listed(units: Iterable[str]) -> str:
-    """*units*, VLANs by ID and ports by name, as a message lists them."""
+def _held_units(held: Collection[FieldPath]) -> set[_Unit]:
+    return {
+        int(path[-1]) if path[:-1] in _VLAN_UNITS else path[-1]
+        for path in held
+        if path[:-1] in UNITS_TAKEN_OVER
+    }
+
+
+def _listed(units: Iterable[_Unit], vlan_names: Mapping[int, str]) -> str:
+    """*units* as a message lists them, each VLAN with its name in *vlan_names*."""
     return ", ".join(
-        vlan_label(int(unit)) if unit.isdecimal() else unit
-        for unit in sorted(units, key=name_order)
+        vlan_label(unit, vlan_names.get(unit)) if isinstance(unit, int) else unit
+        for unit in sorted(units, key=lambda unit: name_order(str(unit)))
     )
 
 
@@ -184,7 +194,11 @@ def _edge_changes(
     if stays_on(desired.profile, observed, held):
         return
     stated_units = (
-        ("while overriding", _listed(_taken_over(desired)), "no overrides or lags"),
+        (
+            "while overriding",
+            _listed(_taken_over(desired), {}),
+            "no overrides or lags",
+        ),
         (
             "with local VLANs",
             ", ".join(
@@ -202,8 +216,8 @@ def _edge_changes(
                 f"moving to profile {desired.profile} {held_as} {listed}"
                 f" is not supported yet; move the edge in a run that states {remedy}",
             )
-    overridden = _taken_over(observed) | {*map(str, observed.local_vlans)}
-    stated = _taken_over(desired) | {*map(str, desired.local_vlans)}
+    overridden = _taken_over(observed) | {*observed.local_vlans}
+    stated = _taken_over(desired) | {*desired.local_vlans}
     if unread := [render_path(p) for p in _UNIT_FIELDS if p in held]:
         yield Problem(
             None,
@@ -216,8 +230,8 @@ def _edge_changes(
             None,
             "profile",
             f"moving to profile {desired.profile} while turning off the overrides"
-            f" of {_listed(dropped)} is not supported yet; turn them off in a run"
-            " before the move",
+            f" of {_listed(dropped, names_by_id(observed.local_vlans))} is not"
+            " supported yet; turn them off in a run before the move",
         )
 
 

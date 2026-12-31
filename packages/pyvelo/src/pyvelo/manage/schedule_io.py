@@ -7,6 +7,7 @@ from pyvelo.manage.flatten import FieldPath, Flat, render_path
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.plan import Plan, plan
 from pyvelo.manage.read import Seen, holds_of, observed_flats
 from pyvelo.manage.schedule import Schedule
@@ -36,8 +37,8 @@ def _why(hold: Hold) -> str:
             )
         case HoldCause.KEPT_WITH_OTHER, KeptWith(other, entry):
             return (
-                f"kept while {other.label} keeps VLAN {entry[-1]}, whose removal is"
-                f" held with {field}: {reason}"
+                f"kept while {other.label} keeps {vlan_label(int(entry[-1]))}, whose"
+                f" removal is held with {field}: {reason}"
             )
         case HoldCause.NOT_REWRITTEN, ResourceKey() as after:
             return (

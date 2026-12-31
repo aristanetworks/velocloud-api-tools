@@ -112,7 +112,7 @@ def test_drift_prints_a_conflict_with_its_refusal(
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'
         + "".join(
             f"edges/ut1-spoke-{n}.yaml vlans (device settings): cannot be read: VLAN 20"
-            " 'guest': the row differs from the profile's\n"
+            " (guest): the row differs from the profile's\n"
             for n in (1, 2)
         )
     )

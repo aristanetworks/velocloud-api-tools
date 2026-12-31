@@ -12,9 +12,22 @@ from pyvelo.manage.bindings.vlan_override_rows import (
     fixed_within,
     read_own,
 )
-from pyvelo.manage.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
+from pyvelo.manage.bindings.vlans_get import (
+    VLANS,
+    listed_twice,
+    networks,
+    read_vlan,
+    row_label,
+    vlan_id_of,
+)
 from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
-from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan, numbered_vlan
+from pyvelo.manage.model.vlan import (
+    DhcpServer,
+    PerEdge,
+    Vlan,
+    numbered_vlan,
+    vlan_label,
+)
 from pyvelo.manage.snapshot import EdgeWire
 
 
@@ -125,7 +138,7 @@ def profile_vlans(wire: EdgeWire, names: Names) -> Read[ProfileVlans] | None:
 def _edge_vlan(
     raw: dict[str, Json], found: ProfileVlans
 ) -> Read[tuple[int, EdgeVlan | None]]:
-    label = f"VLAN {raw.get('vlanId')}"
+    label = row_label(raw)
     row = typed(label, raw, _EdgeNetwork)
     if isinstance(row, Unrepresentable):
         return row
@@ -133,7 +146,7 @@ def _edge_vlan(
     if vlan_id not in found.by_id:
         return Unrepresentable(f"{label}: the profile has no such VLAN")
     vlan, made = found.by_id[vlan_id]
-    label = f"{label} {vlan.name!r}"
+    label = vlan_label(vlan_id, vlan.name)
     if problem := overrides(label, row.get("override", False)) or _differs(
         label, raw, made, found.segments, (vlan_id, vlan)
     ):
@@ -167,7 +180,7 @@ def edge_vlans(
         vlan_id, own = read
         if vlan_id in seen:
             name = profile.by_id[vlan_id].vlan.name
-            return Unrepresentable(f"VLAN {vlan_id} {name!r}: listed twice")
+            return listed_twice(vlan_label(vlan_id, name))
         seen.add(vlan_id)
         if own is not None:
             addressed[vlan_id] = own
