@@ -7,7 +7,7 @@ Keep: an item whose reading already equals the desired value stays the same obje
 """
 
 import dataclasses
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.base import Unrepresentable
@@ -42,18 +42,6 @@ def lan_block(module: dict[str, Json]) -> dict[str, Json]:
     if not is_dict(lan):
         raise PutError("device settings have no lan block")
     return lan
-
-
-def fill_absent(row: dict[str, Json], template: Mapping[str, Json]) -> None:
-    """Add to *row*, in place and at any depth, each key of *template* it lacks.
-
-    Unlike `laid_over`, *row* keeps its key order, the added keys coming last.
-    """
-    for key, value in template.items():
-        if key not in row:
-            row[key] = copy_json(value)
-        elif is_dict(inner := row[key]) and is_dict(value):
-            fill_absent(inner, value)
 
 
 def replace_row(row: dict[str, Json], new: Mapping[str, Json]) -> None:
@@ -193,39 +181,6 @@ def stamped(name: TemplateName, **values: Json) -> dict[str, Json]:
     if not is_dict(found):
         raise TypeError(f"template {name} is not a JSON object")
     return found | values
-
-
-def rebuilt(template: Json, existing: Json) -> Json:
-    """*template*'s key set, each value from *existing* where it has the key."""
-    if is_dict(template) and is_dict(existing):
-        return {
-            key: rebuilt(value, existing[key]) if key in existing else copy_json(value)
-            for key, value in template.items()
-        }
-    return copy_json(existing)
-
-
-def lacked(template: Json, existing: Json) -> Iterator[tuple[str, ...]]:
-    """The path of each key that `rebuilt` adds to *existing*."""
-    if is_dict(template) and is_dict(existing):
-        for key, value in template.items():
-            if key not in existing:
-                yield (key,)
-            else:
-                yield from ((key, *path) for path in lacked(value, existing[key]))
-
-
-def laid_over(top: dict[str, Json], base: dict[str, Json]) -> dict[str, Json]:
-    """*top* over *base*: objects merged key by key, any other value from *top*."""
-    merged = {key: copy_json(value) for key, value in base.items()}
-    for key, value in top.items():
-        below = merged.get(key)
-        merged[key] = (
-            laid_over(value, below)
-            if is_dict(value) and is_dict(below)
-            else copy_json(value)
-        )
-    return merged
 
 
 def edge_family_of(wire: EdgeWire) -> str:

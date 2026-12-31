@@ -1,6 +1,7 @@
-"""JSON values, the absent marker, and the equality and copy helpers over them."""
+"""JSON values, the absent marker, and how to walk, compare, change and merge them."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from itertools import zip_longest
 from typing import Final, TypeIs, cast, final, override
 
 type JsonScalar = None | bool | int | float | str
@@ -100,20 +101,71 @@ def json_strings(value: Json) -> Iterator[str]:
     return (leaf for _, leaf in json_leaves(value) if isinstance(leaf, str))
 
 
+def json_pairs(
+    a: Value, b: Value, *, at: JsonPath = ()
+) -> Iterator[tuple[JsonPath, Value, Value]]:
+    """*a* and *b*, which lie at *at*, and all in them side by side, containers first.
+
+    ABSENT stands for what one side lacks. What is in a container is paired only
+    where the other side holds one of the same kind.
+    """
+    yield at, a, b
+    if is_dict(a) and is_dict(b):
+        for key in {**a, **b}:
+            yield from json_pairs(a.get(key, ABSENT), b.get(key, ABSENT), at=(*at, key))
+    elif is_list(a) and is_list(b):
+        for position, (one, other) in enumerate(zip_longest(a, b, fillvalue=ABSENT)):
+            yield from json_pairs(one, other, at=(*at, position))
+
+
+def map_nodes(
+    value: Json, change: Callable[[JsonPath, Json], Json], *, at: JsonPath = ()
+) -> Json:
+    """A copy of *value*, which lies at *at*, with each value as *change* gives it.
+
+    *change* is given a container with what is in it already changed.
+    """
+    if is_dict(value):
+        value = {
+            key: map_nodes(item, change, at=(*at, key)) for key, item in value.items()
+        }
+    elif is_list(value):
+        value = [
+            map_nodes(item, change, at=(*at, position))
+            for position, item in enumerate(value)
+        ]
+    return change(at, value)
+
+
 def map_scalars(
     value: Json, change: Callable[[JsonPath, JsonScalar], Json], *, at: JsonPath = ()
 ) -> Json:
     """A copy of *value*, which lies at *at*, with each scalar as *change* gives it."""
-    if is_dict(value):
-        return {
-            key: map_scalars(item, change, at=(*at, key)) for key, item in value.items()
-        }
-    if is_list(value):
-        return [
-            map_scalars(item, change, at=(*at, position))
-            for position, item in enumerate(value)
-        ]
-    return change(at, value)
+
+    def changed(path: JsonPath, node: Json) -> Json:
+        return node if is_dict(node) or is_list(node) else change(path, node)
+
+    return map_nodes(value, changed, at=at)
+
+
+def merged(
+    top: Mapping[str, Json], base: Mapping[str, Json], *, only_base_keys: bool = False
+) -> dict[str, Json]:
+    """A copy of *top* with each key that only *base* has added from *base*.
+
+    Two objects at one key are merged the same way. Of any other two values, lists
+    too, *top*'s is taken whole. *only_base_keys* leaves out what *base* lacks.
+    """
+    result: dict[str, Json] = {}
+    for key in base if only_base_keys else {**top, **base}:
+        value = top[key] if key in top else base[key]
+        below = base.get(key)
+        result[key] = (
+            merged(value, below, only_base_keys=only_base_keys)
+            if is_dict(value) and is_dict(below)
+            else copy_json(value)
+        )
+    return result
 
 
 def copy_json[V: Value](value: V, copies: dict[int, Json] | None = None) -> V:

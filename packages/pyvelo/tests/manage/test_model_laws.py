@@ -1,5 +1,3 @@
-from typing import cast
-
 import yaml
 from config_strategies import (
     Drawn,
@@ -12,6 +10,7 @@ from config_strategies import (
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel
+from pyvelo.core.json import Json, JsonPath, is_dict, is_list, map_nodes
 from pyvelo.manage.flatten import flatten
 from pyvelo.manage.model import Edge
 
@@ -39,13 +38,11 @@ def pairs() -> st.SearchStrategy[tuple[BaseModel, BaseModel]]:
     return independent | same
 
 
-def reordered(value: object, key: str = "") -> object:
-    if isinstance(value, dict):
-        items = cast("dict[str, object]", value).items()
-        return {k: reordered(v, k) for k, v in reversed(list(items))}
-    if isinstance(value, list):
-        members = [reordered(v) for v in cast("list[object]", value)]
-        return members[::-1] if key in SET_FIELDS else members
+def reordered(path: JsonPath, value: Json) -> Json:
+    if is_dict(value):
+        return dict(reversed(value.items()))
+    if is_list(value) and path and path[-1] in SET_FIELDS:
+        return value[::-1]
     return value
 
 
@@ -58,7 +55,7 @@ def test_flatten_is_injective(pair: tuple[BaseModel, BaseModel]) -> None:
 @given(values())
 def test_flatten_ignores_mapping_and_set_order(value: BaseModel) -> None:
     dumped = value.model_dump(mode="json")
-    shuffled = reordered(dumped)
+    shuffled = map_nodes(dumped, reordered)
     again = type(value).model_validate(shuffled)
     assert flatten(again) == flatten(value)
 

@@ -264,3 +264,26 @@ def test_removing_a_rule_drops_only_its_row() -> None:
     assert rules(wire)[0]["name"] == first.name
     assert rules(written) == rules(wire)[1:]
     assert defaults(written) == defaults(wire)
+
+
+def without_actions(stage: str, rows: str) -> ProfileWire:
+    def change(modules: Any) -> None:
+        for rule in modules["QOS"]["data"]["segments"][0][rows]:
+            rule["action"] = None
+
+    return edited(profile_at(stage)[0], change)
+
+
+def test_a_rule_stored_without_an_action_is_refused() -> None:
+    stage = "30-default-rules-saved"
+    wire, value = without_actions(stage, "rules"), {GLOBAL_SEGMENT: reading(stage)}
+    with pytest.raises(PutError, match="a rule action has no QoS object"):
+        BUSINESS_POLICY_PUT.put(wire, value, desired_at(stage))
+
+
+def test_a_default_rule_stored_without_an_action_is_refused() -> None:
+    stage = "30-default-rules-saved"
+    wire = without_actions(stage, "defaults")
+    value = {GLOBAL_SEGMENT: default_reading(stage)}
+    with pytest.raises(PutError, match="a rule action has no QoS object"):
+        DEFAULT_RULE_ACTIONS_PUT.put(wire, value, desired_at(stage))

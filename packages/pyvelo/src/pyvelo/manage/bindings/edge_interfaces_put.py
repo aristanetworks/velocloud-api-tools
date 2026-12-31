@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Json, is_dict, merged
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_interfaces_get import read_port
@@ -17,7 +17,6 @@ from pyvelo.manage.bindings.override_rows import (
 )
 from pyvelo.manage.bindings.put_helpers import (
     edge_family_of,
-    fill_absent,
     replace_row,
     stamped,
 )
@@ -46,7 +45,7 @@ def _addressed(row: dict[str, Json], port: str, interface: EdgeInterface) -> Non
     address_row(addressing, interface)
     if not had_address:
         row["override"] = False
-        fill_absent(row, stamped("edge_routed_first_address"))
+        replace_row(row, merged(row, stamped("edge_routed_first_address")))
 
 
 def _routed_row(module: dict[str, Json], port: str) -> dict[str, Json] | None:
@@ -68,7 +67,7 @@ def _put_missing_row(
         raise PutError(f"the edge has no routed row for port {port}")
     rebuilt = inherited_row(profile, want, stored=profile)
     if want.address is not None:
-        fill_absent(rebuilt, stamped("edge_routed_first_address"))
+        rebuilt = merged(rebuilt, stamped("edge_routed_first_address"))
     _ = rewritten(module, ROUTED, port, rebuilt)
 
 

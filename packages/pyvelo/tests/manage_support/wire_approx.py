@@ -3,7 +3,7 @@ import re
 from typing import Final
 
 from lab_stages import stage_json
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import ABSENT, Json, JsonPath, is_dict, is_list, json_pairs
 from pyvelo.manage.bindings.helpers import as_list
 from pyvelo.manage.flatten import within
 
@@ -158,30 +158,24 @@ def comparable(value: Json) -> Json:
     return _normal(value)
 
 
+def _any_segment(path: JsonPath) -> Path:
+    return tuple(
+        "*" if above == "segments" and isinstance(step, int) else str(step)
+        for above, step in zip(("", *path), path, strict=False)
+    )
+
+
 def _diff(
-    expected: Json, found: Json, at: Path, rel: Path, lenient: frozenset[Path]
+    expected: Json, found: Json, *, at: Path = (), lenient: frozenset[Path] = NO_PATHS
 ) -> list[str]:
-    if is_dict(expected) and is_dict(found):
-        out: list[str] = []
-        for key in [*expected, *(k for k in found if k not in expected)]:
-            if key not in expected or key not in found:
-                if (*rel, key) not in lenient:
-                    out.append(".".join((*at, key)))
-                continue
-            out += _diff(expected[key], found[key], (*at, key), (*rel, key), lenient)
-        return out
-    if is_list(expected) and is_list(found):
-        segments = rel[-1:] == ("segments",)
-        out = []
-        for index in range(max(len(expected), len(found))):
-            where = (*at, str(index))
-            if index >= len(expected) or index >= len(found):
-                out.append(".".join(where))
-                continue
-            inner = (*rel, "*" if segments else str(index))
-            out += _diff(expected[index], found[index], where, inner, lenient)
-        return out
-    return [] if expected == found else [".".join(at)]
+    return [
+        ".".join((*at, *map(str, path)))
+        for path, one, other in json_pairs(expected, found)
+        if not (is_dict(one) and is_dict(other))
+        and not (is_list(one) and is_list(other))
+        and one != other
+        and not (ABSENT in (one, other) and _any_segment(path) in lenient)
+    ]
 
 
 def differences(
@@ -189,10 +183,10 @@ def differences(
 ) -> list[str]:
     left, right = comparable(expected), comparable(found)
     if is_module(expected) and is_dict(left) and is_dict(right):
-        return _diff(left["data"], right["data"], ("data",), (), lenient) + _diff(
-            left["refs"], right["refs"], ("refs",), ("refs",), frozenset()
-        )
-    return _diff(left, right, (), (), lenient)
+        return _diff(
+            left["data"], right["data"], at=("data",), lenient=lenient
+        ) + _diff(left["refs"], right["refs"], at=("refs",))
+    return _diff(left, right, lenient=lenient)
 
 
 def _segment(entry: Json) -> str | None:

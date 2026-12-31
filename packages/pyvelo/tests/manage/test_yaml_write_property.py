@@ -8,7 +8,15 @@ from config_strategies import address_groups, edges, profiles
 from hypothesis import given, reject, settings
 from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
-from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
+from pyvelo.core.json import (
+    ABSENT,
+    Json,
+    JsonPath,
+    Value,
+    is_dict,
+    map_nodes,
+    same_json,
+)
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
 from pyvelo.manage.model import AddressGroup, Edge, Profile
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
@@ -49,10 +57,10 @@ def _subtree(dump: Json, path: FieldPath) -> Json:
     return dump
 
 
-def _stated(value: Json) -> Json:
-    if is_dict(value):
-        return {k: _stated(v) for k, v in value.items() if v is not None}
-    return [_stated(item) for item in value] if is_list(value) else value
+def _stated(_: JsonPath, value: Json) -> Json:
+    if not is_dict(value):
+        return value
+    return {k: v for k, v in value.items() if v is not None}
 
 
 def _edits(
@@ -82,7 +90,7 @@ def _edits(
     return {
         t: ABSENT
         if not under(new, [t])
-        else _stated(new[t])
+        else map_nodes(new[t], _stated)
         if t in new
         else _subtree(dump, t)
         for t in targets
