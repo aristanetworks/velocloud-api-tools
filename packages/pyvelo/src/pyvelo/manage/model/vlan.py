@@ -39,6 +39,7 @@ __all__ = [
     "numbered_vlan",
     "prefix_length",
     "same_name_problems",
+    "same_vlan",
     "vlan_label",
 ]
 
@@ -201,6 +202,16 @@ type NameKey = tuple[str, str]
 def name_key(vlan: NamedVlan) -> NameKey:
     """What the VCO keeps apart: the segment, and the name without regard to case."""
     return vlan.segment, vlan.name.casefold()
+
+
+def same_vlan(
+    vlan_id: int, vlan: NamedVlan, among: Mapping[int, NamedVlan]
+) -> int | None:
+    """The VLAN of *among* with that VLAN ID or, if there is none, with that name."""
+    if vlan_id in among:
+        return vlan_id
+    key = name_key(vlan)
+    return next((n for n, other in among.items() if name_key(other) == key), None)
 
 
 def same_name_problems(

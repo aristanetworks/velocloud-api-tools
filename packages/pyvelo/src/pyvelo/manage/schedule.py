@@ -17,6 +17,7 @@ from pyvelo.manage.compliance import (
     stateless_decisions,
 )
 from pyvelo.manage.flatten import FieldPath, entry_of, render_path
+from pyvelo.manage.freed_vlans import freed_first
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import map_keys, references
 from pyvelo.manage.model import Edge, Resource, ResourceKey, Wanted
@@ -267,6 +268,7 @@ def schedule(
         for key in found.keys() - takes_roles:
             found[key] = _without_role_calls(found[key])
     rewritten = add_rewrites(found, comparisons, wanted, observed)
+    found = freed_first(found, inputs, observed)
     for key, own in found.items():
         seen = observed.get(key)
         if key.kind == "Profile" and seen is not None:

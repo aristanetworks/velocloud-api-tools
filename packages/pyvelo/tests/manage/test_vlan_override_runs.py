@@ -27,6 +27,7 @@ from pyvelo.manage.flatten import parse_path, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.selection import Named, SelectionRefused
 from pyvelo.manage.state import StateError
+from schedule_documents import retiring
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
@@ -42,6 +43,7 @@ from schedule_helpers import (
     SPOKE_1,
     SPOKE_2,
     copy_hub_and_spokes,
+    drop,
     edit,
     load,
     spoke_renamed,
@@ -244,10 +246,10 @@ def rename_corp_to_cams(networks: list[Row]) -> None:
     row_named(networks, "corp")["name"] = "cams"
 
 
-def edge_first(local: str, theirs: str, edge: str = "ut1-spoke-2") -> str:
+def edge_first(local: str, theirs: str) -> str:
     vlan_id = local.partition(" ")[0]
     return (
-        f"refused: edges/{edge}.yaml:local_vlans.{vlan_id}: edge {edge} cannot have"
+        f"refused: {SPOKE_2_FILE}:local_vlans.{vlan_id}: edge ut1-spoke-2 cannot have"
         f" local VLAN {local} while profile ut1-spoke still has VLAN {theirs}: this run"
         f" writes the edge first; remove VLAN {theirs} in a run before"
     )
@@ -391,31 +393,89 @@ async def test_an_edge_with_a_local_vlan_is_written_once_the_profiles_is_rolled_
 
 
 @pytest.mark.parametrize(
-    ("local", "label"),
-    [("40: {name: lab", "40 (lab)"), ("50: {name: other", "50 (other)")],
+    "local", ["40: {name: lab", "50: {name: other", "50: {name: lab"]
 )
-@pytest.mark.parametrize("profile", ["only loses it", "changes too", "in a run before"])
-async def test_a_local_vlan_takes_what_a_profile_vlan_gives_up_only_after_its_write(
-    tmp_path: Path, local: str, label: str, profile: str
+@pytest.mark.parametrize("profile", ["only loses it", "changes too"])
+async def test_a_local_vlan_takes_what_a_profile_vlan_gives_up_in_one_run(
+    tmp_path: Path, local: str, profile: str
 ) -> None:
     fake, state, folder = await with_lab_on_no_port(tmp_path)
     edit(folder, SPOKE_FILE, NEW_VLAN.format("lab"), "")
     if profile == "changes too":
         edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
-    if profile == "in a run before":
-        assert (await run(fake, load(folder), state)).ok
     docs = stated(folder, add=CAMS.replace("40: {name: cams", local))
     since = len(fake.calls)
-    report = await run(fake, docs, state)
-    if profile == "only loses it":
-        assert report.refused == edge_first(label, "50 (lab)")
+    assert (await run(fake, docs, state)).ok
+    assert len(writes(fake, since)) == 2
+    assert await converged(fake, docs, state)
+    vlan_id, _, name = local.partition(": {name: ")
+    assert spoke_2_vlan(fake, state, int(vlan_id))["name"] == name
+    assert "lab" not in {row["name"] for row in spoke_networks(fake)}
+
+
+async def test_a_vlan_goes_before_an_edge_with_its_name_in_the_vco_is_written(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_lab_on_no_port(tmp_path)
+    ui_add_edge_only(fake, state, name="Lab", vlan_id=40)
+    edit(folder, SPOKE_FILE, NEW_VLAN.format("lab"), "")
+    edit(folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.2/24")
+    since = len(fake.calls)
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    assert report.executed is not None
+    assert report.executed.stop is None
+    assert len(writes(fake, since)) == 2
+
+
+async def test_a_run_stopped_after_a_profile_gives_up_a_vlan_resumes(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_lab_on_no_port(tmp_path)
+    edit(folder, SPOKE_FILE, NEW_VLAN.format("lab"), "")
+    docs = stated(folder, add=CAMS.replace("cams", "lab"))
+    first = await run(fake, docs, state, limit=1)
+    assert first.executed is not None
+    assert first.executed.done == 1
+    assert 50 not in {row["vlanId"] for row in spoke_networks(fake)}
+    assert (await run(fake, docs, state)).ok
+    assert await converged(fake, docs, state)
+
+
+@pytest.mark.parametrize(
+    ("name", "port", "may_carry"),
+    [
+        ("GE1", "{mode: access, vlan: 50}", True),
+        ("GE1", "{mode: disabled}", True),
+        ("GE1", "{mode: access, vlan: 10}", False),
+        ("GE3", "{mode: wan, addressing: dhcp, advertise: false}", False),
+    ],
+)
+async def test_a_vlan_is_given_up_after_an_edge_whose_port_may_carry_it_is_deleted(
+    tmp_path: Path, name: str, port: str, *, may_carry: bool
+) -> None:
+    fake, state, folder = await with_lab_on_no_port(tmp_path)
+    add_spoke_3(folder)
+    edit(folder, SPOKE_3_FILE, f"  {name}: {{}}\n", "")
+    with (folder / SPOKE_3_FILE).open("a") as file:
+        _ = file.write(own_port(port).replace("GE1", name))
+    assert (await run(fake, load(folder), state)).ok
+    drop(folder, SPOKE_3_FILE)
+    edit(folder, SPOKE_FILE, NEW_VLAN.format("lab"), "")
+    spoke_3 = ResourceKey("Edge", "ut1-spoke-3")
+    before = retiring(load(folder), spoke_3)
+    docs = retiring(stated(folder, add=CAMS.replace("cams", "lab")), spoke_3)
+    since = len(fake.calls)
+    if may_carry:
+        refused = (await run(fake, docs, state)).refused
+        assert refused == edge_first("40 (lab)", "50 (lab)")
         assert writes(fake, since) == []
-    else:
-        assert report.ok
-        assert await converged(fake, docs, state)
+        assert (await run(fake, before, state)).ok
+    assert (await run(fake, docs, state)).ok
+    assert await converged(fake, docs, state)
 
 
-async def test_a_new_edge_does_not_take_what_a_profile_vlan_gives_up_in_that_run(
+async def test_a_new_edge_takes_what_a_profile_vlan_gives_up_in_that_run(
     tmp_path: Path,
 ) -> None:
     fake, state, folder = await with_lab_on_no_port(tmp_path)
@@ -423,10 +483,8 @@ async def test_a_new_edge_does_not_take_what_a_profile_vlan_gives_up_in_that_run
     add_spoke_3(folder)
     with (folder / SPOKE_3_FILE).open("a") as file:
         _ = file.write(CAMS.replace("cams", "Lab"))
-    since = len(fake.calls)
-    refused = (await run(fake, load(folder), state)).refused
-    assert refused == edge_first("40 (Lab)", "50 (lab)", "ut1-spoke-3")
-    assert writes(fake, since) == []
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
 
 
 async def test_a_take_over_that_becomes_a_local_vlan_is_one_problem(
@@ -449,16 +507,16 @@ async def test_a_take_over_that_becomes_a_local_vlan_is_one_problem(
     assert "writes the edge first" not in refused
 
 
-async def test_a_profile_vlan_is_not_rolled_back_beside_a_local_vlan_with_its_name(
+async def test_a_profile_vlan_is_rolled_back_before_a_local_vlan_gets_its_name(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     in_the_vco(fake, state, add_beside_voice(77, "cams"))
     docs = stated(copy_hub_and_spokes(tmp_path), add=CAMS)
-    since = len(fake.calls)
-    report = await rolled(fake, docs, state, Named(SPOKE, ("vlans", "77")))
-    assert report.refused == edge_first("40 (cams)", "77 (cams)")
-    assert writes(fake, since) == []
+    assert (await rolled(fake, docs, state, Named(SPOKE, ("vlans", "77")))).ok
+    assert 77 not in {row["vlanId"] for row in spoke_networks(fake)}
+    assert (await run(fake, docs, state)).ok
+    assert await converged(fake, docs, state)
 
 
 async def test_a_local_vlan_leaves_a_name_that_the_profile_got_in_the_vco(

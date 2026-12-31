@@ -184,6 +184,20 @@ class ResourceSteps:
     held: tuple[Hold, ...] = ()
     refused: tuple[Refused, ...] = ()
 
+    @property
+    def settings_write(self) -> Write | None:
+        """The first write that changes the device settings, in either phase."""
+        return next(
+            (
+                step
+                for step in (*self.build, *self.remove)
+                if isinstance(step, Write)
+                and step.source == "deviceSettings"
+                and step.changes
+            ),
+            None,
+        )
+
 
 def binding_field(path: FieldPath) -> FieldPath:
     """The field of the binding that reads *path*."""
