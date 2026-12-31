@@ -41,6 +41,9 @@ IGNORES_ENTERPRISE: Final[Mapping[str, Send]] = {
     "monitoring.get_aggregate_enterprise_events": lambda c, n: (
         c.monitoring.get_aggregate_enterprise_events(interval=HOUR, enterprise_id=n)
     ),
+    "monitoring.get_aggregates": lambda c, n: c.monitoring.get_aggregates(
+        enterprise_id=n
+    ),
     "gateway.get_gateway_edge_assignments": lambda c, n: (
         c.gateway.get_gateway_edge_assignments(gateway_id=1, enterprise_id=n)
     ),

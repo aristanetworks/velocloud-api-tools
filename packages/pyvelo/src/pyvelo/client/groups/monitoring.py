@@ -200,6 +200,7 @@ class MonitoringGroup(Group):
     """
 
     get_aggregates = Call(
+        ignores_enterprise=True,
         method="monitoring/getAggregates",
         request=GetAggregates,
         attributes=read("metrics"),
@@ -207,6 +208,7 @@ class MonitoringGroup(Group):
     )
     """Read the total Edge count, enterprise details and a map of Edge counts by
     enterprise.
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
     """
 
     get_enterprise_aggregate_edge_nvs_tunnel_status = ListCall(
