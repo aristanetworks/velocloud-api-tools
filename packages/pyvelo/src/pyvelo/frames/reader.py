@@ -39,10 +39,8 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
-from pyvelo.client.exceptions import NotForOneEnterpriseError
 from pyvelo.client.filters.report import report_or_none
 from pyvelo.client.filters.spec import FilterSpec, IdOf
-from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import EventTypeInput, event_type_set
@@ -1199,9 +1197,6 @@ class FrameReader:
         metrics: list[GatewayStatusMetric] | None = None,
     ) -> Frame:
         """A gateway's health samples over *interval*, one row per stored sample."""
-        if self._client.own_enterprise is not None:
-            method = MetricsGroup.get_gateway_status_series.method
-            raise NotForOneEnterpriseError(method)
         requested = metrics or list(GatewayStatusMetric)
         request = GetGatewayStatusSeries(
             gateway_id=gateway_id,

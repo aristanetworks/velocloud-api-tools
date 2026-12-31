@@ -123,8 +123,8 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
     """The request fields that name the enterprise in place of ``enterprise_id``."""
     enterprise_list: str | None = None
     """The request field that lists enterprises, where no single one can be named."""
-    many_enterprises: bool = False
-    """Whether the VCO answers for several enterprises whatever ID the request names."""
+    ignores_enterprise: bool = False
+    """Whether the VCO does not narrow the answer to the enterprise that is named."""
     about_the_vco: bool = False
     """Whether the answer is the same for every enterprise, so that none is named."""
     adjust: Callable[[Req], Req] | None = None
@@ -172,7 +172,7 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
         own = group.enterprise_id
         if own is None:
             return request
-        if self.many_enterprises:
+        if self.ignores_enterprise:
             raise NotForOneEnterpriseError(self.method)
         if self.about_the_vco:
             return request.model_copy()

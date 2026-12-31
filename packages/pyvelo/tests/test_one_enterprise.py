@@ -10,7 +10,7 @@ from pyvelo.client import (
     OtherEnterpriseNamedError,
     VcoClientProtocol,
 )
-from pyvelo.client.endpoints import Declared
+from pyvelo.client.endpoints import Declared, ListCall
 from pyvelo.client.enums import DegradationViewBy
 from pyvelo.client.enums.metrics import FirewallIdpsViewBy
 from pyvelo.client.paged import Paged
@@ -36,12 +36,23 @@ ABOUT_THE_VCO: Final = {
     "software_update.get_firmware_updates_list",
     "firewall.get_malicious_ip_categories",
 }
-MANY_ENTERPRISES: Final[Mapping[str, Send]] = {
+IGNORES_ENTERPRISE: Final[Mapping[str, Send]] = {
     "monitoring.get_aggregate_enterprise_events": lambda c, n: (
         c.monitoring.get_aggregate_enterprise_events(interval=HOUR, enterprise_id=n)
     ),
     "gateway.get_gateway_edge_assignments": lambda c, n: (
         c.gateway.get_gateway_edge_assignments(gateway_id=1, enterprise_id=n)
+    ),
+    "monitoring.get_network_gateway_status": lambda c, n: (
+        c.monitoring.get_network_gateway_status(time=START, enterprise_id=n)
+    ),
+    "metrics.get_gateway_status_series": lambda c, n: (
+        c.metrics.get_gateway_status_series(
+            gateway_id=1, interval=HOUR, enterprise_id=n
+        )
+    ),
+    "enterprise_proxy.get_enterprise_proxy_property": lambda c, n: (
+        c.enterprise_proxy.get_enterprise_proxy_property(name="x", enterprise_id=n)
     ),
 }
 OTHER_NAMES_OF_AN_ENTERPRISE: Final = {
@@ -62,7 +73,7 @@ OPERATIONS: Final = dict(declared())
 NAMING_FIELDS: Final = [
     (name, field)
     for name, operation in OPERATIONS.items()
-    if name not in MANY_ENTERPRISES
+    if name not in IGNORES_ENTERPRISE
     for field in (
         "enterprise_id",
         operation.enterprise_list,
@@ -152,7 +163,8 @@ def test_each_operation_sends_the_enterprise_or_is_refused(
     if name in ABOUT_THE_VCO:
         assert operation.prepared(group, request) == request
     elif (
-        "enterprise_id" in operation.model.model_fields and name not in MANY_ENTERPRISES
+        "enterprise_id" in operation.model.model_fields
+        and name not in IGNORES_ENTERPRISE
     ):
         assert vars(operation.prepared(group, request))["enterprise_id"] == OWN
     elif operation.enterprise_list is not None:
@@ -195,18 +207,18 @@ async def test_a_lazy_read_sends_the_enterprise_that_was_checked(
     assert [params[alias] for params in sent] == [OWN]
 
 
-@pytest.mark.parametrize("name", MANY_ENTERPRISES)
-async def test_a_read_of_many_enterprises_is_refused_even_for_the_own_one(
+@pytest.mark.parametrize("name", IGNORES_ENTERPRISE)
+async def test_a_read_that_ignores_the_enterprise_is_refused_even_for_the_own_one(
     sent: list[JsonObject], name: str
 ) -> None:
     whole = make_client(
-        recorder(sent, [] if name == "gateway.get_gateway_edge_assignments" else {})
+        recorder(sent, [] if isinstance(OPERATIONS[name], ListCall) else {})
     )
     with pytest.raises(NotForOneEnterpriseError) as refused:
-        _ = await MANY_ENTERPRISES[name](whole.for_enterprise(OWN), OWN)
+        _ = await IGNORES_ENTERPRISE[name](whole.for_enterprise(OWN), OWN)
     assert refused.value.operation == OPERATIONS[name].method
     assert sent == []
-    _ = await MANY_ENTERPRISES[name](whole, OWN)
+    _ = await IGNORES_ENTERPRISE[name](whole, OWN)
     assert [params["enterpriseId"] for params in sent] == [OWN]
 
 

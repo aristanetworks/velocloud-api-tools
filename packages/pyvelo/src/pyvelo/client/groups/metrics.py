@@ -322,6 +322,7 @@ class MetricsGroup(Group):
     """
 
     get_gateway_status_series = Call(
+        ignores_enterprise=True,
         attributes=read("series"),
         method="metrics/getGatewayStatusSeries",
         request=GetGatewayStatusSeries,
@@ -329,6 +330,7 @@ class MetricsGroup(Group):
     )
     """Read gateway health series. Each requested metric has a start time, sampling
     interval and sequence of values.
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
     """
 
     get_edge_firewall_idps_metrics = SortedList(

@@ -188,7 +188,7 @@ class MonitoringGroup(Group):
     """
 
     get_aggregate_enterprise_events = Call(
-        many_enterprises=True,
+        ignores_enterprise=True,
         method="monitoring/getAggregateEnterpriseEvents",
         request=GetAggregateEnterpriseEvents,
         attributes=read("metrics"),
@@ -196,7 +196,7 @@ class MonitoringGroup(Group):
     )
     """Page through events across enterprises, with severity, message, time and
     associated enterprise and Edge IDs. Partner tokens see only managed enterprises.
-    The answer is not narrowed to one enterprise, so an enterprise's client refuses it.
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
     """
 
     get_aggregates = Call(
@@ -240,6 +240,7 @@ class MonitoringGroup(Group):
     """
 
     get_network_gateway_status = ListCall(
+        ignores_enterprise=True,
         method="monitoring/getNetworkGatewayStatus",
         request=GetNetworkGatewayStatus,
         attributes=read("status"),
@@ -247,6 +248,7 @@ class MonitoringGroup(Group):
     )
     """Check gateway status at the absolute sample time supplied in time. Omit it for
     the latest available status.
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
     """
 
     get_wss_location_creation_status = ExpandedRead(
