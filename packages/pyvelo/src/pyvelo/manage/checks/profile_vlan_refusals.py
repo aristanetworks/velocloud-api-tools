@@ -49,10 +49,12 @@ def profile_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
     for name, edge in run.documents.edges.items():
         wire = run.snapshot.edges.get(name)
         if wire is None:
+            if (profile := profiles.get(edge.profile)) is None:
+                continue
             kept = run.kept_vlans(edge.profile)
             waiting = {n for n, _ in local_vlans_waiting(edge, kept, by_name(kept))}
             local = _local_vlans(run.after, name, {}, {}, waiting=waiting)
-            yield from _clashes(run, profiles[edge.profile], name, local)
+            yield from _clashes(run, profile, name, local)
             continue
         if wire.profile is None or run.after.moves(name):
             continue

@@ -117,6 +117,31 @@ async def test_a_new_profile_changed_outside_the_run_is_refused(
     assert hub_writes(fake) == []
 
 
+async def test_an_edge_deleted_while_being_built_does_not_move_to_a_waiting_profile(
+    tmp_path: Path,
+) -> None:
+    docs, fake, state = with_lab(tmp_path), FakeVco(), tmp_path / "state"
+    files = tmp_path / "hub_and_spokes"
+    rendered = [render_step(s) for s in offline(docs)]
+    _ = await run(fake, docs, state, limit=rendered.index(HUB_SETTINGS) + 1)
+    disable_ge5(fake)
+    _ = await run(fake, docs, state)
+    hub_edge = (files / "edges/ut1-hub-1.yaml").read_text()
+    lab_edge = hub_edge.replace("ut1-hub", "ut1-lab")
+    write(files, "edges/ut1-lab-1.yaml", lab_edge)
+    _ = await run(fake, load(files), state, limit=1)
+    (edge_id,) = (i for i, e in fake.store.edges.items() if e["name"] == "ut1-lab-1")
+    del fake.store.edges[edge_id]
+    spoke_edge = (files / "edges/ut1-spoke-1.yaml").read_text()
+    moved = spoke_edge.replace("name: ut1-spoke-1", "name: ut1-lab-1")
+    write(files, "edges/ut1-lab-1.yaml", moved)
+    fake.calls.clear()
+    report = await run(fake, load(files), state)
+    assert report.refused is not None
+    assert "needs Profile ut1-spoke, which does not exist" in report.refused
+    assert not [method for method, _ in fake.calls if is_write(method)]
+
+
 async def test_a_lost_write_answer_does_not_trip_the_guard(tmp_path: Path) -> None:
     fake = FakeVco()
     await stopped_at_a_lost_hub_write(fake, tmp_path)
