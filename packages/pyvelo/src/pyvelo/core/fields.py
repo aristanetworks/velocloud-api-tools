@@ -93,7 +93,11 @@ NoneIsMissing = BeforeValidator(_none_to_missing)
 NoneIsZero = BeforeValidator(_none_to_zero)
 
 type OptionalEnterpriseId = Annotated[int | None | MISSING, NoneIsMissing]
-"""The enterprise a request is for; None is the client's own and is not sent."""
+"""The enterprise a request is for.
+
+None stands for the enterprise of the group that sends the request. A group without
+one sends no enterprise.
+"""
 
 
 # ---------------------------------------------------------------------------

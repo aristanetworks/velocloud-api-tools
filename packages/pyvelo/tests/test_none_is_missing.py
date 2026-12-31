@@ -5,7 +5,7 @@ from pydantic import MISSING
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.schemas.configuration import GetRoutableApplications
-from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
+from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationStack
 from pyvelo.core import OptionalEnterpriseId, VcoModel
 from pyvelo.testing import MockVcoClientFactory
 
@@ -83,3 +83,15 @@ async def test_the_partner_events_read_is_for_one_enterprise(
 def test_an_applications_read_without_an_edge_sends_none() -> None:
     assert GetRoutableApplications(edge_id=None).model_dump_json() == "{}"
     assert GetRoutableApplications(edge_id=3).model_dump_json() == '{"edgeId":3}'
+
+
+@pytest.mark.parametrize(("default", "scope"), [(42, {"enterpriseId": 42}), (None, {})])
+async def test_none_set_on_a_built_request_stands_for_it_too(
+    default: int | None, scope: JsonObject, mock_vco_client: MockVcoClientFactory
+) -> None:
+    sent: list[JsonObject] = []
+    request = GetEdge(id_=7, enterprise_id=5)
+    request.enterprise_id = None
+    async with await mock_vco_client(recorder(sent, {"id": 7})) as client:
+        _ = await EdgeGroup(client, enterprise_id=default).get_edge.send(request)
+    assert sent == [{"id": 7, **scope}]

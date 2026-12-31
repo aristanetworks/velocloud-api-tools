@@ -125,8 +125,11 @@ class VcoModel(BaseModel):
         apply_vco_markers(cls)
 
 
-class VcoRequest(VcoModel, extra="forbid"):
-    """The base of every request the client sends: it refuses a field it lacks."""
+class VcoRequest(VcoModel, extra="forbid", validate_assignment=True):
+    """The base of every request the client sends.
+
+    It refuses a field it lacks, and checks a field that is set later as well.
+    """
 
 
 def wire_name(model: type[VcoModel], name: str) -> str:
