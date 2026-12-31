@@ -1,6 +1,8 @@
 import functools
 import uuid
 from collections.abc import Callable, Mapping
+from ipaddress import IPv4Network, ip_address
+from itertools import combinations
 from typing import Any, Final, NamedTuple, Protocol, Self, cast
 
 from fake_vco_ha import on_ha_write
@@ -27,6 +29,8 @@ VNF_REF: Final = "deviceSettings:vnfs:edge"
 INSERT: Final = "configuration/insertConfigurationModule"
 MISSING_ADDRESS: Final = "Missing cidr IP address VLAN id [<id>]"
 STATIC_UNADDRESSED: Final = "edge routed port inherited as STATIC without an address"
+FIXED_OUTSIDE: Final = "Invalid fixed IP [<ip>] for LAN [<network>]"
+ADDRESS_CONFLICT: Final = "address conflict between two VLANs"
 VLAN_IN_USE: Final = (
     "VLAN ID [<id>] cannot be removed, in use by edge [<edge> (<port>)]"
 )
@@ -38,6 +42,8 @@ EDGE_KEPT: Final = (
     "numDhcpAddr",
     "fixedIp",
 )
+SHARED_KEPT: Final = ("fixedIp",)
+BOUND: Final = "bindEdgeAddress"
 MOVE_KEPT_FLAGS: Final = ("dhcp", "ospf")
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
 PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
@@ -116,7 +122,8 @@ def _rewrite_lan(
 
 
 def _edge_row(profile_row: Row, model: Row, held: Row | None = None) -> Row:
-    kept = {k: held[k] for k in EDGE_KEPT if k in held} if held else {}
+    keys = SHARED_KEPT if profile_row.get("bindEdgeAddress") is True else EDGE_KEPT
+    kept = {k: held[k] for k in (*keys, BOUND) if k in held} if held else {}
     vlan = profile_row["vlanId"]
     return {**copy_json(profile_row), **kept, "interfaces": _ports(model, vlan)}
 
@@ -262,6 +269,30 @@ def _refusal(vlans: list[object]) -> RpcError:
     for entry in found["data"]["error"]:
         entry["message"] = MISSING_ADDRESS.replace("<id>", str(vlans[0]))
     return RpcError(found["code"], found["message"], found["data"])
+
+
+def _network(row: Row) -> IPv4Network | None:
+    if row.get("cidrIp") is None:
+        return None
+    return IPv4Network(f"{row['cidrIp']}/{row['cidrPrefix']}", strict=False)
+
+
+def _address_refusal(rows: list[Row]) -> RpcError | None:
+    addressed = [(row, net) for row in rows if (net := _network(row)) is not None]
+    for row, network in addressed:
+        for fixed in row.get("fixedIp") or []:
+            if ip_address(fixed["lanIp"]) not in network:
+                found = _recorded(FIXED_OUTSIDE)
+                message = FIXED_OUTSIDE.replace("<ip>", fixed["lanIp"])
+                found["data"]["error"][0]["message"] = message.replace(
+                    "<network>", str(network)
+                )
+                return RpcError(found["code"], found["message"], found["data"])
+    for (one, a), (two, b) in combinations(addressed, 2):
+        if one.get("segmentId") == two.get("segmentId") and a.overlaps(b):
+            found = _recorded(ADDRESS_CONFLICT)
+            return RpcError(found["code"], found["message"], found["data"])
+    return None
 
 
 def _static_unaddressed(data: Row) -> list[object]:
@@ -425,6 +456,8 @@ def _on_edge_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         )
     if unaddressed:
         raise _refusal(unaddressed)
+    if (refusal := _address_refusal(_networks(new["data"]))) is not None:
+        raise refusal
     if ports:
         found = _recorded(STATIC_UNADDRESSED)
         raise RpcError(found["code"], found["message"], found["data"])

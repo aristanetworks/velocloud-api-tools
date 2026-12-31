@@ -25,6 +25,8 @@ from rule_match_cases import SG
 from wire_approx import comparable
 
 HUB_REF = "deviceSettings:vpn:edgeHub"
+FIXED = {"macAddress": "00:00:5e:00:53:01", "lanIp": "192.0.2.9", "description": ""}
+MASK_24 = "255.255.255.0"
 CHECK2 = "02-profile-vlan-edge-rows"
 CHECK3 = "03-edge-prefix"
 CHECK10 = "10-vlan-pool-prefixes"
@@ -429,6 +431,46 @@ def unchanged(_: Row) -> None:
 
 def voice_lease_changed(data: Row) -> None:
     vlans(data)[30]["dhcp"]["leaseTimeSeconds"] = 3600
+
+
+def shared_guest(data: Row) -> None:
+    vlans(data)[20].update(
+        bindEdgeAddress=True, cidrIp="172.16.20.1", cidrPrefix=24, netmask=MASK_24
+    )
+
+
+def test_a_profile_vlan_made_shared_readdresses_edge_rows_as_the_vco_does() -> None:
+    def fixed(data: Row) -> None:
+        vlans(data)[20]["fixedIp"] = [FIXED]
+
+    before, after, answer = spoke_profile_write("ut1-spoke-1", fixed, shared_guest)
+    assert "result" in answer
+    assert before[20]["cidrIp"] != "172.16.20.1"
+    keys = ("cidrIp", "cidrPrefix", "netmask", "bindEdgeAddress")
+    assert [after[20][key] for key in keys] == ["172.16.20.1", 24, MASK_24, False]
+    assert after[20]["fixedIp"] == [FIXED]
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"fixedIp": [{"lanIp": "192.0.2.9"}]}, "NW00000020"),
+        ({"cidrIp": None}, "AL00000006"),
+    ],
+)
+def test_an_edge_write_with_an_address_that_does_not_fit_is_refused_as_the_vco_does(
+    change: Row, code: str
+) -> None:
+    fake = FakeVco("34-cbh-off")
+    config = module(found("34-cbh-off"), "edges", "ut1-spoke-1")["configurationId"]
+    settings = held(fake, config)
+    data = copy.deepcopy(settings["data"])
+    rows = vlans(data)
+    if "cidrIp" in change:
+        change = {"cidrIp": rows[10]["cidrIp"], "cidrPrefix": rows[10]["cidrPrefix"]}
+    rows[20].update(change)
+    answer = save(fake, settings, data, settings.get("refs"))["error"]
+    assert [entry["code"] for entry in answer["data"]["error"]] == [code]
 
 
 def test_a_profile_vlan_rename_renames_an_edge_override_row_as_the_vco_does() -> None:

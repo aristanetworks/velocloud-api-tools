@@ -780,6 +780,12 @@ MAYBE_BGP: Final = st.none() | bgp()
 EDGE_NAME: Final = _one_of(EDGE_NAMES)
 
 
+def _apart(own: Mapping[str, EdgeVlan], shared: Sequence[IPv4Network]) -> bool:
+    networks = [vlan.address.network for vlan in own.values()]
+    pairs = (*itertools.combinations(networks, 2), *itertools.product(networks, shared))
+    return not any(one.overlaps(two) for one, two in pairs)
+
+
 @st.composite
 def edges(
     draw: st.DrawFn,
@@ -798,6 +804,11 @@ def edges(
         )
         for port, mode in settings.items()
     }
+    shared = [
+        v.addressing.address.network
+        for v in profile.vlans.values()
+        if isinstance(v.addressing, Shared)
+    ]
     per_edge = {
         n: edge_vlan(v.addressing.prefix_length, served=isinstance(v.dhcp, DhcpServer))
         for n, v in profile.vlans.items()
@@ -809,7 +820,9 @@ def edges(
         profile=profile.name,
         model=family,
         licence=draw(LICENCES),
-        vlans={n: draw(strategy) for n, strategy in per_edge.items()},
+        vlans=draw(
+            st.fixed_dictionaries(per_edge).filter(lambda own: _apart(own, shared))
+        ),
         interfaces=interfaces,
         segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(MAYBE_BGP))}
         if draw(BOOLEANS)

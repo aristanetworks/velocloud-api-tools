@@ -1,6 +1,7 @@
 """Reads of an edge's own addresses on its profile's per-edge VLANs."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from ipaddress import IPv4Network
 from typing import NamedTuple, NotRequired, TypedDict
 
 from pyvelo.core.json import Json, is_dict
@@ -35,7 +36,8 @@ def _differs(
     own: tuple[str, ...] = ()
     if isinstance(vlan[1].addressing, PerEdge):
         own = OWN_KEYS if raw.get("cidrIp") is not None else ("cidrIp", "cidrPrefix")
-    row = _with(raw, made, *own, "interfaces", "override", "fixedIp")
+    # A profile write leaves the edge's bindEdgeAddress; the VCO goes by the profile's.
+    row = _with(raw, made, *own, "bindEdgeAddress", "interfaces", "override", "fixedIp")
     for key in ("dhcp", "ospf"):
         inner, made_inner = raw.get(key), made.get(key)
         # Without the profile's block, only override false inherits from the profile.
@@ -43,10 +45,7 @@ def _differs(
             row[key] = _with(inner, as_object(made_inner), "override")
     if read_vlan(row, segments) == vlan:
         return None
-    return Unrepresentable(
-        f"{label}: the row differs from the profile's;"
-        " the next profile write will rewrite it"
-    )
+    return Unrepresentable(f"{label}: the row differs from the profile's")
 
 
 def unaddressed_prefix(stored: Json, made: Mapping[str, Json], length: int) -> bool:
@@ -56,6 +55,15 @@ def unaddressed_prefix(stored: Json, made: Mapping[str, Json], length: int) -> b
     nulls the profile row's prefix while the edges keep the VLAN's length.
     """
     return stored in (made.get("cidrPrefix"), length)
+
+
+def fixed_within(fixed: Iterable[FixedIp], network: IPv4Network) -> tuple[FixedIp, ...]:
+    """The *fixed* IPs in *network*.
+
+    An edge of a VLAN made shared keeps the others, and the VCO then refuses every
+    write of its device settings.
+    """
+    return tuple(each for each in fixed if each.address in network)
 
 
 def _without_fixed(
@@ -77,7 +85,9 @@ def _own(
         return fixed
     if not isinstance(addressing := vlan.addressing, PerEdge):
         return _without_fixed(
-            label, fixed, "fixed IPs on a shared VLAN are not supported yet"
+            label,
+            fixed_within(fixed, addressing.address.network),
+            "fixed IPs on a shared VLAN are not supported yet",
         )
     length = addressing.prefix_length
     if row["cidrIp"] is None and unaddressed_prefix(row["cidrPrefix"], made, length):

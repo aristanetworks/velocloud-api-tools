@@ -117,6 +117,34 @@
     },
     {
       "method": "configuration/updateConfigurationModule",
+      "condition": "Invalid fixed IP [<ip>] for LAN [<network>]",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [{"code": "NW00000020", "path": "network.fixedIp.0.lanIp"}],
+          "warning": []
+        }
+      },
+      "source": "recorded 2026-12-29"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "address conflict between two VLANs",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [{"code": "AL00000006", "path": "segment.0.network.1.cidrIp", "message": "There is an address conflict between two VLANs"}],
+          "warning": []
+        }
+      },
+      "source": "code and path recorded 2026-12-29; the message is shortened"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
       "condition": "edge routed port inherited as STATIC without an address",
       "answer": {
         "code": -32003,

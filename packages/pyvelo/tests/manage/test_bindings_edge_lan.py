@@ -131,10 +131,7 @@ def test_edge_row_differing_from_the_profile_holds_vlans() -> None:
         corp["dhcp"]["leaseTimeSeconds"] = 3600
 
     assert held_vlans(corp_lease) == {
-        ("vlans",): (
-            "VLAN 10 'corp': the row differs from the profile's;"
-            " the next profile write will rewrite it"
-        )
+        ("vlans",): ("VLAN 10 'corp': the row differs from the profile's")
     }
 
 
@@ -143,10 +140,7 @@ def test_edge_row_with_another_shared_address_holds_vlans() -> None:
         row(data["lan"]["networks"], "vlanId", 30)["cidrIp"] = "172.16.99.1"
 
     assert held_vlans(voice_address) == {
-        ("vlans",): (
-            "VLAN 30 'voice': the row differs from the profile's;"
-            " the next profile write will rewrite it"
-        )
+        ("vlans",): ("VLAN 30 'voice': the row differs from the profile's")
     }
 
 
