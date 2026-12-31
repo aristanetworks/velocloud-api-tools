@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Final, NamedTuple
 
 import pytest
-from execute_helpers import run, u1_applied, writes
+from execute_helpers import run, writes
 from fake_vco import UPDATE, FakeVco, rpc, snapshot_of
 from fake_vco_seed import Row
 from pyvelo.core.json import Json
@@ -11,13 +11,14 @@ from pyvelo.manage.bindings.desired import Desired
 from pyvelo.manage.bindings.module_writes import module_payload, put_source
 from pyvelo.manage.flatten import FieldPath, Flat, Leaves, parse_path, under
 from pyvelo.manage.load import Documents, load_documents
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.overlay import resource_of
 from pyvelo.manage.profile_effects import (
-    Settled,
+    NOTHING_LANDED,
     edge_after,
     effect_on,
-    settle,
-    settled,
+    landing,
+    record_landing,
 )
 from pyvelo.manage.read import Observation, Seen, observed_flat, read_snapshot
 from pyvelo.manage.state import Building, Sending, State
@@ -29,13 +30,14 @@ from schedule_edits import (
     remove_guest_vlan,
     trade_vlans,
 )
-from schedule_helpers import SPOKE, SPOKE_2, copy_hub_and_spokes, edit, load
+from schedule_helpers import SPOKE, SPOKE_2, edit, load
 from state_helpers import owned
 from vlan_override_helpers import (
     GUEST,
     SPOKE_2_FILE,
     add_branch_segment,
     append,
+    applied,
     spoke_2_vlan,
 )
 
@@ -65,6 +67,7 @@ def profile(
         if shared
         else {"mode": "per_edge", "prefix_length": 24},
         dhcp={"mode": "server"},
+        advertise=False,
     )
 
 
@@ -182,6 +185,26 @@ BOTH: Final = replaced(OWN, ON_30)
 ON_20, ON_BOTH, NO_PATHS = frozenset(OWN), BOTH.fields, frozenset[FieldPath]()
 
 
+P: Final = ResourceKey("Profile", "p")
+AS_WRITTEN: Final = profile(30, "voice")
+
+
+def on_a_profile(leaves: Leaves, *held: FieldPath) -> Seen:
+    named: Leaves = {("kind",): "Profile", ("name",): P.name}
+    value = resource_of("Profile", {**named, **leaves})
+    return {P: Observation(value, dict.fromkeys(held, ""))}
+
+
+WRITTEN: Final = on_a_profile(AS_WRITTEN)
+ENTRY: Final = Building(
+    {
+        ("profile",): P.name,
+        **under(observed_flat(WRITTEN[P]).leaves, [("vlans",)]),
+    },
+    BOTH,
+)
+
+
 @pytest.mark.parametrize(
     ("edge", "landed", "unknown"),
     [
@@ -202,23 +225,57 @@ ON_20, ON_BOTH, NO_PATHS = frozenset(OWN), BOTH.fields, frozenset[FieldPath]()
         pytest.param(on_an_edge(NONE, ()), NO_PATHS, ON_BOTH, id="edge held"),
     ],
 )
-def test_an_effect_is_settled_by_whole_vlans(
+def test_an_effect_lands_by_whole_vlans(
     edge: Observation, landed: frozenset[FieldPath], unknown: frozenset[FieldPath]
 ) -> None:
-    assert settled(BOTH, edge) == (landed, unknown)
+    assert landing(ENTRY, edge, WRITTEN) == (landed, unknown)
+
+
+@pytest.mark.parametrize(
+    ("seen", "landed", "unknown"),
+    [
+        pytest.param({}, NO_PATHS, NO_PATHS, id="gone"),
+        pytest.param(
+            on_a_profile(
+                {**profile(), **profile(30, "voice", shared="172.16.30.1/24")}
+            ),
+            NO_PATHS,
+            NO_PATHS,
+            id="not written",
+        ),
+        pytest.param(
+            on_a_profile({**profile(), **AS_WRITTEN}),
+            frozenset(ON_30),
+            NO_PATHS,
+            id="one not removed",
+        ),
+        pytest.param(
+            on_a_profile({**AS_WRITTEN, parse_path("vlans.30.name"): "phones"}),
+            ON_20,
+            NO_PATHS,
+            id="one changed since",
+        ),
+        pytest.param(
+            on_a_profile(AS_WRITTEN, ("vlans",)), NO_PATHS, ON_BOTH, id="held"
+        ),
+    ],
+)
+def test_an_effect_landed_only_if_the_profile_is_as_written(
+    seen: Seen, landed: frozenset[FieldPath], unknown: frozenset[FieldPath]
+) -> None:
+    assert landing(ENTRY, on_an_edge(ON_30), seen) == (landed, unknown)
 
 
 def test_a_vlan_that_landed_is_recorded_as_one_that_is_held_stays() -> None:
     recorded = Flat(OWN, frozenset())
-    entry = Building({("profile",): "p"}, BOTH)
     ids = {SPOKE_2: 1}
-    state = State(None, ids, frozenset(), {SPOKE_2: recorded}, {SPOKE_2: entry})
+    state = State(None, ids, frozenset(), {SPOKE_2: recorded}, {SPOKE_2: ENTRY})
     store = Store(owned(state))
-    held = settled(BOTH, on_an_edge(ON_30, ("vlans", "20")))
-    flat = settle(store, SPOKE_2, recorded, entry, held)
+    held = landing(ENTRY, on_an_edge(ON_30, ("vlans", "20")), WRITTEN)
+    flat = record_landing(store, SPOKE_2, recorded, ENTRY, held)
     assert flat.leaves == {**OWN, **ON_30} == store.state.previous[SPOKE_2].leaves
-    assert store.building(SPOKE_2) == Building(entry.reading, replaced(OWN, NONE))
-    _ = settle(store, SPOKE_2, flat, entry, Settled(NO_PATHS, NO_PATHS))
+    assert store.building(SPOKE_2) == Building(ENTRY.reading, replaced(OWN, NONE))
+    _ = record_landing(store, SPOKE_2, flat, ENTRY, NOTHING_LANDED)
     assert store.building(SPOKE_2) is None
 
 
@@ -327,14 +384,6 @@ async def profile_written(fake: FakeVco, files: Path, change: Edit) -> Effect:
     update = {"data": data, "refs": refs}
     assert "result" in rpc(fake, UPDATE, {"id": module, "_update": update})
     return effect(read_snapshot(snapshot), await seen_in(fake, docs))
-
-
-async def applied(root: Path, edge: Edit) -> tuple[FakeVco, Path, Path]:
-    fake, state = await u1_applied(root)
-    files = copy_hub_and_spokes(root)
-    edge(files)
-    assert (await run(fake, load(files), state)).ok
-    return fake, state, files
 
 
 @pytest.mark.parametrize(

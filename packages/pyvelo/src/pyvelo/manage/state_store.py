@@ -141,7 +141,7 @@ class Store:
     ) -> None:
         """Replace *key*'s values, which finishes its create and ends its building.
 
-        *rest* is the part of its building that is still to settle, which is kept.
+        *rest* is the part of its building that is still to record, which is kept.
         """
         self._change(lambda state: _recorded(state, key, flat, rest))
 

@@ -1,8 +1,9 @@
 """What a write of a profile's device settings does to its edges' VLANs.
 
 effect = the paths of an edge's VLANs that the write changes, and their new values;
-entry = an edge's building file with an effect, kept until each VLAN is settled:
-    recorded as landed, or dropped.
+entry = an edge's building file with an effect, kept until each VLAN is recorded as
+    landed or dropped; its reading is the profile's name, and the profile's VLANs with
+    those IDs as the write leaves them (none for a removed one).
 """
 
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -41,7 +42,7 @@ from pyvelo.manage.read import (
     read_resource,
 )
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.manage.state import Building, Sending, State, taken_at
+from pyvelo.manage.state import Building, Sending, taken_at
 from pyvelo.manage.state_store import Store
 
 _PROFILE: Final[FieldPath] = ("profile",)
@@ -137,61 +138,44 @@ def _part(effect: Sending, fields: frozenset[FieldPath]) -> Sending:
     return Sending(fields, {p: v for p, v in effect.leaves.items() if p in fields})
 
 
-class Settled(NamedTuple):
-    """An effect sorted by VLAN: what the edge shows, and what cannot be told yet."""
+class Landing(NamedTuple):
+    """An effect sorted by VLAN: what landed, and what cannot be told yet."""
 
     landed: frozenset[FieldPath]
     unknown: frozenset[FieldPath]
 
 
-type Proof = Callable[[str], bool | None]
-"""Whether the profile's VLAN with an ID was written; None when that is unknown."""
+NOTHING_LANDED: Final = Landing(frozenset(), frozenset())
 
 
-def settled(
-    effect: Sending, edge: Observation, written: Proof = lambda _: True
-) -> Settled:
-    """What the reading *edge* shows of *effect* in the VLANs that were *written*.
+def landing(entry: Building, edge: Observation, seen: Seen) -> Landing:
+    """What the reading *edge* shows of the effect in *entry*.
 
+    The proof is the profile that *entry* names: *seen* must show its VLAN as the write
+    left it. The edge alone is none, since a person can make the same change to it.
     A VLAN counts whole or not at all: part of one is no valid value to record.
     """
-    now = observed_flat(edge).leaves
+    effect = entry.sending
+    profile = seen.get(ResourceKey("Profile", str(entry.reading.get(_PROFILE))))
+    if effect is None or profile is None:
+        return NOTHING_LANDED
+    now, on = observed_flat(edge).leaves, observed_flat(profile).leaves
     landed, unknown = set[FieldPath](), set[FieldPath]()
     for vlan_id, paths in _by_vlan(effect.fields).items():
-        proof = written(vlan_id)
-        if proof is None or _is_held(vlan_id, edge.held):
-            unknown |= paths
-        elif proof and all(same_at(p, now, effect.leaves) for p in paths):
-            landed |= paths
-    return Settled(frozenset(landed), frozenset(unknown))
-
-
-def settled_since(
-    entry: Building, effect: Sending, seen: Seen, state: State, edge: Observation
-) -> Settled:
-    """What landed of *effect*, which a run before this one stored in *entry*.
-
-    The proof is the profile that *entry* names: its VLAN is no longer as *state* has
-    it. The edge alone is none, since a person can make the same change to it.
-    """
-    on = ResourceKey("Profile", str(entry.reading.get(_PROFILE)))
-    profile, recorded = seen.get(on), state.previous.get(on)
-    if profile is None or recorded is None:
-        return Settled(frozenset(), frozenset())
-    now = observed_flat(profile).leaves
-
-    def written(vlan_id: str) -> bool | None:
         at = (*VLANS_FIELD, vlan_id)
-        if any(overlaps(at, path) for path in profile.held):
-            return None
-        paths = under(now, (at,)).keys() | under(recorded.leaves, (at,)).keys()
-        return any(not same_at(path, now, recorded.leaves) for path in paths)
+        if _is_held(vlan_id, edge.held) or any(overlaps(at, p) for p in profile.held):
+            unknown |= paths
+            continue
+        written = under(entry.reading, (at,))
+        if all(
+            same_at(p, on, written) for p in written.keys() | under(on, (at,)).keys()
+        ) and all(same_at(p, now, effect.leaves) for p in paths):
+            landed |= paths
+    return Landing(frozenset(landed), frozenset(unknown))
 
-    return settled(effect, edge, written)
 
-
-def settle(
-    store: Store, key: ResourceKey, stored: Flat, entry: Building, found: Settled
+def record_landing(
+    store: Store, key: ResourceKey, stored: Flat, entry: Building, found: Landing
 ) -> Flat:
     """Record what landed of *entry*, and keep of it only what is unknown."""
     effect = entry.sending
@@ -217,18 +201,21 @@ class EdgeEffect(NamedTuple):
     """The edge's entry before it, of an earlier write that is not settled yet."""
 
 
-def _with_earlier(effect: Sending | None, earlier: Building | None) -> Sending | None:
-    """*effect* with the VLANs of *earlier* that it does not have."""
-    if earlier is None or (before := earlier.sending) is None:
-        return effect
-    if effect is None:
-        return before
+def _with_earlier(entry: Building | None, earlier: Building | None) -> Building | None:
+    """*entry* with the VLANs of *earlier* that it does not have."""
+    if entry is None or earlier is None:
+        return entry or earlier
+    effect, before = entry.sending, earlier.sending
+    if effect is None or before is None:
+        return entry
     has = _by_vlan(effect.fields)
-    kept = [
-        p for v, paths in _by_vlan(before.fields).items() if v not in has for p in paths
-    ]
-    more = _part(before, frozenset(kept))
-    return Sending(effect.fields | more.fields, {**more.leaves, **effect.leaves})
+    kept = {v: paths for v, paths in _by_vlan(before.fields).items() if v not in has}
+    more = _part(before, frozenset().union(*kept.values()))
+    written = under(earlier.reading, [(*VLANS_FIELD, vlan_id) for vlan_id in kept])
+    return Building(
+        {**entry.reading, **written},
+        Sending(effect.fields | more.fields, {**more.leaves, **effect.leaves}),
+    )
 
 
 def effects_of_write(
@@ -241,8 +228,8 @@ def effects_of_write(
     """What writing *value* does to each *recorded* edge that it changes.
 
     *snapshot* is what the VCO holds before the write, which also gives the edges that
-    are on the profile then. *earlier* gives an edge's entry of an earlier write: its
-    VLANs are settled with this one.
+    are on the profile then. *earlier* gives an edge's entry of an earlier write,
+    which goes on in the new one.
     """
     names = Names.of(snapshot)
     read = read_resource(snapshot, profile, names)
@@ -261,11 +248,13 @@ def effects_of_write(
             continue
         edge = read_edge(wire, names)
         leaves = observed_flat(edge).leaves
-        old = earlier(key)
-        effect = _with_earlier(
-            effect_on(leaves, recorded[key].leaves, before, after, held=edge.held), old
-        )
+        effect = effect_on(leaves, recorded[key].leaves, before, after, held=edge.held)
+        new = None
         if effect is not None:
-            reading = {**leaves, _PROFILE: profile.name}
-            found[key] = EdgeEffect(Building(reading, effect), old)
+            changed = [(*VLANS_FIELD, vlan_id) for vlan_id in _by_vlan(effect.fields)]
+            written = under(after, changed)
+            new = Building({_PROFILE: profile.name, **written}, effect)
+        old = earlier(key)
+        if (entry := _with_earlier(new, old)) is not None:
+            found[key] = EdgeEffect(entry, old)
     return found

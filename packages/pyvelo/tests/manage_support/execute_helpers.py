@@ -218,7 +218,6 @@ def others(fake: FakeVco, docs: Documents) -> dict[str, Json]:
 
 
 def settings_of(fake: FakeVco) -> dict[str, Json]:
-    """Every profile's and edge's stored modules, without IDs and versions."""
     store = fake.store
     modules: dict[int, dict[str, Json]] = {}
     for row in store.rows.values():
@@ -242,7 +241,6 @@ def settings_of(fake: FakeVco) -> dict[str, Json]:
 async def finished_after_each_stop(
     start: tuple[FakeVco, Path], files: Path, *, only: str | None = None
 ) -> None:
-    """A run stopped after any write, or unanswered, is finished by the next run."""
     docs, saved, (_, state) = load(files), pickle.dumps(start[0]), start
 
     def fresh(name: str) -> tuple[FakeVco, Path]:

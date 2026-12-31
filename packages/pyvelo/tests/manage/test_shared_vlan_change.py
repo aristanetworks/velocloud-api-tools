@@ -1,9 +1,13 @@
 import pickle
-from collections.abc import Callable
+import shutil
+from collections.abc import Callable, Iterator
+from functools import partial
+from itertools import count
 from pathlib import Path
 from typing import Final
 
 import pytest
+import vlan_override_helpers
 from execute_helpers import (
     configuration_named,
     converged,
@@ -16,6 +20,8 @@ from execute_helpers import (
 )
 from fake_vco import UPDATE, FakeVco, held
 from fake_vco_behaviours import Row
+from pyvelo.manage import state_files
+from pyvelo.manage.durable_folders import write_file
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan_run import Planned, plan_unwritten
 from pyvelo.manage.run_report import render_report
@@ -76,12 +82,8 @@ def shown(row: Row) -> list[object]:
 
 
 async def applied(root: Path, *fixed_on: int) -> tuple[FakeVco, Path, Path]:
-    fake, state = await u1_applied(root)
-    files = copy_hub_and_spokes(root)
-    for octet in fixed_on:
-        give_fixed_ip(files, octet)
-    assert (await run(fake, load(files), state)).ok
-    return fake, state, files
+    given = (partial(give_fixed_ip, octet=octet) for octet in fixed_on)
+    return await vlan_override_helpers.applied(root, *given)
 
 
 @pytest.mark.parametrize("with_fixed", [False, True])
@@ -207,11 +209,22 @@ async def test_an_edge_changed_by_hand_after_a_lost_answer_is_a_conflict(
     )
 
 
+def turn_advertise_on(fake: FakeVco, state: Path) -> None:
+    def change(rows: list[Row]) -> None:
+        (row,) = (r for r in rows if r["vlanId"] == 20)
+        row["advertise"] = not row["advertise"]
+
+    in_the_vco(fake, state, change)
+
+
+@pytest.mark.parametrize("profile_changed", ["", "before", "after"])
 @pytest.mark.parametrize("answered", [True, False])
 async def test_a_change_by_hand_is_not_taken_for_a_profile_write_that_never_landed(
-    tmp_path: Path, *, answered: bool
+    tmp_path: Path, *, answered: bool, profile_changed: str
 ) -> None:
     fake, state, files = await applied(tmp_path, 20)
+    if profile_changed == "before":
+        turn_advertise_on(fake, state)
     before = {f: (files / f).read_text() for f in (SPOKE_FILE, SPOKE_2_FILE)}
     edit(files, SPOKE_2_FILE, f", {fixed('10.2.20.9')}", "")
     edit(files, SPOKE_FILE, PER_EDGE, PER_EDGE.replace("server, lease: 4h", "'off'"))
@@ -223,6 +236,8 @@ async def test_a_change_by_hand_is_not_taken_for_a_profile_write_that_never_land
         await answer_lost(fake, files, state)
     assert entries(state) == (set() if answered else {SPOKE_2})
     fake = pickle.loads(unwritten)
+    if profile_changed == "after":
+        turn_advertise_on(fake, state)
     spoke_2_vlan(fake, state, 20)["fixedIp"] = []
     for file, text in before.items():
         _ = (files / file).write_text(text)
@@ -259,7 +274,7 @@ async def test_edges_changed_by_a_skipped_profile_write_are_finished(
     await finished(fake, files, state)
 
 
-async def test_a_refused_profile_write_leaves_what_an_earlier_one_did_to_settle(
+async def test_a_refused_profile_write_leaves_what_an_earlier_one_did_to_record(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await skipped_trade(tmp_path)
@@ -271,25 +286,58 @@ async def test_a_refused_profile_write_leaves_what_an_earlier_one_did_to_settle(
     await finished(fake, files, state)
 
 
-@pytest.mark.parametrize("unread", [SPOKE_2, SPOKE])
+@pytest.mark.parametrize(
+    ("unread", "limit"), [(SPOKE_2, 0), (SPOKE_2, None), (SPOKE, 0)]
+)
 async def test_an_edge_waits_for_a_reading_after_a_lost_answer(
-    tmp_path: Path, unread: ResourceKey
+    tmp_path: Path, unread: ResourceKey, limit: int | None
 ) -> None:
     fake, state, files = await lost_trade(tmp_path)
     if unread == SPOKE_2:
         row = spoke_2_vlan(fake, state, 30)
-        changed: Row = {"segmentId": 77}
     else:
         profile = device_settings_row(fake, configuration_named(fake, SPOKE.name))
         row = profile["data"]["lan"]["networks"][0]
-        changed = {"segmentId": 77}
-    was = {name: row[name] for name in changed}
-    row.update(changed)
-    _ = await run(fake, load(files), state, limit=0)
-    kept = entries(state)
-    assert SPOKE_2 in kept
-    row.update(was)
+    was = row["segmentId"]
+    row["segmentId"] = 77
+    _ = await run(fake, load(files), state, limit=limit)
+    assert SPOKE_2 in entries(state)
+    row["segmentId"] = was
     await finished(fake, files, state)
+
+
+class Killed(BaseException):
+    pass
+
+
+async def test_a_run_killed_at_any_saved_file_is_finished_by_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, state, files = await applied(tmp_path, 20)
+    trade_guest_and_voice(files)
+    saved, save = pickle.dumps(fake), write_file
+    for before in count():
+        fake = pickle.loads(saved)
+        root = shutil.copytree(state, tmp_path / f"state-{before}")
+        left = iter(range(before))
+
+        def save_or_die(path: Path, text: str, left: Iterator[int] = left) -> None:
+            if next(left, None) is None:
+                raise Killed
+            save(path, text)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(state_files, "write_file", save_or_die)
+            try:
+                _ = await run(fake, load(files), root)
+            except Killed:
+                killed = True
+            else:
+                killed = False
+        await finished(fake, files, root)
+        if not killed:
+            assert before > len(SPOKE_EDGE_FILES)
+            return
 
 
 @pytest.mark.parametrize("stale", [False, True])

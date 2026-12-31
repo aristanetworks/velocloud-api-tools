@@ -103,9 +103,20 @@ def stated(folder: Path, *, remove: str = "", add: str = "") -> Documents:
     return load(folder)
 
 
-def append(folder: Path, text: str) -> None:
-    with (folder / SPOKE_2_FILE).open("a") as file:
+def append(folder: Path, text: str, *, to: PurePosixPath = SPOKE_2_FILE) -> None:
+    with (folder / to).open("a") as file:
         _ = file.write(text)
+
+
+async def applied(
+    root: Path, *changes: Callable[[Path], None]
+) -> tuple[FakeVco, Path, Path]:
+    fake, state = await u1_applied(root)
+    files = copy_hub_and_spokes(root)
+    for change in changes:
+        change(files)
+    assert (await run(fake, load(files), state)).ok
+    return fake, state, files
 
 
 def ui_add_edge_only(

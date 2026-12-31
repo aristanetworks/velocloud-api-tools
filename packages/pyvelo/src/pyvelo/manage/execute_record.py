@@ -26,7 +26,12 @@ from pyvelo.manage.lifecycle import LifecycleError, possible
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.operations import is_create, is_delete, is_rename
 from pyvelo.manage.plan import resource_order
-from pyvelo.manage.profile_effects import EdgeEffect, effects_of_write, settle, settled
+from pyvelo.manage.profile_effects import (
+    EdgeEffect,
+    effects_of_write,
+    landing,
+    record_landing,
+)
 from pyvelo.manage.read import Observation, Seen, building_of, observed_flat
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import Building, has_line, state_after, taken_at, with_changes
@@ -79,7 +84,7 @@ def _drop(key: ResourceKey, context: Context, store: Store) -> None:
 
 
 def _record(key: ResourceKey, flat: Flat, context: Context, store: Store) -> None:
-    store.record(key, flat, rest=_unsettled(key, context, store))
+    store.record(key, flat, rest=_waiting(key, context, store))
     context.previous[key] = flat
 
 
@@ -200,8 +205,8 @@ def _stored_as(key: ResourceKey, context: Context) -> ResourceKey:
     return key if renaming is None else renaming.old
 
 
-def _unsettled(key: ResourceKey, context: Context, store: Store) -> Building | None:
-    """What an edge on record still has to settle of a write of its profile."""
+def _waiting(key: ResourceKey, context: Context, store: Store) -> Building | None:
+    """What an edge on record still has to record of a write of its profile."""
     if key.kind != "Edge" or key not in context.previous:
         return None
     return store.building(_stored_as(key, context))
@@ -222,7 +227,7 @@ def store_profile_effects(
         value,
         fetched,
         context.previous,
-        lambda edge: _unsettled(edge, context, store),
+        lambda edge: _waiting(edge, context, store),
     )
     for key, effect in effects.items():
         store.write_building(_stored_as(key, context), effect.entry)
@@ -250,15 +255,15 @@ def record_profile_effects(
     """Record what a verified profile's write did to its edges, as *after* shows it."""
     for key, (entry, _) in effects.items():
         stored_as, found = _stored_as(key, context), after.get(key)
-        if found is None or entry.sending is None:
+        if found is None:
             store.drop_building(stored_as)
             continue
-        context.previous[key] = settle(
+        context.previous[key] = record_landing(
             store,
             stored_as,
             context.previous[key],
             entry,
-            settled(entry.sending, found),
+            landing(entry, found, after),
         )
 
 
@@ -289,7 +294,7 @@ def record_effects(
             continue
         flat = taken_at(previous, now, changed)
         context.previous[key] = flat
-        rest = _unsettled(key, context, store)
+        rest = _waiting(key, context, store)
         store.record(_stored_as(key, context), flat, rest=rest)
 
 

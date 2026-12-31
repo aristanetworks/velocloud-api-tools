@@ -1,9 +1,9 @@
 from collections.abc import Awaitable, Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
-from execute_helpers import finished_after_each_stop, run, u1_applied
+from execute_helpers import finished_after_each_stop, run
 from fake_vco import FakeVco
 from held_vlan_helpers import SPOKE_3_FILE, add_spoke_3
 from schedule_edits import (
@@ -19,15 +19,17 @@ from schedule_edits import (
     take_over_guest,
     trade_guest_and_voice,
 )
-from schedule_helpers import copy_hub_and_spokes, drop, edit, load
+from schedule_helpers import drop, edit, load
 from vlan_override_helpers import (
     CAMS,
     CORP,
+    GUEST,
     NEW_VLAN,
     ON_CORP,
     ON_VOICE,
     SPOKE_2_FILE,
     append,
+    applied,
     own_port,
     stated,
     take_over,
@@ -41,18 +43,6 @@ CORP_ROW: Final = "  10: {address: 10.1.10.1/24}\n"
 CORP_OVER: Final = (
     "overrides:\n  vlans:\n    10: {address: 10.1.10.1/25, advertise: true}\n"
 )
-
-
-async def applied(
-    root: Path, *changes: Callable[[Path], None]
-) -> tuple[FakeVco, Path, Path]:
-    fake, state = await u1_applied(root)
-    files = copy_hub_and_spokes(root)
-    for change in changes:
-        change(files)
-    if changes:
-        assert (await run(fake, load(files), state)).ok
-    return fake, state, files
 
 
 def fixed_on_guest(files: Path) -> None:
@@ -118,7 +108,7 @@ async def replaced_by_a_shared_one(root: Path) -> Start:
 
 async def renamed_under_a_take_over(root: Path) -> Start:
     fake, state, files = await applied(root)
-    edit(files, SPOKE_2_FILE, "  20: {address: 10.2.20.1/24}\n", "")
+    edit(files, SPOKE_2_FILE, GUEST, "")
     take_over_guest(files)
     assert (await run(fake, load(files), state)).ok
     edit(files, SPOKE_FILE, "name: guest", "name: visitors")
@@ -140,8 +130,7 @@ def three_edges(files: Path) -> None:
 
 def one_takes_corp_over(files: Path) -> None:
     edit(files, SPOKE_EDGE_FILES[0], CORP_ROW, "")
-    with (files / SPOKE_EDGE_FILES[0]).open("a") as file:
-        _ = file.write(CORP_OVER)
+    append(files, CORP_OVER, to=PurePosixPath(SPOKE_EDGE_FILES[0]))
 
 
 async def three_edges_trade(root: Path) -> Start:
@@ -182,13 +171,13 @@ async def removed_as_the_edge_with_a_port_on_it_is_deleted(root: Path) -> Start:
     fake, state, files = await with_lab_on_no_port(root)
     add_spoke_3(files)
     edit(files, SPOKE_3_FILE, "  GE1: {}\n", "")
-    with (files / SPOKE_3_FILE).open("a") as file:
-        _ = file.write(own_port("{mode: access, vlan: 50}"))
+    port = own_port("{mode: access, vlan: 50}")
+    append(files, port, to=PurePosixPath(SPOKE_3_FILE))
     assert (await run(fake, load(files), state)).ok
     drop(files, SPOKE_3_FILE)
     edit(files, SPOKE_FILE, NEW_VLAN.format("lab"), "")
-    with (files / "target.yaml").open("a") as file:
-        _ = file.write("retire:\n  edges: [ut1-spoke-3]\n")
+    retired = "retire:\n  edges: [ut1-spoke-3]\n"
+    append(files, retired, to=PurePosixPath("target.yaml"))
     return fake, state, files
 
 
