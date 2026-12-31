@@ -53,6 +53,18 @@ class VcoHiddenSecretError(VcoError):
         )
 
 
+class NotForOneEnterpriseError(VcoError):
+    """Raised by the client of one enterprise for what is not for one enterprise."""
+
+    def __init__(self, operation: str) -> None:
+        """The error for the refused *operation*."""
+        self.operation: str = operation
+        super().__init__(
+            f"{operation} is not for one enterprise: call it on the client itself, "
+            "not on the one that for_enterprise gave"
+        )
+
+
 class StreamCursorError(VcoError):
     """Raised for a stream cursor that cannot be read, or cannot be polled on a VCO."""
 

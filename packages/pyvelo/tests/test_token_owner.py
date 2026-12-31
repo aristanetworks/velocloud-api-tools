@@ -15,7 +15,7 @@ from pyvelo.client.schemas.api_token import (
     OperatorOwner,
     TokenOwner,
 )
-from pyvelo.client.token_owner import token_owner
+from pyvelo.client.token_owner import token_details, token_owner
 from pyvelo.core.errors import VcoError
 from pyvelo.testing import make_jsonrpc_response
 
@@ -249,6 +249,28 @@ async def test_each_client_has_its_own_lookup() -> None:
     _ = await token_owner(make_client(fake, token=TOKEN))
     _ = await token_owner(make_client(fake, token=TOKEN))
     assert len(fake.calls) == 8
+
+
+async def test_two_customers_ask_for_the_token_s_owner_once() -> None:
+    fake = _ScriptedVco(_enterprise_answers())
+    row: JsonObject = {
+        **ENTERPRISE_ROW,
+        "id": 5,
+        "created": "2026-01-01T00:00:00.000Z",
+        "expiration": "2027-01-01T00:00:00.000Z",
+    }
+    fake.answers["enterprise/getApiTokens"] = [row]
+    client = make_client(fake, token=TOKEN)
+    acme, other = client.for_enterprise(7), client.for_enterprise(8)
+    owner = await token_owner(acme)
+    assert await token_owner(other) == owner
+    assert await token_owner(client) == owner
+    assert (await token_details(other)).owner == owner
+    assert fake.methods == [
+        *(f"{scope}/getApiTokens" for scope in SCOPES),
+        "enterpriseUser/getEnterpriseUser",
+    ]
+    assert not any("enterpriseId" in params for _, params in fake.calls)
 
 
 async def test_a_failed_lookup_is_not_cached() -> None:

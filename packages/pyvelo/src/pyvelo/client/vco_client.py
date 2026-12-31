@@ -17,10 +17,12 @@ from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import SecretStr
 
 from pyvelo.client.auth import clean_token
+from pyvelo.client.enterprise_client import EnterpriseClient
 from pyvelo.client.exceptions import VcoRateLimitError
 from pyvelo.client.method_classes import READ_METHODS
 from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol, group_types
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
+from pyvelo.core.identity import EnterpriseIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +119,18 @@ class VcoClient(VcoClientProtocol):
     def host(self) -> str:
         """The host name of the VCO, as given."""
         return self._vco_fqdn
+
+    def for_enterprise(self, enterprise: int | EnterpriseIdentity) -> EnterpriseClient:
+        """The client of one *enterprise*, sharing this one's connection and limits.
+
+        It sends nothing, so an enterprise that does not exist shows at the first call.
+        """
+        return EnterpriseClient(
+            self,
+            enterprise.enterprise_id
+            if isinstance(enterprise, EnterpriseIdentity)
+            else enterprise,
+        )
 
     # -- Retry / rate-limit infrastructure ----------------------------------
 

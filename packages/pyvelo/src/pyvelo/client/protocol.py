@@ -288,6 +288,11 @@ class VcoClientProtocol(Protocol):
         return self._read_only
 
     @property
+    def own_enterprise(self) -> int | None:
+        """The enterprise this client is for; None unless ``for_enterprise`` made it."""
+        return None
+
+    @property
     def vco_fingerprint(self) -> str:
         """A fingerprint of this client's VCO, as stream cursors hold it."""
         return vco_fingerprint(self._vco_fqdn)
