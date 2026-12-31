@@ -11,6 +11,7 @@ from pyvelo.client.enums.enterprise import (
     NetworkSegmentType,
     ObjectGroupType,
 )
+from pyvelo.client.exceptions import VcoNothingChangedError
 from pyvelo.client.schemas.configuration import DeleteConfiguration
 from pyvelo.client.schemas.edge import (
     CancelEdgeReactivation,
@@ -368,27 +369,24 @@ async def test_object_groups_answer_as_measured() -> None:
             "enterprise/updateObjectGroup", {"id": answer.id_, "name": "x"}
         )
     assert refused.value.code == -32603
-    _ = await client.enterprise.update_object_group.send(
+    await client.enterprise.update_object_group.send(
         UpdateObjectGroup(id_=answer.id_, description="d", data=entries)
     )
     (same,) = await client.enterprise.get_object_group_rows(
         GetObjectGroups(type_=ObjectGroupType.ADDRESS_GROUP)
     )
     assert (same["version"], same["description"]) == ("0", "d")
-    _ = await client.enterprise.update_object_group.send(
+    await client.enterprise.update_object_group.send(
         UpdateObjectGroup(id_=answer.id_, data=[])
     )
     (emptied,) = await client.enterprise.get_object_group_rows(
         GetObjectGroups(type_=ObjectGroupType.ADDRESS_GROUP)
     )
     assert (emptied["data"], emptied["version"] != "0") == ([], True)
-    gone = await client.enterprise.delete_object_group.send(
-        DeleteObjectGroup(id_=answer.id_)
-    )
-    again = await client.enterprise.delete_object_group.send(
-        DeleteObjectGroup(id_=answer.id_)
-    )
-    assert (gone.rows, again.rows) == (1, 0)
+    delete = DeleteObjectGroup(id_=answer.id_)
+    await client.enterprise.delete_object_group.send(delete)
+    with pytest.raises(VcoNothingChangedError):
+        await client.enterprise.delete_object_group.send(delete)
 
 
 async def test_a_new_segment_takes_the_first_unused_number_and_keeps_it() -> None:
@@ -469,10 +467,9 @@ async def test_a_new_profile_is_a_clone_of_the_enterprise_template() -> None:
         GetEnterpriseConfigurations()
     )
     assert {p.name for p in listed} == {"Enterprise Template", "Branch-2"}
-    gone = await client.configuration.delete_enterprise_profile.send(
+    await client.configuration.delete_enterprise_profile.send(
         DeleteConfiguration(id_=made.id_)
     )
-    assert gone.rows == 1
     assert made.id_ not in client.store.configurations
 
 

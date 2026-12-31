@@ -250,7 +250,7 @@ WRITTEN_PREFIX: Final[dict[str, Json]] = {
 async def group_stored_as(data: list[dict[str, Json]]) -> tuple[FakeVco, Snapshot]:
     fake = FakeVco("17-spoke-edges")
     number = ids_by_name("AddressGroup", await snapshot_of(fake, DOCS))[GROUP.name]
-    _ = await fake.client().enterprise.update_object_group.send(
+    await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, data=data, enterprise_id=1)
     )
     found = await snapshot_of(fake, DOCS)

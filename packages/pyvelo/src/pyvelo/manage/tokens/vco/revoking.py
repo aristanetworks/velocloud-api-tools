@@ -15,8 +15,9 @@ from pyvelo.client.exceptions import (
     is_revoke_of_ended_token,
 )
 from pyvelo.client.schemas.api_token import ApiTokenId
+from pyvelo.manage.printable import printable
 from pyvelo.manage.tokens.endings import Progress
-from pyvelo.manage.tokens.messages import VCO_FAILURES, printable, told
+from pyvelo.manage.tokens.messages import VCO_FAILURES, told
 from pyvelo.manage.tokens.saved.file import SavedToken
 from pyvelo.manage.tokens.vco.calls import CertificateCheck, Sender, signed_in
 from pyvelo.manage.tokens.vco.levels import Level, level_calls

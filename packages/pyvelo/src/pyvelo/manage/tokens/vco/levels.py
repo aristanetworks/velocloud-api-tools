@@ -37,7 +37,8 @@ from pyvelo.client.token_owner import (
     ApiTokenDetails,
 )
 from pyvelo.core import VcoModel
-from pyvelo.manage.tokens.messages import printable, told
+from pyvelo.manage.printable import printable
+from pyvelo.manage.tokens.messages import told
 from pyvelo.manage.tokens.saved.file import (
     OwnedSection,
     OwnedToken,

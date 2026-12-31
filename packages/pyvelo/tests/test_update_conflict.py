@@ -17,10 +17,13 @@ import pytest
 from manage_testing import ModuleStore
 from pydantic import MISSING
 from pyvelo.client.exceptions import (
+    NOT_CONFIRMED,
     PRECONDITION_FAILED,
     ConfigConflictError,
     VcoHttpError,
+    VcoNothingChangedError,
     VcoOperationError,
+    VcoUnconfirmedError,
     is_version_conflict,
 )
 from pyvelo.client.schemas.configuration import (
@@ -141,13 +144,49 @@ async def test_zero_rows_with_version_is_a_conflict(
     )
 
 
-async def test_zero_rows_without_version_is_not(
+@pytest.mark.parametrize("return_data", [True, False])
+@pytest.mark.parametrize(
+    ("version", "answer", "error", "told"),
+    [
+        (None, {"rows": 0}, VcoNothingChangedError, "it changed nothing"),
+        ("1700", {"error": "busy"}, VcoUnconfirmedError, "busy"),
+        ("1700", {"rows": 0, "error": "busy"}, VcoUnconfirmedError, "busy"),
+        (
+            "1700",
+            {},
+            VcoUnconfirmedError,
+            "the result is neither a module row nor a row count",
+        ),
+        ("1700", None, VcoUnconfirmedError, NOT_CONFIRMED),
+        (
+            "1700",
+            {"rows": "many"},
+            VcoUnconfirmedError,
+            "the answer to configuration/updateConfigurationModule cannot be read",
+        ),
+    ],
+    ids=["no rows", "error", "error and no rows", "no count", "null", "unreadable"],
+)
+async def test_an_answer_that_does_not_confirm_the_update_raises(  # noqa: PLR0913 (the parameters of the cases)
     mock_vco_client: MockVcoClientFactory,
+    version: str | None,
+    answer: JsonObject | None,
+    error: type[VcoUnconfirmedError],
+    told: str,
+    *,
+    return_data: bool,
 ) -> None:
-    client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=make_jsonrpc_response({"rows": 0}))
+    body = {"jsonrpc": "2.0", "id": 1, "result": answer}
+    client = await mock_vco_client(lambda _: httpx2.Response(200, json=body))
+    with pytest.raises(VcoUnconfirmedError) as exc:
+        _ = await client.configuration.update_configuration_module(
+            req(version, return_data=return_data)
+        )
+    assert type(exc.value) is error
+    assert (exc.value.operation, exc.value.error) == (
+        "update configuration module",
+        told,
     )
-    assert await client.configuration.update_configuration_module(req(None)) is None
 
 
 @pytest.mark.parametrize("version", ["1700", None])
@@ -159,33 +198,6 @@ async def test_one_row_is_a_write(
         lambda _: httpx2.Response(200, json=make_jsonrpc_response({"rows": 1}))
     )
     assert await client.configuration.update_configuration_module(req(version)) is None
-
-
-@pytest.mark.parametrize("return_data", [True, False])
-async def test_result_error_stays_an_operation_error(
-    mock_vco_client: MockVcoClientFactory, *, return_data: bool
-) -> None:
-    client = await mock_vco_client(
-        lambda _: httpx2.Response(
-            200, json=make_jsonrpc_response({"error": "validation failed"})
-        )
-    )
-    with pytest.raises(VcoOperationError):
-        _ = await client.configuration.update_configuration_module(
-            req("1700", return_data=return_data)
-        )
-
-
-async def test_result_error_with_zero_rows_is_not_a_conflict(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    client = await mock_vco_client(
-        lambda _: httpx2.Response(
-            200, json=make_jsonrpc_response({"rows": 0, "error": "validation failed"})
-        )
-    )
-    with pytest.raises(VcoOperationError):
-        _ = await client.configuration.update_configuration_module(req("1700"))
 
 
 @pytest.mark.parametrize("version", ["1700", None])
@@ -274,19 +286,6 @@ async def test_any_other_http_error_of_an_update_is_an_http_error(
         client = await mock_vco_client(lambda _, answer=answer: answer)
         with pytest.raises(VcoHttpError):
             _ = await client.configuration.update_configuration_module(req("1700"))
-
-
-@pytest.mark.parametrize("return_data", [True, False])
-async def test_a_result_that_is_neither_a_row_nor_a_count_raises(
-    mock_vco_client: MockVcoClientFactory, *, return_data: bool
-) -> None:
-    client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=make_jsonrpc_response({}))
-    )
-    with pytest.raises(VcoOperationError, match="neither"):
-        _ = await client.configuration.update_configuration_module(
-            req("1700", return_data=return_data)
-        )
 
 
 async def test_an_update_with_return_data_returns_the_row_as_stored(

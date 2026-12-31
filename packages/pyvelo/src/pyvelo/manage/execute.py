@@ -4,14 +4,19 @@ step = one scheduled call or module write; verified = re-read and found as
 written; stop = where and why a run ended before its last step.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Final, NamedTuple
 
 import httpx2
 from pydantic import ValidationError
 
-from pyvelo.client.exceptions import ConfigConflictError, VcoOperationError
+from pyvelo.client.exceptions import (
+    ConfigConflictError,
+    VcoOperationError,
+    VcoUnconfirmedError,
+)
 from pyvelo.core.errors import VcoError
 from pyvelo.manage import operations as ops
 from pyvelo.manage.bindings.calls import send, write_module
@@ -41,6 +46,7 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import is_hub_role
+from pyvelo.manage.printable import printable
 from pyvelo.manage.profile_effects import EdgeEffect
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot
@@ -118,6 +124,28 @@ def _lost(error: Exception) -> _Stopped:
     )
 
 
+@contextmanager
+def _telling(unconfirmed: VcoUnconfirmedError | None) -> Generator[None]:
+    """End the reason of a stop with the answer that did not confirm the step."""
+    try:
+        yield
+    except _Stopped as stopped:
+        if unconfirmed is None:
+            raise
+        raise _Stopped(
+            f"{stopped}; the VCO answered: {printable(unconfirmed.error)}"
+        ) from unconfirmed
+
+
+class _Answered(NamedTuple):
+    """What the VCO answered a call that was sent."""
+
+    made: int | None = None
+    """The ID of what a create made."""
+    unconfirmed: VcoUnconfirmedError | None = None
+    """Set when the answer did not confirm the call: only a re-read can tell."""
+
+
 def _changing(step: Write) -> Sending:
     """What *step* changes, and nothing it only sends again."""
     fields = frozenset(c.path for c in step.changes)
@@ -173,7 +201,7 @@ class _Run:
         ctx: Desired,
         leaves: Leaves,
         also: Sequence[GroupUpdate],
-    ) -> int | None:
+    ) -> _Answered:
         op, key, context = step.operation, step.resource, self.context
         fields = call_fields(op).union(*map(call_fields, also))
         self._before(step, Sending(fields, under(leaves, fields)))
@@ -186,6 +214,9 @@ class _Run:
                 ids=self.store.id_lines(),
                 also=also,
             )
+        except VcoUnconfirmedError as error:
+            self.sent += 1
+            return _Answered(unconfirmed=error)
         except _MAYBE_SENT as error:
             self.sent += 1
             raise _lost(error) from error
@@ -196,8 +227,7 @@ class _Run:
             if made is None:
                 raise _Stopped("the step was sent, but the VCO answered no ID")
             self.store.set_id(key, made)
-        await self._reread(sent=True)
-        return made
+        return _Answered(made)
 
     async def _call(self, step: Call, index: int) -> None:
         op, context = step.operation, self.context
@@ -219,7 +249,18 @@ class _Run:
         if is_hub_role(op) and (found := self.seen.get(step.resource)) is not None:
             sends = not op.done(found.shown)
         before = context.snapshot
-        made = await self._send(step, ctx, leaves, also) if sends else None
+        answered = _Answered()
+        if sends:
+            answered = await self._send(step, ctx, leaves, also)
+        with _telling(answered.unconfirmed):
+            if sends:
+                await self._reread(sent=True)
+            self._verify_call(step, before, answered, leaves)
+
+    def _verify_call(
+        self, step: Call, before: Snapshot, answered: _Answered, leaves: Leaves
+    ) -> None:
+        op, context = step.operation, self.context
         # The call itself changes only the refs, which show the hub and its roles.
         if is_hub_role(op) and module_changed(
             before, context.snapshot, step.resource, "deviceSettings", refs=False
@@ -228,8 +269,10 @@ class _Run:
                 f"the call was made, but {MODULE_NAMES['deviceSettings']} of"
                 f" {step.resource.label} changed outside the run meanwhile"
             )
+        if answered.unconfirmed is not None and op.verified_by == "unread":
+            raise _Stopped("no reading shows whether the call took effect")
         if problems := call_problems(
-            op, context.snapshot, made, seen=self.seen, desired=leaves
+            op, context.snapshot, answered.made, seen=self.seen, desired=leaves
         ):
             raise _Stopped("; ".join(problems))
 
@@ -293,6 +336,7 @@ class _Run:
     async def _write(self, step: Write, index: int) -> None:
         key = step.resource
         built, fetched = await self._built(step, index)
+        unconfirmed: VcoUnconfirmedError | None = None
         if built.changes:
             swaps = step.swap is not None and key in self.context.previous
             self._before(step, _changing(step) if swaps else built.sending)
@@ -310,14 +354,28 @@ class _Run:
                 )
             except ConfigConflictError as error:
                 raise await self._conflict(step, built, fetched, error) from error
+            except VcoUnconfirmedError as error:
+                unconfirmed = error
             except _MAYBE_SENT as error:
                 self.sent += 1
                 raise _lost(error) from error
             except _FAILED as error:
                 raise _Stopped(f"the call failed: {error}; nothing sent") from error
             self.sent += 1
-        await self._reread(sent=bool(built.changes))
-        self._outside_a_swap(step, fetched, index)
+        with _telling(unconfirmed):
+            await self._reread(sent=bool(built.changes))
+            self._outside_a_swap(step, fetched, index)
+            self._verify_write(step, built)
+            # The checked values do not show all of a write, such as a fill it adds.
+            if unconfirmed is not None and not module_changed(
+                fetched, self.context.snapshot, key, step.source
+            ):
+                raise _Stopped(
+                    f"the re-read does not show that {module_label(step)} changed"
+                )
+
+    def _verify_write(self, step: Write, built: ModuleWrite) -> None:
+        key = step.resource
         if not removal_kept(step, built, self.context.snapshot):
             raise _Stopped(f"{module_label(step)} reads differently after the write")
         if built.value is None:

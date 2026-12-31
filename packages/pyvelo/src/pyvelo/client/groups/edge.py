@@ -13,6 +13,7 @@ from pyvelo.client.endpoints import (
     HandledCall,
     ListCall,
     RootCall,
+    WriteCall,
 )
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.edge import (
@@ -26,7 +27,6 @@ from pyvelo.client.schemas.edge import (
     DisableEdgeHub,
     DisableEdgeToEdgeBridge,
     EdgeCertificate,
-    EdgeConfigurationSet,
     EdgeGatewayAssignmentResult,
     EdgeSdwanPeerEntry,
     EnableEdgeBackHaul,
@@ -84,12 +84,10 @@ class EdgeGroup(Group):
     )
     """Provision a new edge and return its ID and activation key."""
 
-    delete_edge = HandledCall(
+    delete_edge = WriteCall(
         method="edge/deleteEdge",
         request=DeleteEdge,
         attributes=OperationAttributes(kind="inventory", effect="delete"),
-        result=RowsModifiedConfirmation,
-        handle=_confirmation("delete edge"),
     )
     """Delete an edge from the enterprise."""
 
@@ -101,11 +99,10 @@ class EdgeGroup(Group):
     )
     """Read the Edge's own configuration and its profile's, with their modules."""
 
-    update_edge_attributes = Call(
+    update_edge_attributes = WriteCall(
         method="edge/updateEdgeAttributes",
         request=UpdateEdgeAttributes,
         attributes=OperationAttributes(kind="inventory", effect="update"),
-        result=RowsModifiedConfirmation,
     )
     """Change an edge's own attributes, such as its name."""
 
@@ -142,11 +139,10 @@ class EdgeGroup(Group):
     The VCO checks no state: it replaces the key of an activated edge too.
     """
 
-    set_edge_enterprise_configuration = Call(
+    set_edge_enterprise_configuration = WriteCall(
         method="edge/setEdgeEnterpriseConfiguration",
         request=SetEdgeEnterpriseConfiguration,
         attributes=OperationAttributes(kind="configuration", effect="update"),
-        result=EdgeConfigurationSet,
     )
     """Move an edge to another profile."""
 
@@ -238,11 +234,10 @@ class EdgeGroup(Group):
     )
     """Check whether the Edge protects local credentials with secure device secrets."""
 
-    set_secure_device_secrets_option = Call(
+    set_secure_device_secrets_option = WriteCall(
         method="edge/setSecureDeviceSecretsOption",
         request=SetSecureDeviceSecretsOption,
         attributes=OperationAttributes(kind="configuration", effect="update"),
-        result=SecureDeviceSecretsOptionResult,
     )
     """Turn the secure device secrets option on or off for an edge."""
 
@@ -282,18 +277,16 @@ class EdgeGroup(Group):
     )
     """Designate an edge hub for backhaul on a profile segment."""
 
-    disable_edge_hub = HandledCall(
+    disable_edge_hub = WriteCall(
         method="edge/disableEdgeForEdgeHub",
         request=DisableEdgeHub,
         attributes=OperationAttributes(kind="configuration", effect="update"),
-        result=RowsModifiedConfirmation,
-        handle=_confirmation("disable edge hub"),
-        empty=RowsModifiedConfirmation,
+        count_known=False,
+        null_is_done=True,
     )
     """Remove VPN hub designation from an edge on a profile segment.
 
-    An Edge that is not a hub there is answered with ``null``; that is
-    returned as ``None`` too.
+    An Edge that is not a hub there is answered with ``null``, which is no failure.
     """
 
     disable_edge_to_edge_bridge = Call(

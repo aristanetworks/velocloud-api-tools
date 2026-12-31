@@ -372,19 +372,17 @@ class EnterpriseGroup(Group):
 
     An object group is an address group or a port group."""
 
-    update_object_group = Call(
+    update_object_group = WriteCall(
         method="enterprise/updateObjectGroup",
         request=UpdateObjectGroup,
         attributes=OperationAttributes(kind="configuration", effect="update"),
-        result=RowsModifiedConfirmation,
     )
     """Update an existing object group's name, description, or data entries."""
 
-    delete_object_group = Call(
+    delete_object_group = WriteCall(
         method="enterprise/deleteObjectGroup",
         request=DeleteObjectGroup,
         attributes=OperationAttributes(kind="configuration", effect="delete"),
-        result=RowsModifiedConfirmation,
     )
     """Delete an object group.
 

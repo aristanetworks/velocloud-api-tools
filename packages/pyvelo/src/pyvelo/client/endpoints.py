@@ -10,7 +10,15 @@ never the client's portal methods.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Generator,
+    Iterable,
+    Mapping,
+    Sequence,
+)
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Final, Never, Self, TypeIs, cast, overload, override
 from uuid import UUID
@@ -369,6 +377,37 @@ class RowsModified(VcoModel):
     rows: int | None = None
 
 
+def confirm_rows(
+    operation: str, answer: RowsModified, *, uncounted: str = NOT_CONFIRMED
+) -> None:
+    """Raise ``VcoUnconfirmedError`` unless *answer* counts a row and has no error.
+
+    *uncounted* says what is wrong with an answer that has no count.
+    """
+    if answer.error:
+        raise VcoUnconfirmedError(operation, answer.error)
+    if answer.rows is None:
+        raise VcoUnconfirmedError(operation, uncounted)
+    if answer.rows < 1:
+        raise VcoNothingChangedError(operation, "it changed nothing")
+
+
+@contextmanager
+def reading_answer(operation: str, method: str) -> Generator[None]:
+    """Turn a null or unreadable answer to a write into ``VcoUnconfirmedError``.
+
+    Build the request outside: its own ``ValidationError`` is not about the answer.
+    """
+    try:
+        yield
+    except VcoEmptyResultError as error:
+        raise VcoUnconfirmedError(operation, NOT_CONFIRMED) from error
+    except ValidationError as error:
+        raise VcoUnconfirmedError(
+            operation, f"the answer to {method} cannot be read"
+        ) from error
+
+
 @dataclass(frozen=True, kw_only=True)
 class WriteCall[**P, Req: VcoModel](_Portal[P, Req, "_BoundWriteCall[P, Req]"]):
     """A write that returns nothing and raises unless the VCO confirms it."""
@@ -394,38 +433,21 @@ class WriteCall[**P, Req: VcoModel](_Portal[P, Req, "_BoundWriteCall[P, Req]"]):
 
     def confirm(self, answer: RowsModified) -> None:
         """Raise ``VcoUnconfirmedError`` unless *answer* says the write was done."""
-        if answer.error:
-            raise self._unconfirmed(answer.error)
-        if not self.count_known:
-            return
-        if answer.rows is None:
-            raise self._unconfirmed(NOT_CONFIRMED)
-        if answer.rows < 1:
-            raise VcoNothingChangedError(self._operation, "it changed nothing")
+        if self.count_known or answer.error:
+            confirm_rows(self._operation, answer)
 
     async def sent(self, group: Group, request: Req) -> None:
         """Send *request* and raise unless the VCO confirms it."""
-        # Prepared outside the try: its own ValidationError is not about the answer.
         prepared = self.prepared(group, request)
-        try:
+        with reading_answer(self._operation, self.method):
             answer = await self._answer(
                 group.client,
                 prepared,
                 RowsModified,
                 empty=(lambda: None) if self.null_is_done else None,
             )
-        except VcoEmptyResultError as error:
-            raise self._unconfirmed(NOT_CONFIRMED) from error
-        except ValidationError as error:
-            raise self._unconfirmed(
-                f"the answer to {self.method} cannot be read"
-            ) from error
         if answer is not None:
             self.confirm(answer)
-
-    def _unconfirmed(self, error: str) -> VcoUnconfirmedError:
-        """The error for this write, with *error* saying what was wrong."""
-        return VcoUnconfirmedError(self._operation, error)
 
     @property
     def _operation(self) -> str:

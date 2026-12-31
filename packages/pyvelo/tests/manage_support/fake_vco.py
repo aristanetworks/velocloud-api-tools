@@ -90,6 +90,7 @@ class FakeVco:
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
         self._unchanged: set[str] = set()
+        self._answers: dict[str, Json] = {}
         self.encrypts_secrets = False
         self._before: dict[str, Callable[[], None]] = {}
         self._edits: dict[str, tuple[str, Callable[[Row], None]]] = {}
@@ -122,6 +123,9 @@ class FakeVco:
         self, method: str, name: str, edit: Callable[[Row], None]
     ) -> None:
         self._edits[method] = (name, edit)
+
+    def answer_next(self, method: str, result: Json) -> None:
+        self._answers[method] = result
 
     def leave_unchanged(self, method: str) -> None:
         self._unchanged.add(method)
@@ -158,6 +162,9 @@ class FakeVco:
             answered = self._serve(request, method, params)
         if (named := self._edits.pop(method, None)) is not None:
             answered = _edited(answered, *named)
+        if method in self._answers:
+            result = self._answers.pop(method)
+            answered = httpx2.Response(200, json=make_jsonrpc_response(result))
         if number in self._lose.get(method, ()):
             raise httpx2.ReadTimeout("the answer was lost", request=request)
         return answered

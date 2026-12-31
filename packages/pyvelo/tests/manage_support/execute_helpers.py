@@ -374,7 +374,7 @@ async def group_row(fake: FakeVco, name: str) -> tuple[int, list[dict[str, Json]
 
 async def rename_group(fake: FakeVco, new: str) -> None:
     number, data = await group_row(fake, GROUP.name)
-    _ = await fake.client().enterprise.update_object_group.send(
+    await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=new, data=data, enterprise_id=1)
     )
 
@@ -382,7 +382,7 @@ async def rename_group(fake: FakeVco, new: str) -> None:
 async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
     number, data = await group_row(fake, GROUP.name)
     edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
-    _ = await fake.client().enterprise.update_object_group.send(
+    await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=name, data=edited, enterprise_id=1)
     )
 

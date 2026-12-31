@@ -13,11 +13,11 @@ from pydantic import SecretStr
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.api_token import ApiTokenId, CreateApiToken
 from pyvelo.manage.exit_codes import FAILED
+from pyvelo.manage.printable import printable
 from pyvelo.manage.tokens.endings import Progress
 from pyvelo.manage.tokens.messages import (
     VCO_FAILURES,
     CommandEndedError,
-    printable,
     refusal,
     told,
     unwritten,
