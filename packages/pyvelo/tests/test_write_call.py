@@ -1,6 +1,6 @@
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from typing import Annotated, final
+from typing import Annotated, final, override
 
 import httpx2
 import pytest
@@ -15,6 +15,7 @@ from pyvelo.client.exceptions import (
     VcoUnconfirmedError,
 )
 from pyvelo.core import Alias, VcoModel
+from pyvelo.core.errors import VcoError
 from pyvelo.testing import make_jsonrpc_response
 
 from ._client_support import make_client
@@ -32,6 +33,16 @@ class DeleteThing(VcoModel):
 def _unreadable(request: DeleteThing) -> DeleteThing:
     _ = TypeAdapter(int).validate_python("not a number")
     return request
+
+
+class ForEnterpriseTwo[**P](WriteCall[P, DeleteThing]):
+    @override
+    def prepared(self, group: Group, request: DeleteThing) -> DeleteThing:
+        return request.model_copy(update={"enterprise_id": 2})
+
+
+def _explained(_error: VcoError, request: DeleteThing) -> LookupError:
+    return LookupError(f"no thing {request.id_}")
 
 
 @final
@@ -56,8 +67,22 @@ class ThingGroup(Group):
         method=METHOD,
         request=DeleteThing,
         attributes=DELETE,
-        refuse=lambda _error, request: LookupError(f"no thing {request.id_}"),
+        refuse=_explained,
     )
+    disable_explained = WriteCall(
+        method=METHOD,
+        request=DeleteThing,
+        attributes=DELETE,
+        null_is_done=True,
+        refuse=_explained,
+    )
+    delete_elsewhere = ForEnterpriseTwo(
+        method=METHOD, request=DeleteThing, attributes=DELETE
+    )
+    _delete_hidden = WriteCall(method=METHOD, request=DeleteThing, attributes=DELETE)
+
+    async def delete_hidden(self) -> None:
+        await self._delete_hidden(id_=7)
 
 
 def _answering(
@@ -92,6 +117,7 @@ async def test_a_confirmed_write_returns_nothing(answer: JsonObject) -> None:
     ("answer", "raised", "text"),
     [
         ({"rows": 0}, VcoNothingChangedError, "it changed nothing"),
+        ({"rows": -1}, VcoNothingChangedError, "it changed nothing"),
         ({"rows": 1, "error": "kept"}, VcoUnconfirmedError, "kept"),
         ({"rows": 0, "error": "kept"}, VcoUnconfirmedError, "kept"),
         ({}, VcoUnconfirmedError, "the VCO did not confirm it"),
@@ -192,3 +218,19 @@ async def test_the_counted_call_gives_the_answer_for_the_check() -> None:
     assert answer.rows == 0
     with pytest.raises(VcoNothingChangedError):
         ThingGroup.delete_thing.confirm(answer)
+
+
+async def test_a_write_is_prepared_by_its_own_declaration() -> None:
+    sent: list[JsonObject] = []
+    await _things({"rows": 1}, sent).delete_elsewhere(id_=7)
+    assert [body["params"] for body in sent] == [{"id": 7, "enterpriseId": 2}]
+
+
+async def test_a_null_answer_that_means_done_is_no_refusal() -> None:
+    await _things(None).disable_explained(id_=7)
+
+
+async def test_a_private_write_is_named_without_its_underscore() -> None:
+    with pytest.raises(VcoNothingChangedError) as caught:
+        await _things({"rows": 0}).delete_hidden()
+    assert caught.value.operation == "delete hidden"

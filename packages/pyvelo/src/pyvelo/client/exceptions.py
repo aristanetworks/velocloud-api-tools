@@ -187,6 +187,10 @@ class VcoOperationError(VcoError):
         super().__init__(detail)
 
 
+NOT_CONFIRMED: Final = "the VCO did not confirm it"
+"""Why a write failed whose answer does not say whether it was done."""
+
+
 class VcoUnconfirmedError(VcoOperationError):
     """Raised when the VCO answered a write but did not confirm that it was done."""
 
