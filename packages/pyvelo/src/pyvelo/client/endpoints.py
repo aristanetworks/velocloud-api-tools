@@ -12,7 +12,7 @@ never the client's portal methods.
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Never, Self, cast, overload, override
+from typing import Never, Self, TypeIs, cast, overload, override
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, RootModel
@@ -20,6 +20,7 @@ from pydantic import MISSING, BaseModel, RootModel
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.exceptions import (
+    NamedEnterprise,
     NotForOneEnterpriseError,
     OtherEnterpriseNamedError,
     VcoEmptyResultError,
@@ -66,16 +67,48 @@ async def _reported[T](
     return Reported(found, report_or_none(report))
 
 
-def _given(request: VcoModel, name: str) -> object:
-    """The value of a field of *request*; None when it is left out."""
+def _is_ids(value: object) -> TypeIs[list[int]]:
+    return isinstance(value, list) and all(type(one) is int for one in value)
+
+
+def _named(request: VcoModel, name: str) -> NamedEnterprise | None:
+    """What the field *name* of *request* names; None when it is left out."""
     value: object = vars(request).get(name)
-    return None if value is MISSING else value
+    if value is None or value is MISSING:
+        return None
+    if isinstance(value, int | UUID) or _is_ids(value):
+        return value
+    raise TypeError(f"{type(request).__name__}.{name} names no enterprise: {value!r}")
 
 
-def refuse_other(own: int | None, named: object) -> None:
-    """Refuse *named* where only the enterprise *own* may be named; None allows any."""
-    if own is not None and named != own:
+def _refuse_other(own: int, named: NamedEnterprise) -> None:
+    if named != own:
         raise OtherEnterpriseNamedError(own, named)
+
+
+def own_or_named(own: int | None, named: int | None) -> int | None:
+    """*own*, the enterprise a client is for, which refuses another; else *named*."""
+    if own is None:
+        return named
+    if named is not None:
+        _refuse_other(own, named)
+    return own
+
+
+def _for_enterprise[R: VcoModel](
+    own: int, request: R, *, operation: str, selectors: Iterable[str] = ()
+) -> R:
+    """A copy of *request* for *own*, which is filled in when no field names it."""
+    if "enterprise_id" not in type(request).model_fields:
+        raise NotForOneEnterpriseError(operation)
+    given = [
+        named
+        for name in (*sorted(selectors), "enterprise_id")
+        if (named := _named(request, name)) is not None
+    ]
+    for named in given:
+        _refuse_other(own, named)
+    return request.model_copy(update=None if given else {"enterprise_id": own})
 
 
 class Group:
@@ -88,26 +121,17 @@ class Group:
         self.client: VcoClientBaseProtocol = client
         self.enterprise_id: int | None = enterprise_id
 
-    def enterprise_or_default(self, enterprise_id: int | None) -> int | None:
-        """*enterprise_id*, or the group's own when it is None; another is refused."""
-        if enterprise_id is None:
-            return self.enterprise_id
-        refuse_other(self.enterprise_id, enterprise_id)
-        return enterprise_id
-
     def scoped[R: VcoModel](self, request: R) -> R:
         """A copy of *request* for the group's own enterprise; another is refused.
 
-        A group bound to none, and a request without an ``enterprise_id`` field, give
-        the request back as it is.
+        So is a request without an ``enterprise_id`` field. A group bound to none
+        gives the request back as it is.
         """
-        own = self.enterprise_id
-        if own is None or "enterprise_id" not in type(request).model_fields:
+        if self.enterprise_id is None:
             return request
-        named = _given(request, "enterprise_id")
-        if named is not None:
-            refuse_other(own, named)
-        return request.model_copy(update={"enterprise_id": own})
+        return _for_enterprise(
+            self.enterprise_id, request, operation=type(request).__name__
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -124,7 +148,9 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
     enterprise_list: str | None = None
     """The request field that lists enterprises, where no single one can be named."""
     ignores_enterprise: bool = False
-    """Whether the VCO does not narrow the answer to the enterprise that is named."""
+    """Whether naming an enterprise is no way to ask about it alone.
+
+    The VCO ignores the name, or the answer is about the VCO or its gateways."""
     about_the_vco: bool = False
     """Whether the answer is the same for every enterprise, so that none is named."""
     adjust: Callable[[Req], Req] | None = None
@@ -177,21 +203,16 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
         if self.about_the_vco:
             return request.model_copy()
         if self.enterprise_list is not None:
-            listed = _given(request, self.enterprise_list)
+            listed = _named(request, self.enterprise_list)
             if listed is not None and listed != [own]:
                 raise OtherEnterpriseNamedError(own, listed)
             return request.model_copy(update={self.enterprise_list: [own]})
-        if "enterprise_id" not in type(request).model_fields:
-            raise NotForOneEnterpriseError(self.method)
-        selected = [
-            named
-            for name in sorted(self.enterprise_selectors)
-            if (named := _given(request, name)) is not None
-        ]
-        for named in selected:
-            refuse_other(own, named)
-        scoped = group.scoped(request)
-        return request.model_copy() if selected else scoped
+        return _for_enterprise(
+            own,
+            request,
+            operation=self.method,
+            selectors=self.enterprise_selectors,
+        )
 
     def adjusted(self, request: Req) -> Req:
         """Apply the operation adjustment independently of enterprise scope."""
@@ -282,7 +303,7 @@ class Call[**P, Req: VcoModel, Res: BaseModel, Empty = Never](
     async def unscoped(
         self, client: VcoClientBaseProtocol, request: Req
     ) -> Res | Empty:
-        """Send a token probe or arbitrary body without an enterprise default."""
+        """Send a token probe or arbitrary body with no enterprise added or checked."""
         return await self._answer(
             client, self.adjusted(request), self.result, empty=self.empty
         )

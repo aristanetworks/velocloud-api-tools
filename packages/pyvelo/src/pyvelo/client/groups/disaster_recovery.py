@@ -19,6 +19,7 @@ class DisasterRecoveryGroup(Group):
     """The disaster_recovery operations."""
 
     get_replication_status = Call(
+        ignores_enterprise=True,
         method="disasterRecovery/getReplicationStatus",
         request=GetReplicationStatus,
         attributes=read("status"),
@@ -26,9 +27,11 @@ class DisasterRecoveryGroup(Group):
     )
     """Check replication state and lag. Options include client contact counts,
     transition history and storage information.
+    An enterprise's client refuses it.
     """
 
     get_replication_blob = Call(
+        ignores_enterprise=True,
         method="disasterRecovery/getReplicationBlob",
         request=GetReplicationBlob,
         attributes=read("status"),
@@ -36,4 +39,5 @@ class DisasterRecoveryGroup(Group):
     )
     """Fetch the replication connection settings for manual standby configuration when
     the active VCO was configured with autoConfigStandby disabled.
+    An enterprise's client refuses it.
     """

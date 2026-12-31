@@ -150,7 +150,7 @@ async def test_a_read_that_names_no_enterprise_looks_up_the_session_s_own(
     assert server.enterprises_asked == [None]
 
 
-async def test_a_read_that_names_no_enterprise_looks_up_its_group_s_default(
+async def test_a_read_that_names_no_enterprise_looks_up_the_one_of_its_group(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     server = FakeSearch(_hit_rows(1, timedelta(minutes=1)))

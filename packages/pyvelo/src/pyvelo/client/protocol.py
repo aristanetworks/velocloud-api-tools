@@ -691,7 +691,7 @@ class VcoClientProtocol(Protocol):
         """Send a VCO method and return its response as a GenericResult.
 
         Supply a path such as /edge/getEdge and its JSON-RPC parameters. The
-        client accepts a leading slash and applies no enterprise default.
+        client accepts a leading slash and adds no enterprise.
         """
         endpoint = _dynamic_call(api_path.lstrip("/"))
         return await endpoint.unscoped(self, GenericRequest.model_validate(body))

@@ -22,7 +22,7 @@ from anyio import Semaphore, amap, gather
 from pydantic import MISSING
 
 from pyvelo._concurrency import unwrap_task_errors
-from pyvelo.client.endpoints import refuse_other
+from pyvelo.client.endpoints import own_or_named
 from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -308,12 +308,10 @@ class FrameReader:
         and left out when it is None. A client that ``for_enterprise`` gave brings its
         own enterprise, and another *enterprise_id* is refused.
         """
-        if enterprise_id is None:
-            enterprise_id = client.own_enterprise
-        else:
-            refuse_other(client.own_enterprise, enterprise_id)
         self._client: VcoClientProtocol = client
-        self._enterprise_id: int | None = enterprise_id
+        self._enterprise_id: int | None = own_or_named(
+            client.own_enterprise, enterprise_id
+        )
         self._ids_cache: Lazy[ResolverRegistry] = Lazy(
             lambda: load_ids(self._client, self._enterprise_id)
         )

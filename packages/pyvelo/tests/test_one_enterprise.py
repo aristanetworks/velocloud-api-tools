@@ -10,13 +10,14 @@ from pyvelo.client import (
     OtherEnterpriseNamedError,
     VcoClientProtocol,
 )
-from pyvelo.client.endpoints import Declared, ListCall
+from pyvelo.client.endpoints import Declared, Group, ListCall
 from pyvelo.client.enums import DegradationViewBy
 from pyvelo.client.enums.metrics import FirewallIdpsViewBy
 from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import group_types
 from pyvelo.client.schemas.edge import GetEdge
 from pyvelo.client.schemas.monitoring import LinkInsightsInterval
+from pyvelo.client.schemas.network import GetNetworkEnterprises
 from pyvelo.core import ApiInterval, VcoModel
 
 from ._client_support import make_client
@@ -53,6 +54,15 @@ IGNORES_ENTERPRISE: Final[Mapping[str, Send]] = {
     ),
     "enterprise_proxy.get_enterprise_proxy_property": lambda c, n: (
         c.enterprise_proxy.get_enterprise_proxy_property(name="x", enterprise_id=n)
+    ),
+    "disaster_recovery.get_replication_status": lambda c, n: (
+        c.disaster_recovery.get_replication_status(enterprise_id=n)
+    ),
+    "disaster_recovery.get_replication_blob": lambda c, n: (
+        c.disaster_recovery.get_replication_blob(enterprise_id=n)
+    ),
+    "migration.get_migration_gateways": lambda c, n: c.migration.get_migration_gateways(
+        enterprise_id=n
     ),
 }
 OTHER_NAMES_OF_AN_ENTERPRISE: Final = {
@@ -319,6 +329,30 @@ async def test_the_modules_of_an_edge_are_not_read_by_a_logical_enterprise(
         ),
         LOGICAL_ID,
     )
+
+
+def test_a_request_that_cannot_name_an_enterprise_is_not_scoped(
+    sent: list[JsonObject],
+) -> None:
+    client = make_client(recorder(sent, {}))
+    request = GetNetworkEnterprises()
+    assert Group(client).scoped(request) is request
+    with pytest.raises(NotForOneEnterpriseError) as refused:
+        _ = Group(client, enterprise_id=OWN).scoped(request)
+    assert refused.value.operation == "GetNetworkEnterprises"
+
+
+async def test_events_of_another_enterprise_are_refused_when_none_would_be_read(
+    sent: list[JsonObject],
+) -> None:
+    start = datetime.now(UTC) + timedelta(days=1)
+    future = ApiInterval(start=start, end=start + timedelta(hours=1))
+    await assert_refused(
+        sent, lambda c: c.event.read_enterprise_events(OTHER, future), OTHER
+    )
+    client = make_client(recorder(sent, {})).for_enterprise(OWN)
+    assert (await client.event.read_enterprise_events(OWN, future)).rows == ()
+    assert sent == []
 
 
 async def test_events_of_another_enterprise_are_refused(sent: list[JsonObject]) -> None:
