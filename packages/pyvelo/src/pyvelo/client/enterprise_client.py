@@ -2,7 +2,6 @@
 
 from typing import Never, final, override
 
-from pyvelo.client.attributes import OperationAttributes, helper
 from pyvelo.client.enums import UserType
 from pyvelo.client.exceptions import NotForOneEnterpriseError
 from pyvelo.client.protocol import VcoClientProtocol, group_types
@@ -20,11 +19,17 @@ class EnterpriseClient(VcoClientProtocol):
 
     def __init__(self, whole: VcoClientProtocol, enterprise_id: int) -> None:
         """A client of the enterprise *enterprise_id* that sends through *whole*."""
+        if type(enterprise_id) is not int:
+            raise TypeError(
+                "An enterprise is given by its ID or its EnterpriseIdentity, "
+                f"not by {enterprise_id!r}"
+            )
         self._whole: VcoClientProtocol = whole
         self._own_enterprise: int = enterprise_id
         self._vco_fqdn = whole._vco_fqdn
         self._token = whole._token
         self._verify_ssl = whole._verify_ssl
+        self._read_only = whole._read_only
         for name, group in group_types():
             setattr(self, name, group(whole, enterprise_id=enterprise_id))
 
@@ -52,7 +57,6 @@ class EnterpriseClient(VcoClientProtocol):
         return self._whole.vco_fingerprint
 
     @override
-    @helper(OperationAttributes(kind="access", effect="read"))
     async def determine_user_type(self) -> UserType:
         """The type of user the whole client's token belongs to."""
         return await self._whole.determine_user_type()
@@ -60,6 +64,10 @@ class EnterpriseClient(VcoClientProtocol):
     @override
     async def __aenter__(self) -> Never:
         """Refuse to open: only the whole client has a connection."""
+        self._new_http_client()
+
+    @override
+    def _new_http_client(self) -> Never:
         raise TypeError(
             "The client of one enterprise cannot be opened. Open the VcoClient it was "
             "made from: `async with VcoClient(host, token) as client:`, then use "

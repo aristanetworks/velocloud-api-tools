@@ -17,6 +17,7 @@ from pyvelo.client import (
     VcoReadOnlyError,
 )
 from pyvelo.client.enums import UserType
+from pyvelo.client.protocol import group_types
 from pyvelo.client.schemas.generic import GenericRequest, GenericResult
 from pyvelo.client.schemas.network import GetNetworkEnterprises
 from pyvelo.core.identity import EnterpriseIdentity
@@ -118,6 +119,21 @@ async def test_it_cannot_be_opened(sent: list[JsonObject]) -> None:
         _ = await acme.__aenter__()
 
 
+def test_it_opens_no_connection_of_its_own(sent: list[JsonObject]) -> None:
+    acme = make_client(recorder(sent, {})).for_enterprise(7)
+    with pytest.raises(TypeError, match="VcoClient"):
+        _ = acme._new_http_client()  # pyright: ignore[reportPrivateUsage]  # the one place a connection is made
+
+
+@pytest.mark.parametrize("enterprise", [None, True, "7"])
+def test_a_client_for_no_enterprise_is_refused(
+    sent: list[JsonObject], enterprise: object
+) -> None:
+    client = make_client(recorder(sent, {}))
+    with pytest.raises(TypeError, match="enterprise"):
+        _ = client.for_enterprise(enterprise)  # pyright: ignore[reportArgumentType]  # what the types refuse
+
+
 @pytest.mark.parametrize("operation", REFUSED)
 def test_what_is_not_for_one_enterprise_is_refused(
     sent: list[JsonObject], tmp_path: Path, operation: str
@@ -138,11 +154,15 @@ def test_it_makes_no_client_for_another() -> None:
 def test_each_public_method_is_decided() -> None:
     public = {
         name
-        for name, member in inspect.getmembers(VcoClientProtocol)
+        for name in {
+            *dir(VcoClientProtocol),
+            *inspect.get_annotations(VcoClientProtocol),
+        }
         if not name.startswith("_")
-        and (inspect.isfunction(member) or isinstance(member, property))
     }
-    assert public == {*REFUSED, *OF_THE_WHOLE_CLIENT, "own_enterprise"}
+    handled = {*REFUSED, *OF_THE_WHOLE_CLIENT, "own_enterprise"}
+    assert public - {name for name, _ in group_types()} == handled
+    assert handled <= vars(EnterpriseClient).keys()
 
 
 async def test_the_whole_client_answers_about_the_vco_and_the_token(
