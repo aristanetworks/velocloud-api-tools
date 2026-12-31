@@ -16,7 +16,7 @@ from pyvelo.manage.bindings.wan_links_get import (
     link_ports,
     wan_link_rows,
 )
-from pyvelo.manage.checks.after_run import members_in, ports_overridden
+from pyvelo.manage.checks.after_run import ports_overridden
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import FieldPath, Leaves, entry_of, render_path, starts_with
 from pyvelo.manage.model import ResourceKey
@@ -27,6 +27,7 @@ from pyvelo.manage.model.edge_overrides import (
     PORT_OVERRIDES,
     PORTS_STATED,
     members_at,
+    members_in,
 )
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in, observed_flat

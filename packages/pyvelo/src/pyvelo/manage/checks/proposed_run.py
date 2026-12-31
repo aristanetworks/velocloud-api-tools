@@ -7,6 +7,8 @@ from functools import cached_property
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
+from pyvelo.manage.edges_first import edges_first
+from pyvelo.manage.freed_vlans import freed_first
 from pyvelo.manage.load import Documents
 from pyvelo.manage.local_vlan_waits import KeptVlan, kept_vlans_by_profile
 from pyvelo.manage.model import ResourceKey
@@ -42,28 +44,24 @@ class ProposedRun:
 
     @cached_property
     def _steps(self) -> Found:
+        """Each resource's steps in the phases that `schedule` puts them in."""
         inputs = self._inputs
-        return less_covered(steps_alone(inputs, self.seen), inputs, self.seen)
+        found = less_covered(steps_alone(inputs, self.seen), inputs, self.seen)
+        found = freed_first(found, inputs, self.seen)
+        return edges_first(found, inputs.wanted, self.seen)
 
     def settings_write(self, key: ResourceKey) -> Write | None:
         """The write of the device settings of *key*, if the run changes any."""
-        steps = self._steps.get(key, ResourceSteps())
-        return next(
-            (
-                step
-                for step in (*steps.build, *steps.remove)
-                if isinstance(step, Write)
-                and step.source == "deviceSettings"
-                and step.changes
-            ),
-            None,
-        )
+        return self._steps.get(key, ResourceSteps()).settings_write
 
     def writes_first(self, edge: ResourceKey, profile: ResourceKey) -> bool:
         """Whether the device settings of *edge* are written before *profile*'s.
 
-        A write that only removes comes after those of the resources that refer to it.
+        A write that only removes comes after those of the resources that refer to it,
+        but for one that `freed_first` or `edges_first` moves.
         """
+        if self._steps.get(edge, ResourceSteps()).first:
+            return True
         theirs = self.settings_write(profile)
         if theirs is None or theirs.phase == "build":
             return False

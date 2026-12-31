@@ -179,10 +179,26 @@ class Hold:
 class ResourceSteps:
     """One resource's steps per phase, and the changes held or refused."""
 
+    first: tuple[Write, ...] = ()
+    """What goes before the steps of every other resource."""
     build: tuple[Step, ...] = ()
     remove: tuple[Step, ...] = ()
     held: tuple[Hold, ...] = ()
     refused: tuple[Refused, ...] = ()
+
+    @property
+    def settings_write(self) -> Write | None:
+        """The first write that changes the device settings, in any phase."""
+        return next(
+            (
+                step
+                for step in (*self.first, *self.build, *self.remove)
+                if isinstance(step, Write)
+                and step.source == "deviceSettings"
+                and step.changes
+            ),
+            None,
+        )
 
 
 def binding_field(path: FieldPath) -> FieldPath:
@@ -400,10 +416,10 @@ def steps_for(
     remove: list[Step] = [w for w in writes if w.phase == "remove"]
     remove += [c for c in calls if c.phase == "remove"]
     return ResourceSteps(
-        tuple(s for s in build if _unheld(s, holds)),
-        tuple(s for s in remove if _unheld(s, holds)),
-        tuple(held),
-        tuple(r for rs in refused.values() for r in rs),
+        build=tuple(s for s in build if _unheld(s, holds)),
+        remove=tuple(s for s in remove if _unheld(s, holds)),
+        held=tuple(held),
+        refused=tuple(r for rs in refused.values() for r in rs),
     )
 
 

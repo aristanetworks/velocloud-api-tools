@@ -15,7 +15,7 @@ from pyvelo.core.json import Json, whole
 from pyvelo.manage.bindings.helpers import as_list, module_data, segment_ids
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.bindings.vlans_get import override_networks, row_name, vlan_id_of
-from pyvelo.manage.checks.after_run import AfterRun, vlan_names_at
+from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import FieldPath, entry_of, render_path
 from pyvelo.manage.local_vlan_waits import by_name, local_vlans_waiting
@@ -27,7 +27,9 @@ from pyvelo.manage.model.vlan import (
     VlanName,
     local_vlan_label,
     name_key,
+    same_vlan,
     vlan_label,
+    vlan_names_at,
 )
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, vco_name
@@ -98,15 +100,12 @@ class _ProfileVlans:
         return {name_key(vlan): vlan_id for vlan_id, vlan in self.has.items()}
 
     @cached_property
-    def _gone_by_name(self) -> Mapping[NameKey, int]:
-        gone = self.had.keys() - self.has.keys()
-        return {name_key(self.had[vlan_id]): vlan_id for vlan_id in gone}
+    def _gone(self) -> Mapping[int, VlanName]:
+        return {n: vlan for n, vlan in self.had.items() if n not in self.has}
 
     def gone_for(self, vlan_id: int, vlan: VlanName) -> int | None:
         """The VLAN with that ID or name that the run removes from the profile."""
-        if vlan_id in self.had and vlan_id not in self.has:
-            return vlan_id
-        return self._gone_by_name.get(name_key(vlan))
+        return same_vlan(vlan_id, vlan, self._gone)
 
     def way_out(self, vlan_id: int, edge: str) -> str:
         """How to free *edge* of a clash with VLAN *vlan_id*, as the VCO has it."""

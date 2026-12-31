@@ -7,7 +7,7 @@ from typing import Annotated, Final, Literal, NamedTuple, Protocol
 
 from pydantic import AfterValidator, Field
 
-from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.flatten import FieldPath, Leaves
 from pyvelo.manage.model.common import (
     GLOBAL_SEGMENT,
     Duration,
@@ -39,6 +39,7 @@ __all__ = [
     "numbered_vlan",
     "prefix_length",
     "same_name_problems",
+    "same_vlan",
     "vlan_label",
 ]
 
@@ -201,6 +202,28 @@ type NameKey = tuple[str, str]
 def name_key(vlan: NamedVlan) -> NameKey:
     """What the VCO keeps apart: the segment, and the name without regard to case."""
     return vlan.segment, vlan.name.casefold()
+
+
+def vlan_names_at(vlans: FieldPath, leaves: Leaves) -> dict[int, VlanName]:
+    """The name and segment of each VLAN of the map at *vlans*, by VLAN ID."""
+    found: dict[int, VlanName] = {}
+    for path, name in leaves.items():
+        *at, field = path
+        if field == "name" and path[:-2] == vlans and isinstance(name, str):
+            segment = leaves.get((*at, "segment"))
+            if isinstance(segment, str):
+                found[int(at[-1])] = VlanName(name, segment)
+    return found
+
+
+def same_vlan(
+    vlan_id: int, vlan: NamedVlan, among: Mapping[int, NamedVlan]
+) -> int | None:
+    """The VLAN of *among* with that VLAN ID or, if there is none, with that name."""
+    if vlan_id in among:
+        return vlan_id
+    key = name_key(vlan)
+    return next((n for n, other in among.items() if name_key(other) == key), None)
 
 
 def same_name_problems(

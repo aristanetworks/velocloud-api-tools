@@ -15,12 +15,11 @@ from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.bindings.vlan_override_rows import fixed_ips
 from pyvelo.manage.bindings.vlans_get import networks, vlan_id_of
-from pyvelo.manage.checks.after_run import vlan_names_at
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import Leaves, entry_of, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_MAPS
-from pyvelo.manage.model.vlan import VLANS_FIELD, VlanName, vlan_label
+from pyvelo.manage.model.vlan import VLANS_FIELD, VlanName, vlan_label, vlan_names_at
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in
 from pyvelo.manage.snapshot import vco_name
