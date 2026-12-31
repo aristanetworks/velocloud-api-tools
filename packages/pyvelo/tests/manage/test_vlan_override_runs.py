@@ -23,6 +23,7 @@ from pyvelo.core.json import Json
 from pyvelo.manage.flatten import parse_path, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.selection import Named, SelectionRefused
+from pyvelo.manage.state import StateError
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
@@ -731,3 +732,31 @@ async def test_a_local_vlan_that_gets_another_id_is_one_edge_write(
     assert 40 not in rows
     assert rows[41] == before | {"vlanId": 41}
     assert await converged(fake, load(folder), state)
+
+
+RECORDED_BY_NAME: Final = """\
+kind: "Profile"
+models.edge6X0.interfaces.GE1: {"mode": "access", "vlan": "corp"}
+models.edge6X0.interfaces.GE2: {"mode": "trunk", "untagged": "drop", "vlans": ["corp"]}
+name: "ut1-spoke"
+version: 1
+vlans.corp.addressing: {"mode": "per_edge", "prefix_length": 24}
+vlans.corp.segment: "Global Segment"
+vlans.corp.vlan_id: 10
+"""
+
+
+async def test_a_run_on_state_that_records_vlans_by_name_is_refused_before_any_call(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    file = "lab/resources/profiles/ut1-spoke.yaml"
+    _ = (state / file).write_text(RECORDED_BY_NAME)
+    since = len(fake.calls)
+    with pytest.raises(StateError) as refused:
+        _ = await run(fake, load(copy_hub_and_spokes(tmp_path)), state)
+    assert str(refused.value) == (
+        f"{file}:2: models.edge6X0.interfaces.GE1: recorded with VLAN names as keys,"
+        " which this version does not read"
+    )
+    assert len(fake.calls) == since

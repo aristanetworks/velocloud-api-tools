@@ -11,7 +11,7 @@ from typing import Final, NamedTuple, final
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, Leaves, parse_path, render_path
 from pyvelo.manage.model import ResourceKey, kind_named
-from pyvelo.manage.model.common import LAG_NAMES
+from pyvelo.manage.model.common import LAG_NAMES, VLAN_ID_PATTERN
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.state import (
@@ -33,6 +33,7 @@ _FILL_SUFFIX = re.compile(rf" fill ({_DAY})\Z")
 _LONGEST_KEY: Final = 1024
 """The longest key PyYAML reads back, counted with its quotes and escapes."""
 _MARKED_ID = re.compile("(0|-?[1-9][0-9]*) (unfinished|claimed)")
+_VLAN_ID = re.compile(VLAN_ID_PATTERN)
 _KEYWORDS = frozenset({"true", "false", "null", "yes", "no", "on", "off", "y", "n"})
 
 
@@ -136,9 +137,60 @@ def _is_earlier_lag(path: FieldPath) -> bool:
             return False
 
 
+def _through_vlan_key(path: FieldPath) -> FieldPath | None:
+    """*path* up to and with the key of the VLAN it lies in, if it lies in one."""
+    match path:
+        case ("vlans" | "local_vlans", _, *_):
+            return path[:2]
+        case ("overrides", "vlans", _, *_):
+            return path[:3]
+        case ("overrides", "interfaces", _, "vlans", _):
+            return path
+        case _:
+            return None
+
+
+def _port_vlans(path: FieldPath, value: Json) -> list[Json]:
+    """The VLANs that *value*, a recorded port or one setting of it, names."""
+    match path:
+        case ("models", _, "interfaces", _) if is_dict(value):
+            vlans = value.get("vlans")
+            members = vlans if is_list(vlans) else []
+            return [value.get("vlan"), value.get("untagged"), *members]
+        case ("overrides", "interfaces", _, "vlan" | "untagged"):
+            return [value]
+        case _:
+            return []
+
+
+def _is_vlan_by_name(text: str, path: FieldPath, value: Json) -> bool:
+    """Whether line *text*, read as *path*, records a VLAN by its name, not its ID."""
+    keyed = _through_vlan_key(path)
+    if keyed is None:
+        return any(
+            isinstance(vlan, str) and vlan != "drop"
+            for vlan in _port_vlans(path, value)
+        )
+    # A name of digits was written in quotes, which parse_path does not keep.
+    is_id = _VLAN_ID.fullmatch(keyed[-1]) and text.startswith(render_path(keyed))
+    return not is_id or path[len(keyed) :] == ("vlan_id",)
+
+
+def _current_path(text: str, value: Json = None) -> FieldPath:
+    """The path of line *text*, refused when it records a VLAN by name."""
+    path = _path(text)
+    if _is_vlan_by_name(text, path, value):
+        raise BadLineError(
+            text,
+            f"{text}: recorded with VLAN names as keys, which this version does not"
+            " read",
+        )
+    return path
+
+
 def leaves_of(data: Mapping[str, Json]) -> dict[FieldPath, Json]:
     """The leaves a state file's lines hold, less those of a LAG among the ports."""
-    leaves = {_path(text): value for text, value in data.items()}
+    leaves = {_current_path(text, value): value for text, value in data.items()}
     return {p: v for p, v in leaves.items() if not _is_earlier_lag(p)}
 
 
@@ -178,7 +230,7 @@ def sending_of(data: dict[str, Json]) -> Sending:
     for text in fields:
         if not isinstance(text, str):
             raise TypeError("expected field paths as strings")
-        paths.add(_path(text))
+        paths.add(_current_path(text))
     return Sending(frozenset(paths), leaves_of(leaves))
 
 
