@@ -10,15 +10,13 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 
 from pyvelo.manage import supported
-from pyvelo.manage.compare import Action, FieldOutcome, ResourceComparison
+from pyvelo.manage.compare import Action, FieldOutcome
 from pyvelo.manage.compliance import (
     Compliance,
     completing_steps,
     stateless_decisions,
 )
-from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.flatten import FieldPath, entry_of, render_path
-from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import map_keys, references
 from pyvelo.manage.model import Edge, Resource, ResourceKey, Wanted
@@ -33,15 +31,16 @@ from pyvelo.manage.plan import (
     refuses_whole,
     resource_order,
 )
-from pyvelo.manage.read import Seen, held_in, observed_flats
+from pyvelo.manage.read import Seen, held_in
 from pyvelo.manage.referrers import Foreign
-from pyvelo.manage.safety import ScheduleRefused, check_steps, schedule_inputs
+from pyvelo.manage.safety import ScheduleRefused, check_steps
 from pyvelo.manage.schedule_cascade import (
     Found,
     add_rewrites,
-    covered,
-    kept_with_others,
+    inputs_of,
+    less_covered,
     seen_value,
+    steps_alone,
 )
 from pyvelo.manage.snapshot import NOTHING_READ
 from pyvelo.manage.steps import (
@@ -50,7 +49,6 @@ from pyvelo.manage.steps import (
     ResourceSteps,
     Step,
     creation_steps,
-    steps_for,
 )
 from pyvelo.manage.write_order import in_valid_order
 from pyvelo.wire.fills import newest_fill
@@ -249,24 +247,8 @@ def schedule(
     """
     if holds_refusals(plan):
         _refuse(_plan_problems(plan, desired))
-    defaulted = with_defaults(desired, observed_flats(observed))
-    inputs = schedule_inputs(plan, defaulted)
+    inputs = inputs_of(plan, desired, observed)
     comparisons, wanted = inputs.comparisons, inputs.wanted
-    kept = kept_with_others(comparisons, wanted, observed)
-    inputs = inputs._replace(kept=kept)
-
-    def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
-        own = steps_for(
-            c,
-            wanted.get(c.key),
-            observed.get(c.key),
-            set(paths),
-            kept.get(c.key, ()),
-        )
-        if takes_roles is None or c.key in takes_roles:
-            return own
-        return _without_role_calls(own)
-
     _refuse(
         f"{key.label}: {problem.message}"
         for key, c in comparisons.items()
@@ -278,14 +260,12 @@ def schedule(
             held=held_in(observed, key),
         )
     )
-    found: Found = {key: steps(c) for key, c in comparisons.items()}
-    for key in wanted.keys() - comparisons.keys():
-        same = ResourceComparison(key, Action.NONE, (), Life.RECORDED)
-        if (own := steps(same)) != ResourceSteps():
-            found[key] = own
+    found = steps_alone(inputs, observed)
     _refuse_steps(found)
-    for key, paths in covered(found, comparisons, wanted, observed).items():
-        found[key] = steps(comparisons[key], paths)
+    found = less_covered(found, inputs, observed)
+    if takes_roles is not None:
+        for key in found.keys() - takes_roles:
+            found[key] = _without_role_calls(found[key])
     rewritten = add_rewrites(found, comparisons, wanted, observed)
     for key, own in found.items():
         seen = observed.get(key)

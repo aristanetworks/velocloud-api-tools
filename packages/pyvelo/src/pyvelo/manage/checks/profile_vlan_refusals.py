@@ -55,6 +55,7 @@ def profile_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
             waiting = {n for n, _ in local_vlans_waiting(edge, kept, by_name(kept))}
             local = _local_vlans(run.after, name, {}, {}, waiting=waiting)
             yield from _clashes(run, profile, name, local)
+            yield from _not_yet_gone(run, profile, name, local)
             continue
         if wire.profile is None or run.after.moves(name):
             continue
@@ -70,6 +71,7 @@ def profile_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
         stored = {n: row for n, row in overrides.items() if n not in profile.had}
         local = _local_vlans(run.after, name, stored, segment_ids(wire.profile))
         yield from _clashes(run, profile, name, local)
+        yield from _not_yet_gone(run, profile, name, local, refused=overrides)
 
 
 @dataclass(frozen=True)
@@ -94,15 +96,34 @@ class _ProfileVlans:
         """The VLAN ID after the run by name."""
         return {name_key(vlan): vlan_id for vlan_id, vlan in self.has.items()}
 
+    @cached_property
+    def _gone_by_name(self) -> Mapping[NameKey, int]:
+        gone = self.had.keys() - self.has.keys()
+        return {name_key(self.had[vlan_id]): vlan_id for vlan_id in gone}
+
+    def gone_for(self, vlan_id: int, vlan: VlanName) -> int | None:
+        """The VLAN with that ID or name that the run removes from the profile."""
+        if vlan_id in self.had and vlan_id not in self.has:
+            return vlan_id
+        return self._gone_by_name.get(name_key(vlan))
+
+    def way_out(self, vlan_id: int, edge: str) -> str:
+        """How to free *edge* of a clash with VLAN *vlan_id*, as the VCO has it."""
+        stated = self.profile.vlans.get(vlan_id)
+        if stated is None:
+            theirs = vlan_label(vlan_id, self.has[vlan_id].name)
+            return (
+                f"take edge {edge}'s changes out of the files and roll {theirs} back"
+                " first"
+            )
+        if name_key(stated) == name_key(self.has[vlan_id]):
+            return _FREE_THE_NAME
+        return f"settle VLAN {vlan_id} of the profile with adopt or rollback first"
+
     def gets_its_name(self, vlan_id: int) -> bool:
         """Whether the run gives VLAN *vlan_id* the name it has afterwards."""
         had = self.had.get(vlan_id)
         return had is None or name_key(had) != name_key(self.has[vlan_id])
-
-    def is_as_stated(self, vlan_id: int) -> bool:
-        """Whether the files give VLAN *vlan_id* the name it has after the run."""
-        stated = self.profile.vlans.get(vlan_id)
-        return stated is not None and name_key(stated) == name_key(self.has[vlan_id])
 
     def problem(self, vlan_id: int, message: str, *field: str) -> Problem:
         """What is wrong with the profile's VLAN *vlan_id*, or with *field* of it."""
@@ -197,6 +218,13 @@ def _local_vlans(
     return _LocalVlans(found, written)
 
 
+def _at_the_edge(
+    run: ProposedRun, edge: ResourceKey, vlan_id: int, message: str
+) -> Problem:
+    at = render_path((*LOCAL_VLANS, str(vlan_id)))
+    return Problem(run.documents.files.get(edge), at, message)
+
+
 def _clashes(
     run: ProposedRun, profile: _ProfileVlans, edge: str, local: _LocalVlans
 ) -> Iterator[Problem]:
@@ -205,22 +233,19 @@ def _clashes(
     An edge that the run does not write is refused only a name that the run gives.
     """
     key = ResourceKey("Edge", edge)
-    is_written = bool(run.after.changes_in(key, "deviceSettings"))
 
-    def in_the_vco(vlan_id: int, other: int, why: str, way_out: str) -> Problem:
+    def in_the_vco(vlan_id: int, other: int, why: str) -> Problem:
         theirs = vlan_label(other, profile.has[other].name)
-        return Problem(
-            run.documents.files.get(key),
-            render_path((*LOCAL_VLANS, str(vlan_id))),
-            f"profile {profile.profile.name} has {theirs} in the VCO, {why}; {way_out}",
-        )
+        message = f"profile {profile.profile.name} has {theirs} in the VCO, {why}"
+        way_out = profile.way_out(other, edge)
+        return _at_the_edge(run, key, vlan_id, f"{message}; {way_out}")
 
     for vlan_id, vlan in sorted(local.names.items()):
         label = f"local {vlan_label(vlan_id, vlan.name)}"
         if vlan_id in profile.has:
             if vlan_id in local.written:
                 why = f"so the edge cannot have {label}"
-                yield in_the_vco(vlan_id, vlan_id, why, _settle(vlan_id))
+                yield in_the_vco(vlan_id, vlan_id, why)
             continue
         if (other := profile.by_name.get(name_key(vlan))) is None:
             continue
@@ -232,15 +257,38 @@ def _clashes(
                 f" settings; {_FREE_THE_NAME}",
                 "name",
             )
-        elif is_written:
+        elif run.settings_write(key) is not None:
             why = (
                 f"which refuses every write of the edge's settings while {label} has"
                 " the same name"
             )
-            is_local = profile.is_as_stated(other)
-            way_out = _FREE_THE_NAME if is_local else _settle(other)
-            yield in_the_vco(vlan_id, other, why, way_out)
+            yield in_the_vco(vlan_id, other, why)
 
 
-def _settle(vlan_id: int) -> str:
-    return f"settle VLAN {vlan_id} of the profile with adopt or rollback first"
+def _not_yet_gone(
+    run: ProposedRun,
+    profile: _ProfileVlans,
+    edge: str,
+    local: _LocalVlans,
+    *,
+    refused: Collection[int] = (),
+) -> Iterator[Problem]:
+    """Each of *local* written while *profile* still has its ID or its name.
+
+    The removals of the VLANs in *refused* are refused already.
+    """
+    key, name = ResourceKey("Edge", edge), profile.profile.name
+    for vlan_id, vlan in sorted(local.names.items()):
+        gone = profile.gone_for(vlan_id, vlan)
+        if gone is None or gone in refused:
+            continue
+        if not run.writes_first(key, ResourceKey("Profile", name)):
+            continue
+        yield _at_the_edge(
+            run,
+            key,
+            vlan_id,
+            f"edge {edge} cannot have local {vlan_label(vlan_id, vlan.name)} while"
+            f" profile {name} still has {vlan_label(gone, profile.had[gone].name)}:"
+            f" this run writes the edge first; remove VLAN {gone} in a run before",
+        )

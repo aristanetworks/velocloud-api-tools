@@ -58,8 +58,7 @@ def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
                     " profile readable first",
                 )
         removed = {vlan for vlan, why in kept.items() if why.vlan.change == "removal"}
-        written = run.after.moves(name) or run.after.changes_in(key, "deviceSettings")
-        if not removed or not written:
+        if not removed or not (run.after.moves(name) or run.settings_write(key)):
             continue
         wire = run.snapshot.profiles[edge.profile]
         for vlan in sorted(removed - _addressed(run, key, edge.profile)):

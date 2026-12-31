@@ -5,12 +5,18 @@ Cascade: a write that removes `KeysOf` keys covers the referrers' removals of th
 Kept key: a key whose removal is held; the referrers' removals of it are held with it.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import replace
 
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings.base import Source, is_module
-from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.manage.compare import (
+    Action,
+    FieldChange,
+    FieldOutcome,
+    ResourceComparison,
+)
+from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.flatten import (
     FieldPath,
     Leaves,
@@ -19,11 +25,20 @@ from pyvelo.manage.flatten import (
     starts_with,
     under,
 )
+from pyvelo.manage.life import Life
+from pyvelo.manage.load import Documents
 from pyvelo.manage.local_vlan_waits import waiting_changes
 from pyvelo.manage.markers import KeysOfSite, keys_of_sites, map_keys, via_name
 from pyvelo.manage.model import Resource, ResourceKey, Wanted
-from pyvelo.manage.read import Observation, Seen, held_in, observed_flat
-from pyvelo.manage.safety import removed_keys
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.read import (
+    Observation,
+    Seen,
+    held_in,
+    observed_flat,
+    observed_flats,
+)
+from pyvelo.manage.safety import ScheduleInputs, removed_keys, schedule_inputs
 from pyvelo.manage.snapshot import Module
 from pyvelo.manage.steps import (
     SOURCE_ORDER,
@@ -36,10 +51,12 @@ from pyvelo.manage.steps import (
     holding,
     kept_changes,
     source_of,
+    steps_for,
     written_changes,
 )
 
 type Found = dict[ResourceKey, ResourceSteps]
+"""Each resource's steps in its own order, not yet those of the run."""
 type _Compared = Mapping[ResourceKey, ResourceComparison]
 
 
@@ -75,7 +92,7 @@ def _staying(
             yield name, comparison
 
 
-def covered(
+def _covered(
     found: Found, comparisons: _Compared, wanted: Wanted, observed: Seen
 ) -> dict[ResourceKey, set[FieldPath]]:
     """The applied referrer changes a cascading removal already makes, per referrer."""
@@ -159,6 +176,48 @@ def kept_with_others(
     for key, holds in waiting_changes(comparisons, wanted, observed).items():
         kept.setdefault(key, []).extend(holds)
     return kept
+
+
+def inputs_of(plan: Plan, desired: Documents, observed: Seen) -> ScheduleInputs:
+    """What the steps of *plan* are made from, *desired* with its defaults."""
+    defaulted = with_defaults(desired, observed_flats(observed))
+    inputs = schedule_inputs(plan, defaulted)
+    kept = kept_with_others(inputs.comparisons, inputs.wanted, observed)
+    return inputs._replace(kept=kept)
+
+
+def _own_steps(
+    comparison: ResourceComparison,
+    inputs: ScheduleInputs,
+    observed: Seen,
+    covered: Collection[FieldPath] = (),
+) -> ResourceSteps:
+    key = comparison.key
+    kept = inputs.kept.get(key, ())
+    return steps_for(
+        comparison, inputs.wanted.get(key), observed.get(key), covered, kept
+    )
+
+
+def steps_alone(inputs: ScheduleInputs, observed: Seen) -> Found:
+    """Each resource's steps, as if no other resource's write covered a change."""
+    comparisons, wanted = inputs.comparisons, inputs.wanted
+    found = {key: _own_steps(c, inputs, observed) for key, c in comparisons.items()}
+    for key in wanted.keys() - comparisons.keys():
+        same = ResourceComparison(key, Action.NONE, (), Life.RECORDED)
+        if (own := _own_steps(same, inputs, observed)) != ResourceSteps():
+            found[key] = own
+    return found
+
+
+def less_covered(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
+    """*found* without the changes that another resource's write covers."""
+    comparisons, wanted = inputs.comparisons, inputs.wanted
+    covered = _covered(found, comparisons, wanted, observed)
+    return found | {
+        key: _own_steps(comparisons[key], inputs, observed, paths)
+        for key, paths in covered.items()
+    }
 
 
 def _reshapes(
