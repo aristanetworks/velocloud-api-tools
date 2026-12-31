@@ -61,7 +61,7 @@ def wire_of(case: str) -> tuple[EdgeWire, Names]:
 
 
 CAMS: Final = LocalVlan(
-    vlan_id=40,
+    name="cams",
     address=at(TAKE_OVER, 40, 26),
     pool=Pool(start=10, size=20),
     dhcp=lease(14400),
@@ -70,17 +70,16 @@ CAMS: Final = LocalVlan(
 GUEST: Final = VlanOverride(
     address=at(TAKE_OVER, 20), dhcp=lease(14400), advertise=True
 )
-type _Read = tuple[set[int], dict[str, VlanOverride], dict[str, LocalVlan]]
-EDGE_ONLY: Final = LocalVlan(vlan_id=50, address=at(UI_LOCAL, 50), advertise=True)
+type _Read = tuple[set[int], dict[int, VlanOverride], dict[int, LocalVlan]]
+EDGE_ONLY: Final = LocalVlan(name="edgeonly", address=at(UI_LOCAL, 50), advertise=True)
 READ: Final[dict[str, _Read]] = {
     SETUP: ({1, 10, 20}, {}, {}),
-    TAKE_OVER: ({1, 10}, {"guest": GUEST}, {"cams": CAMS}),
-    LEASE_OVER: ({1, 10}, {"guest": GUEST}, {"cams": CAMS}),
-    OFF: ({1, 10, 20}, {}, {"cams": CAMS}),
-    AFTER_OFF: ({1, 10, 20}, {}, {"cams": CAMS}),
-    UI_LOCAL: ({10, 20}, {}, {"edgeonly": EDGE_ONLY}),
+    TAKE_OVER: ({1, 10}, {20: GUEST}, {40: CAMS}),
+    LEASE_OVER: ({1, 10}, {20: GUEST}, {40: CAMS}),
+    OFF: ({1, 10, 20}, {}, {40: CAMS}),
+    AFTER_OFF: ({1, 10, 20}, {}, {40: CAMS}),
+    UI_LOCAL: ({10, 20}, {}, {50: EDGE_ONLY}),
 }
-NAMES: Final = {1: "Corporate", 10: "corp", 20: "guest"}
 
 
 @pytest.mark.parametrize("case", READ)
@@ -88,7 +87,7 @@ def test_a_captured_edge_reads_its_vlans_overrides_and_local_vlans(case: str) ->
     wire, names = wire_of(case)
     inherited, taken_over, local = READ[case]
     assert readable(EdgeLan(wire, names).addresses) == {
-        NAMES[i]: EdgeVlan(address=at(case, i)) for i in inherited
+        i: EdgeVlan(address=at(case, i)) for i in inherited
     }
     assert readable_keys(EdgeLan(wire, names).networks.taken) == taken_over
     assert readable_keys(EdgeLan(wire, names).networks.local) == local
@@ -96,9 +95,9 @@ def test_a_captured_edge_reads_its_vlans_overrides_and_local_vlans(case: str) ->
 
 def put_all(
     wire: EdgeWire,
-    vlans: dict[str, EdgeVlan],
-    taken_over: dict[str, VlanOverride],
-    local: dict[str, LocalVlan],
+    vlans: dict[int, EdgeVlan],
+    taken_over: dict[int, VlanOverride],
+    local: dict[int, LocalVlan],
 ) -> EdgeWire:
     ctx = desired_at(STAGE)
     wire = EDGE_VLANS_PUT.put(wire, vlans, ctx)
@@ -106,10 +105,10 @@ def put_all(
     return EDGE_LOCAL_VLANS_PUT.put(wire, local, ctx)
 
 
-def dns_turned[V: VlanOverride](vlans: Mapping[str, V]) -> dict[str, V]:
+def dns_turned[V: VlanOverride](vlans: Mapping[int, V]) -> dict[int, V]:
     return {
-        name: vlan.model_copy(update={"dns_proxy": not vlan.dns_proxy})
-        for name, vlan in vlans.items()
+        vlan_id: vlan.model_copy(update={"dns_proxy": not vlan.dns_proxy})
+        for vlan_id, vlan in vlans.items()
     }
 
 
@@ -135,14 +134,10 @@ def test_an_unchanged_vlan_keeps_its_row_while_another_is_written() -> None:
     stored = with_vlan_row(with_vlan_row(wire, 20, unused), 40, unused)
     vlans = readable(EdgeLan(stored, names).addresses)
     before = rows_by_id(stored)
-    written = rows_by_id(
-        put_all(stored, vlans, dns_turned({"guest": GUEST}), {"cams": CAMS})
-    )
+    written = rows_by_id(put_all(stored, vlans, dns_turned({20: GUEST}), {40: CAMS}))
     assert written[20] != before[20]
     assert written[40] == before[40]
-    written = rows_by_id(
-        put_all(stored, vlans, {"guest": GUEST}, dns_turned({"cams": CAMS}))
-    )
+    written = rows_by_id(put_all(stored, vlans, {20: GUEST}, dns_turned({40: CAMS})))
     assert written[20] == before[20]
     assert written[40] != before[40]
 
@@ -151,7 +146,7 @@ def test_an_edges_own_vlan_without_an_ipv6_block_gets_a_new_vlans_prefix() -> No
     wire, names = wire_of(TAKE_OVER)
     stored = with_vlan_row(wire, 40, {("v6Detail",): ABSENT})
     vlans = readable(EdgeLan(stored, names).addresses)
-    written = put_all(stored, vlans, {"guest": GUEST}, dns_turned({"cams": CAMS}))
+    written = put_all(stored, vlans, {20: GUEST}, dns_turned({40: CAMS}))
     v6 = rows_by_id(written)[40]["v6Detail"]
     assert v6["addressing"]["cidrPrefix"] == 64
 
@@ -159,8 +154,8 @@ def test_an_edges_own_vlan_without_an_ipv6_block_gets_a_new_vlans_prefix() -> No
 def test_a_take_over_writes_the_row_the_api_stored() -> None:
     wire, names = wire_of(SETUP)
     vlans = readable(EdgeLan(wire, names).addresses)
-    del vlans["guest"]
-    written = rows_by_id(put_all(wire, vlans, {"guest": GUEST}, {"cams": CAMS}))
+    del vlans[20]
+    written = rows_by_id(put_all(wire, vlans, {20: GUEST}, {40: CAMS}))
     stored = rows_by_id(wire_of(TAKE_OVER)[0])
     assert written[20] == stored[20]
     ui_shape = copy.deepcopy(stored[40])
@@ -171,9 +166,9 @@ def test_a_take_over_writes_the_row_the_api_stored() -> None:
 def test_an_override_off_writes_the_row_the_api_stored() -> None:
     wire, names = wire_of(LEASE_OVER)
     vlans = readable(EdgeLan(wire, names).addresses) | {
-        "guest": EdgeVlan(address=at(OFF, 20))
+        20: EdgeVlan(address=at(OFF, 20))
     }
-    written = rows_by_id(put_all(wire, vlans, {}, {"cams": CAMS}))
+    written = rows_by_id(put_all(wire, vlans, {}, {40: CAMS}))
     assert written == rows_by_id(wire_of(OFF)[0])
 
 
@@ -186,7 +181,7 @@ def test_an_override_with_a_child_flag_off_is_still_an_override() -> None:
                 row["dhcp"]["override"] = False
 
     found = EdgeLan(edited(wire, child_off), names).networks.taken
-    assert readable_keys(found) == {"guest": GUEST}
+    assert readable_keys(found) == {20: GUEST}
 
 
 def with_vlan_row(wire: EdgeWire, vlan_id: int, changes: Changes) -> EdgeWire:
@@ -216,7 +211,7 @@ def test_an_override_that_differs_only_in_unused_ospf_keys_reads(
 ) -> None:
     wire, names = wire_of(TAKE_OVER)
     changed = with_vlan_row(wire, 20, changes)
-    assert readable_keys(EdgeLan(changed, names).networks.taken) == {"guest": GUEST}
+    assert readable_keys(EdgeLan(changed, names).networks.taken) == {20: GUEST}
 
 
 @pytest.mark.parametrize("value", [ABSENT, None, False], ids=repr)
@@ -227,8 +222,8 @@ def test_the_save_marker_of_an_edges_own_vlan_row_is_not_compared(
     wire, names = wire_of(TAKE_OVER)
     marker: Changes = {("angularUpdate",): value}
     found = EdgeLan(with_vlan_row(wire, vlan_id, marker), names).networks
-    assert readable_keys(found.taken) == {"guest": GUEST}
-    assert readable_keys(found.local) == {"cams": CAMS}
+    assert readable_keys(found.taken) == {20: GUEST}
+    assert readable_keys(found.local) == {40: CAMS}
     differing: Changes = {**marker, ("description",): "lobby"}
     found = EdgeLan(with_vlan_row(wire, vlan_id, differing), names).networks
     held = readable(found.taken if vlan_id == 20 else found.local)
@@ -246,13 +241,13 @@ def test_an_override_unlike_its_take_over_holds_only_that_vlan() -> None:
 
     found = readable(EdgeLan(edited(wire, renamed), names).networks.taken)
     assert found == {
-        "guest": Unrepresentable(
+        20: Unrepresentable(
             'VLAN 20 \'guest\': name is "lobby", not "guest"; an override that'
             " changes it is not supported yet"
         )
     }
     assert readable_keys(EdgeLan(edited(wire, renamed), names).networks.local) == {
-        "cams": CAMS
+        40: CAMS
     }
 
 
@@ -260,3 +255,33 @@ def test_vlan_overrides_that_cannot_be_read_at_all_hold_every_override() -> None
     wire, names = wire_of(TAKE_OVER)
     found = EDGE_OVERRIDES.read(dataclasses.replace(wire, profile=None), names)
     assert found == FieldRead(Unrepresentable("the edge has no profile"), {})
+
+
+@pytest.mark.parametrize(
+    ("vlan_id", "name", "reason"),
+    [
+        (40, "doors", "local VLAN 40 is listed twice: as cams and as doors"),
+        (
+            41,
+            "Cams",
+            (
+                "local VLAN 40 and local VLAN 41 are both named cams in Global Segment;"
+                " give each its own name"
+            ),
+        ),
+    ],
+    ids=["one ID", "one name"],
+)
+def test_two_local_vlans_with_one_id_or_name_hold_the_local_vlans(
+    vlan_id: int, name: str, reason: str
+) -> None:
+    wire, names = wire_of(TAKE_OVER)
+
+    def second(modules: Row) -> None:
+        rows = modules["deviceSettings"]["data"]["lan"]["networks"]
+        (cams,) = (row for row in rows if row["vlanId"] == 40)
+        rows.append(copy.deepcopy(cams) | {"vlanId": vlan_id, "name": name})
+
+    found = EdgeLan(edited(wire, second), names).networks
+    assert found.local == Unrepresentable(reason)
+    assert readable_keys(found.taken) == {20: GUEST}

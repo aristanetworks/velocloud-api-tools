@@ -43,7 +43,7 @@ CHANGED: Final = (
     " nothing sent"
 )
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
-CORP_DHCP: Final[FieldPath] = ("vlans", "corp", "dhcp")
+CORP_DHCP: Final[FieldPath] = ("vlans", "10", "dhcp")
 TWELVE_HOURS: Final[Json] = {"mode": "server", "lease": "12h"}
 LICENCES: Final = "license/getEnterpriseEdgeLicenses"
 
@@ -441,7 +441,7 @@ async def test_a_verify_mismatch_stops() -> None:
     assert done.stop.reason.startswith(
         "Profile ut1-spoke reads differently after the write: "
     )
-    assert "vlans.guest-renamed.vlan_id" in done.stop.reason
+    assert "vlans.20.name" in done.stop.reason
 
 
 async def test_a_profile_renamed_outside_during_its_write_is_followed() -> None:

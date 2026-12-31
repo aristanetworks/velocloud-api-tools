@@ -27,8 +27,8 @@ def make_ge2_access(folder: Path) -> None:
     edit(
         folder,
         SPOKE_FILE,
-        "GE2: {mode: trunk, vlans: [corp, guest, voice], untagged: drop}",
-        "GE2: {mode: access, vlan: corp}",
+        "GE2: {mode: trunk, vlans: [10, 20, 30], untagged: drop}",
+        "GE2: {mode: access, vlan: 10}",
     )
 
 

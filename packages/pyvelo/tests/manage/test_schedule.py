@@ -26,6 +26,7 @@ from schedule_documents import (
     retiring,
     unlisted,
     with_edge,
+    with_guest_lease,
     with_new_neighbor,
     with_profile,
 )
@@ -170,10 +171,7 @@ def test_unsupported_changes_refuse_the_schedule(
 
 def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
     spoke = DOCS.profiles[SPOKE.name]
-    corp = spoke.vlans["corp"].model_copy(update={"vlan_id": 11})
-    docs = with_profile(
-        DOCS, spoke.model_copy(update={"vlans": {**spoke.vlans, "corp": corp}})
-    )
+    docs = with_profile(DOCS, with_guest_lease(spoke, 12))
     held = {("segments", GLOBAL_SEGMENT, "bgp"): "r"}
     seen = {**SEEN, SPOKE_2: Observation(SEEN[SPOKE_2].value, held)}
     result = scheduled(docs, seen)
@@ -228,7 +226,7 @@ def edge_writes(result: Schedule) -> dict[str, tuple[str, list[FieldPath]]]:
 
 def guest_shared(root: Path) -> None:
     text = (root / SPOKE_FILE).read_text()
-    at = text.index("  guest:")
+    at = text.index("  20:")
     shared = "addressing: {mode: shared, address: 172.16.20.1/24}"
     guest = text[at:].replace("addressing: {mode: per_edge}", shared, 1)
     (root / SPOKE_FILE).write_text(text[:at] + guest)
@@ -239,7 +237,7 @@ def test_an_edge_removal_its_profile_rewrites_is_written_in_the_build(
     tmp_path: Path,
 ) -> None:
     result = edited(tmp_path, guest_shared)
-    guest = [("vlans", "guest", "address"), ("vlans", "guest", "fixed")]
+    guest = [("vlans", "20", "address"), ("vlans", "20", "fixed")]
     assert edge_writes(result) == {
         SPOKE_1.name: ("build", guest),
         SPOKE_2.name: ("build", guest),
@@ -250,8 +248,8 @@ def moved_guest_address(root: Path) -> None:
     edit(
         root,
         SPOKE_EDGE_FILES[0],
-        "guest: {address: 10.1.20.1/24}",
-        "guest: {address: 10.1.20.9/24}",
+        "20: {address: 10.1.20.1/24}",
+        "20: {address: 10.1.20.9/24}",
     )
 
 
@@ -261,5 +259,9 @@ def test_a_rewrite_merges_into_the_edges_own_write(tmp_path: Path) -> None:
         s for s in result.steps if isinstance(s, Write) and s.resource == SPOKE_1
     )
     assert write.phase == "build"
-    assert [c.path for c in write.changes] == [("vlans", "guest", "address")]
-    assert write.resent[("vlans", "corp", "address")] == "10.1.10.1/24"
+    assert [c.path for c in write.changes] == [
+        ("vlans", "11", "address"),
+        ("vlans", "11", "fixed"),
+        ("vlans", "20", "address"),
+    ]
+    assert write.resent[("vlans", "20", "fixed")] == []

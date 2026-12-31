@@ -71,10 +71,18 @@ def _stored_whole(row: Mapping[str, Json]) -> str:
     return ", ".join(stated)
 
 
-def _profile_line(name: str, vlan: Read[Vlan], own: str) -> Line:
-    text = CANNOT_SHOW if isinstance(vlan, Unrepresentable) else words(vlan)
+def _numbered(vlan_id: int | None, vlan: VlanSettings) -> str:
+    return f"vlan_id {vlan_id}, {words(vlan, without=('name',))}"
+
+
+def _profile_line(row: Mapping[str, Json], vlan: Read[Vlan], own: str) -> Line:
+    text = (
+        CANNOT_SHOW
+        if isinstance(vlan, Unrepresentable)
+        else _numbered(vlan_id_of(row), vlan)
+    )
     parts = [f"{text} {PROFILE}", *([f"{own} {EDGE}"] if own else [])]
-    return Line(name, "; ".join(parts), whole=isinstance(vlan, Vlan))
+    return Line(_name(row), "; ".join(parts), whole=isinstance(vlan, Vlan))
 
 
 def _lines(
@@ -83,30 +91,35 @@ def _lines(
     """The profile's VLANs with the edge's part of each, then the edge's own."""
     if subject.edge is None:
         for row, vlan in inherited:
-            yield _profile_line(_name(row), vlan, "")
+            yield _profile_line(row, vlan, "")
         return
     reading = subject.edge_reading
     taken = {} if reading is None else reading.value.vlan_overrides
     edge_rows = {vlan_id_of(row): row for row in networks(subject.edge)}
     for made, vlan in inherited:
         name = _name(made)
-        row = edge_rows.pop(vlan_id_of(made), None)
-        if name in taken:
-            text = f"vlan_id {vlan_id_of(made)}, {words(taken[name])} {EDGE}"
+        vlan_id = vlan_id_of(made)
+        row = edge_rows.pop(vlan_id, None)
+        if vlan_id is not None and vlan_id in taken:
+            text = f"{_numbered(vlan_id, taken[vlan_id])} {EDGE}"
             yield Line(name, text, overridden=True)
         elif row is not None and row.get("override") is True:
             text = f"{_stored_whole(row)} {EDGE}"
             yield Line(name, text, whole=False, overridden=True)
         else:
             document = {} if reading is None else reading.value.vlans
-            own = words(document[name]) if name in document else _own_address(row, vlan)
-            yield _profile_line(name, vlan, own)
+            own = (
+                words(document[vlan_id])
+                if vlan_id is not None and vlan_id in document
+                else _own_address(row, vlan)
+            )
+            yield _profile_line(made, vlan, own)
     local = {} if reading is None else reading.value.local_vlans
-    for row in edge_rows.values():
-        name = _name(row)
-        whole = name in local
-        text = words(local[name]) if whole else _stored_whole(row)
-        yield Line(name, f"only on this edge, {text} {EDGE}", whole=whole)
+    for vlan_id, row in edge_rows.items():
+        vlan = None if vlan_id is None else local.get(vlan_id)
+        whole = vlan is not None
+        text = _stored_whole(row) if vlan is None else _numbered(vlan_id, vlan)
+        yield Line(_name(row), f"only on this edge, {text} {EDGE}", whole=whole)
 
 
 @dataclass(frozen=True)

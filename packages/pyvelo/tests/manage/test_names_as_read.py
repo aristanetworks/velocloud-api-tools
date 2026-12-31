@@ -23,7 +23,7 @@ def test_a_vlan_name_with_an_ampersand_holds_nothing() -> None:
     seen = read_spoke(rename)
     assert seen.held == {}
     assert isinstance(seen.value, Profile)
-    assert "Voice & Data" in seen.value.vlans
+    assert seen.value.vlans[10].name == "Voice & Data"
 
 
 def test_a_rule_name_with_punctuation_holds_nothing() -> None:

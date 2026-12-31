@@ -154,39 +154,41 @@ def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None
     docs = without_guest(DEFAULTED)
     spoke = SEEN[SPOKE].value
     assert isinstance(spoke, Profile)
-    corp = spoke.vlans["corp"]
+    corp = spoke.vlans[10]
     lease = corp.dhcp.model_copy(update={"lease": timedelta(hours=12)})
-    vlans = {**spoke.vlans, "corp": corp.model_copy(update={"dhcp": lease})}
+    vlans = {**spoke.vlans, 10: corp.model_copy(update={"dhcp": lease})}
     seen = {**SEEN, SPOKE: Observation(spoke.model_copy(update={"vlans": vlans}), {})}
     p = planned(docs, seen, SEEN)
     outcomes = {c.path[:2]: c.outcome for c in comparison(p, SPOKE).changes}
-    assert outcomes[("vlans", "corp")] is FieldOutcome.DRIFT
+    assert outcomes[("vlans", "10")] is FieldOutcome.DRIFT
     assert checked_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen) == ()
 
 
 def test_a_partly_written_map_has_the_written_entries_and_the_vcos_others() -> None:
     spoke = SEEN[SPOKE].value
     assert isinstance(spoke, Profile)
-    corp = spoke.vlans["corp"]
+    corp = spoke.vlans[10]
     wanted, stored = (
         spoke.model_copy(update={"vlans": dict.fromkeys(names, corp)})
         for names in (
-            ("corp", "added", "partial", "gone"),
-            ("corp", "removed", "extra"),
+            (10, 40, 50, 60),
+            (10, 20, 30),
         )
     )
     state = State({SPOKE: wanted}, {SPOKE: stored}, {}, {SPOKE}, {SPOKE: "observed"})
     state.set(SPOKE, ("vlans",), "both")
     state.written[SPOKE] = [
-        FieldChange(("vlans", name, "vlan_id"), FieldOutcome.APPLY, old, new, old)
-        for name, old, new in (
-            ("added", ABSENT, 40),
-            ("partial", ABSENT, 50),
-            ("removed", 20, ABSENT),
+        FieldChange(
+            ("vlans", added_or_removed, "name"), FieldOutcome.APPLY, old, new, old
+        )
+        for added_or_removed, old, new in (
+            ("40", ABSENT, "added"),
+            ("50", ABSENT, "partly added"),
+            ("20", "removed", ABSENT),
         )
     ]
-    state.waiting[SPOKE, ("vlans",)] = [("vlans", "partial", "segment")]
-    assert state.map_keys(SPOKE, ("vlans",)) == {"corp", "added", "extra"}
+    state.waiting[SPOKE, ("vlans",)] = [("vlans", "50", "segment")]
+    assert state.map_keys(SPOKE, ("vlans",)) == {"10", "40", "30"}
 
 
 def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:
@@ -208,7 +210,7 @@ def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:
         1,
         (
             (
-                "Edge ut1-spoke-1 vlans names guest,"
+                "Edge ut1-spoke-1 vlans names 20,"
                 " which Profile ut1-spoke-b vlans lacks after this step"
             ),
         ),
@@ -260,7 +262,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
         update={
             "vlans": {
                 **edge.vlans,
-                "corp": EdgeVlan(address=IPv4Interface("10.1.10.2/24")),
+                10: EdgeVlan(address=IPv4Interface("10.1.10.2/24")),
             }
         }
     )
@@ -316,18 +318,18 @@ def test_a_held_referrer_is_not_checked_against_a_profile_it_moves_to() -> None:
 
 def test_a_write_removes_an_entry_only_with_every_leaf_planned_under_it() -> None:
     gone = FieldChange(
-        ("vlans", "guest", "vlan_id"), FieldOutcome.APPLY, 30, ABSENT, 30
+        ("vlans", "20", "name"), FieldOutcome.APPLY, "guest", ABSENT, "guest"
     )
-    lease = ("vlans", "guest", "dhcp", "lease")
+    lease = ("vlans", "20", "dhcp", "lease")
     kept = FieldChange(lease, FieldOutcome.HELD, "24h", ABSENT, "5h", "r")
     step = Write(SPOKE, "deviceSettings", (gone,), "build")
     whole = ResourceComparison(SPOKE, Action.UPDATE, (gone,), Life.RECORDED)
-    assert removed_keys(step, ("vlans",), whole) == {"guest"}
+    assert removed_keys(step, ("vlans",), whole) == {"20"}
     partial = replace(whole, changes=(gone, kept))
     assert removed_keys(step, ("vlans",), partial) == frozenset()
     lost = FieldChange(lease, FieldOutcome.CONVERGED, "24h", ABSENT, ABSENT)
     converged = replace(whole, changes=(gone, lost))
-    assert removed_keys(step, ("vlans",), converged) == {"guest"}
+    assert removed_keys(step, ("vlans",), converged) == {"20"}
     only_lost = replace(whole, changes=(lost,))
     firewall = Write(SPOKE, "firewall", (), "build")
     for written in (firewall, replace(firewall, creation=True)):

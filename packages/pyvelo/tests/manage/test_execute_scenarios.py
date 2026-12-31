@@ -54,7 +54,7 @@ from schedule_helpers import (
 from state_helpers import stored
 
 SPOKE_WRITE: Final = "write Profile ut1-spoke device settings"
-CORP_ADDRESS: Final = "corp: {address: 10.1.10.1/24}"
+CORP_ADDRESS: Final = "10: {address: 10.1.10.1/24}"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
 
 
@@ -135,7 +135,7 @@ async def test_an_edge_address_changed_with_a_lost_vlan_id_write_is_written(
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     change_corp_vlan_id(files)
-    edit(files, SPOKE_EDGE_FILES[0], CORP_ADDRESS, "corp: {address: 10.1.10.9/24}")
+    edit(files, SPOKE_EDGE_FILES[0], "10.1.10.1/24", "10.1.10.9/24")
     docs = load(files)
     fake.lose_next(UPDATE)
     assert (await run(fake, docs, state)).executed is not None
@@ -160,7 +160,7 @@ async def test_an_edge_address_set_in_the_vco_after_a_lost_vlan_id_write_stays_d
     assert network_named(fake, configuration, "corp")["cidrIp"] == "10.1.10.5"
 
 
-async def test_a_vlan_id_change_keeps_an_edge_address_drifted_in_the_vco(
+async def test_a_vlan_id_change_is_refused_while_an_edge_address_is_drifted_in_the_vco(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -168,15 +168,16 @@ async def test_a_vlan_id_change_keeps_an_edge_address_drifted_in_the_vco(
     edit_corp_address(fake, configuration, "10.1.10.5")
     files = copy_hub_and_spokes(tmp_path)
     change_corp_vlan_id(files)
+    sent = len(writes(fake))
     report = await run(fake, load(files), state)
-    assert report.executed is not None
-    assert report.executed.stop is None
+    assert report.refused is not None
+    assert (
+        "Edge ut1-spoke-1 vlans.10.address: last applied, files and VCO all differ"
+        in report.refused
+    )
+    assert len(writes(fake)) == sent
     rows = device_settings_row(fake, configuration)["data"]["lan"]["networks"]
-    assert {row["vlanId"]: row["cidrIp"] for row in rows}[11] == "10.1.10.5"
-    again = await run(fake, load(files), state)
-    assert not again.ok
-    assert again.executed is not None
-    assert again.executed.sent == 0
+    assert {row["vlanId"]: row["cidrIp"] for row in rows}[10] == "10.1.10.5"
 
 
 async def test_a_drifted_address_stays_drift_after_a_stopped_vlan_id_change(

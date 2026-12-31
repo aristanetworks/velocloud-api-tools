@@ -59,7 +59,7 @@ async def test_a_run_wrong_in_several_ways_is_refused_for_all_of_them_in_order(
     edit(files, SPOKE_FILE, "application: Salesforce", "application: Salesforse")
     routed = "GE3: {mode: wan, addressing: dhcp, advertise: false}"
     edit(files, SPOKE_FILE, routed, "GE3: {mode: disabled}")
-    access = "overrides:\n  interfaces:\n    GE3: {mode: access, vlan: corp}\n"
+    access = "overrides:\n  interfaces:\n    GE3: {mode: access, vlan: 10}\n"
     docs = stated(files, remove="  GE3: {}\n", add=access)
     planned = await plan_unwritten(docs, fake.client(), stored(state))
     assert not isinstance(planned, Planned)
@@ -71,7 +71,7 @@ async def test_a_run_wrong_in_several_ways_is_refused_for_all_of_them_in_order(
         f"{ports}the profile's port is routed",
         f"{spoke}{rule}: no application named 'Salesforse'",
         (
-            f"{spoke}vlans.guest: removing VLAN guest (VLAN ID 20) is refused while"
+            f"{spoke}vlans.20: removing VLAN 20 (guest) is refused while"
             " edge ut1-spoke-2 takes it over in the VCO, which would keep it as a"
             " local VLAN of the edge"
         ),

@@ -55,7 +55,7 @@ ROUTED_KEYS_ADDED: Final = (
 
 def corp_moved_guest_dropped() -> Documents:
     edge = U1.edges[SPOKE_1.name]
-    spoke = edge.model_copy(update={"vlans": {"corp": NEW_CORP}})
+    spoke = edge.model_copy(update={"vlans": {10: NEW_CORP}})
     return replace(U1, edges={**U1.edges, SPOKE_1.name: spoke})
 
 

@@ -31,8 +31,8 @@ from vlan_override_helpers import SPOKE_2_FILE, spoke_profile_family
 
 PROFILE_GE3 = "GE3: {mode: wan, addressing: dhcp, advertise: false}"
 MOVED_VLANS: Final[Mapping[str, Json]] = {
-    "corp": {"address": "10.2.10.2/24"},
-    "guest": {"address": "10.2.20.1/24"},
+    "10": {"address": "10.2.10.2/24"},
+    "20": {"address": "10.2.20.1/24"},
 }
 SECOND: Final[Json] = {"mode": "public", "interfaces": ["GE3"], "vlan": 7}
 LINKED = {"GE3": {**WAN, **USER_DEFINED}}
@@ -147,7 +147,7 @@ async def test_a_new_edge_over_a_port_with_subinterfaces_is_refused_before_any_c
     del data["interfaces"]["GE3"]
     data["overrides"] = {"interfaces": {"GE3": dict(WAN)}}
     for name, vlan in data["vlans"].items():
-        vlan["address"] = {"corp": "10.9.10.1/24", "guest": "10.9.20.1/24"}[name]
+        vlan["address"] = {10: "10.9.10.1/24", 20: "10.9.20.1/24"}[name]
     _ = (folder / "edges/ut1-spoke-9.yaml").write_text(yaml.safe_dump(data))
     edit(folder, SPOKE_FILE, PROFILE_GE3, f"{PROFILE_GE3[:-1]}, description: core}}")
     family = spoke_profile_family(fake, state)

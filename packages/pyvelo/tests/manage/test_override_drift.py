@@ -500,7 +500,7 @@ async def test_a_roll_back_that_gives_the_override_up_removes_the_subinterface(
     assert await converged(fake, DOCS, state)
 
 
-@pytest.mark.parametrize("named", [("vlans", "corp", "address"), ()], ids=render_path)
+@pytest.mark.parametrize("named", [("vlans", "10", "address"), ()], ids=render_path)
 async def test_a_roll_back_of_something_else_keeps_the_edge_s_subinterface(
     tmp_path: Path, named: FieldPath
 ) -> None:

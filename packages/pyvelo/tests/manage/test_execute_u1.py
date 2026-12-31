@@ -60,7 +60,7 @@ async def test_interrupted_u1_removes_the_new_profiles_template(
     resumed = await run(fake, DOCS, tmp_path)
     assert resumed.ok
     spoke, wanted = await spoke_profile(fake), DOCS.profiles[SPOKE.name]
-    assert "Corporate" not in spoke.vlans
+    assert 1 not in spoke.vlans
     assert spoke.vlans == wanted.vlans
     assert spoke.models == wanted.models
     segment, stated = spoke.segments[GLOBAL_SEGMENT], wanted.segments[GLOBAL_SEGMENT]

@@ -61,7 +61,7 @@ class EdgeLan:
         return profile_vlans(self.wire, self.names)
 
     @property
-    def addresses(self) -> Read[dict[str, EdgeVlan]]:
+    def addresses(self) -> Read[dict[int, EdgeVlan]]:
         """The edge addresses on inherited VLANs."""
         return edge_vlans(self.wire, self.profile_vlans)
 
@@ -125,7 +125,7 @@ class EdgeReadingField[T]:
         return self.select(EdgeLan(wire, names))
 
 
-EDGE_VLANS: Final = EdgeReadingField[dict[str, EdgeVlan]](
+EDGE_VLANS: Final = EdgeReadingField[dict[int, EdgeVlan]](
     "vlans", lambda lan: FieldRead(lan.addresses, {})
 )
 EDGE_INTERFACES: Final = EdgeReadingField[dict[str, EdgeInterface]](
@@ -134,7 +134,7 @@ EDGE_INTERFACES: Final = EdgeReadingField[dict[str, EdgeInterface]](
 EDGE_LAGS: Final = EdgeReadingField[dict[str, Lag]](
     "lags", lambda lan: keyed_field(lan.lags)
 )
-EDGE_LOCAL_VLANS: Final = EdgeReadingField[dict[str, LocalVlan]](
+EDGE_LOCAL_VLANS: Final = EdgeReadingField[dict[int, LocalVlan]](
     "local_vlans", lambda lan: keyed_field(lan.networks.local)
 )
 EDGE_OVERRIDES: Final = EdgeReadingField[EdgeOverrides | None](

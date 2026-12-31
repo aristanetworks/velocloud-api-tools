@@ -374,14 +374,14 @@ def test_layout(tmp_path: Path) -> None:
 
 
 def test_a_resource_file_is_one_sorted_line_per_leaf(tmp_path: Path) -> None:
-    address = ("vlans", "corp", "address")
+    address = ("vlans", "10", "address")
     written(
         tmp_path,
         lambda s: s.set_id(SPOKE, 1),
         lambda s: s.record(SPOKE, flat({("zone",): "z", address: "10.1.10.1/24"})),
     )
     text = (tmp_path / SPOKE_FILE).read_text()
-    assert text == 'vlans.corp.address: "10.1.10.1/24"\nzone: "z"\n'
+    assert text == 'vlans.10.address: "10.1.10.1/24"\nzone: "z"\n'
 
 
 def test_forgetting_everything_leaves_only_the_enterprise(tmp_path: Path) -> None:

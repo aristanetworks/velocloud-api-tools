@@ -103,9 +103,7 @@ def test_held_paths_leave_the_flat_leaves() -> None:
         kind="Profile",
         name="ut1-hub",
         vlans={
-            "corp": Vlan(
-                vlan_id=10, addressing=PerEdge(mode="per_edge"), advertise=True
-            )
+            10: Vlan(name="corp", addressing=PerEdge(mode="per_edge"), advertise=True)
         },
     )
     flat = observed_flat(Observation(profile, {("vlans",): "x"}))
@@ -131,8 +129,8 @@ def test_render_observations() -> None:
         kind="Profile",
         name="ut1-spoke",
         vlans={
-            "voice": Vlan(
-                vlan_id=30,
+            30: Vlan(
+                name="voice",
                 addressing=Shared(
                     mode="shared", address=IPv4Interface("172.16.30.1/24")
                 ),
@@ -142,7 +140,7 @@ def test_render_observations() -> None:
     )
     observations = {
         ResourceKey("Profile", "ut1-spoke"): Observation(
-            profile, {("vlans", "voice", "dhcp"): "vlan 'voice': relay mode"}
+            profile, {("vlans", "30", "dhcp"): "vlan 'voice': relay mode"}
         ),
         ResourceKey("AddressGroup", "ut1-dc-servers"): Observation(group, {}),
     }
@@ -156,13 +154,13 @@ def test_render_observations() -> None:
         '  kind = "Profile"\n'
         '  name = "ut1-spoke"\n'
         "  version = 1\n"
-        '  vlans.voice.addressing = {"address":"172.16.30.1/24","mode":"shared"}\n'
-        "  vlans.voice.advertise = true\n"
-        "  vlans.voice.dns_proxy = true\n"
-        "  vlans.voice.ping_response = true\n"
-        '  vlans.voice.segment = "Global Segment"\n'
-        "  vlans.voice.vlan_id = 30\n"
-        "  ? vlans.voice.dhcp: vlan 'voice': relay mode\n"
+        '  vlans.30.addressing = {"address":"172.16.30.1/24","mode":"shared"}\n'
+        "  vlans.30.advertise = true\n"
+        "  vlans.30.dns_proxy = true\n"
+        '  vlans.30.name = "voice"\n'
+        "  vlans.30.ping_response = true\n"
+        '  vlans.30.segment = "Global Segment"\n'
+        "  ? vlans.30.dhcp: vlan 'voice': relay mode\n"
     )
 
 
@@ -334,21 +332,21 @@ def test_read_resource_reads_one_object_as_the_snapshot_read_does() -> None:
     assert read_resource(found, ResourceKey("Edge", "nowhere"), names) is None
 
 
-CORP: Final = Vlan(vlan_id=10, addressing=PerEdge(mode="per_edge"), advertise=True)
+CORP: Final = Vlan(name="corp", addressing=PerEdge(mode="per_edge"), advertise=True)
 RELAY: Final = Unrepresentable("vlan 'voice': relay mode")
 
 
 def test_a_keyed_field_holds_only_the_key_it_cannot_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    by_key = {"corp": CORP, "voice": RELAY}
+    by_key = {"10": CORP, "30": RELAY}
     monkeypatch.setattr(bindings, "PROFILE", (fixed_per_key("vlans", by_key),))
     monkeypatch.setattr(bindings, "PROFILE_SEGMENT", ())
     observation = read_hub_profile()
-    assert observation.held == {("vlans", "voice"): RELAY.reason}
+    assert observation.held == {("vlans", "30"): RELAY.reason}
     leaves = observed_flat(observation).leaves
-    assert leaves[("vlans", "corp", "vlan_id")] == 10
-    assert not [p for p in leaves if p[:2] == ("vlans", "voice")]
+    assert leaves[("vlans", "10", "name")] == "corp"
+    assert not [p for p in leaves if p[:2] == ("vlans", "30")]
 
 
 def test_a_keyed_field_read_as_a_whole_unrepresentable_holds_the_field(

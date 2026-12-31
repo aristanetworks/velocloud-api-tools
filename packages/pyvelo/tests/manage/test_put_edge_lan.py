@@ -60,7 +60,7 @@ def routed(wire: EdgeWire, port: str) -> Any:
     return row_named(data["routedInterfaces"], port)
 
 
-def put_vlans_at(wire: EdgeWire, value: dict[str, EdgeVlan], stage: str) -> EdgeWire:
+def put_vlans_at(wire: EdgeWire, value: dict[int, EdgeVlan], stage: str) -> EdgeWire:
     return EDGE_VLANS_PUT.put(wire, value, desired_at(stage))
 
 
@@ -91,7 +91,7 @@ def test_edge_puts_are_registered() -> None:
 
 def test_new_edge_rows_copy_the_profile_row_and_derive_ports() -> None:
     before = derived_before(provisioned(SPOKE_EDGES_STAGE, SPOKE_1))
-    put = put_vlans_at(before, {"corp": CORP, "guest": GUEST}, SPOKE_EDGES_STAGE)
+    put = put_vlans_at(before, {10: CORP, 20: GUEST}, SPOKE_EDGES_STAGE)
     written, stored = edge_filled(put), edge_filled(spoke_1())
     assert [r["interfaces"] for r in networks(written)] == [
         ["GE1", "GE2"],
@@ -104,7 +104,7 @@ def test_new_edge_rows_copy_the_profile_row_and_derive_ports() -> None:
 
 def test_removing_an_address_keeps_the_stored_prefix() -> None:
     wire = spoke_1()
-    written = put_vlans_at(wire, {"guest": GUEST}, SPOKE_EDGES_STAGE)
+    written = put_vlans_at(wire, {20: GUEST}, SPOKE_EDGES_STAGE)
     assert row(written, "corp")["cidrIp"] is None
     assert row(written, "corp")["cidrPrefix"] == row(wire, "corp")["cidrPrefix"] == 24
 
@@ -112,7 +112,7 @@ def test_removing_an_address_keeps_the_stored_prefix() -> None:
 def test_edge_vlan_put_refuses_an_edge_without_profile() -> None:
     wire = dataclasses.replace(spoke_1(), profile=None)
     with pytest.raises(PutError, match="no profile"):
-        put_vlans_at(wire, {"corp": CORP}, SPOKE_EDGES_STAGE)
+        put_vlans_at(wire, {10: CORP}, SPOKE_EDGES_STAGE)
 
 
 def with_corp_prefix(wire: EdgeWire, length: int) -> EdgeWire:
@@ -120,7 +120,7 @@ def with_corp_prefix(wire: EdgeWire, length: int) -> EdgeWire:
     _, names = edge_at(SPOKE_EDGES_STAGE, "ut1-spoke-1")
     vlans = readable(VLANS.get(wire.profile, names))
     narrow = PerEdge(mode="per_edge", prefix_length=length)
-    vlans["corp"] = vlans["corp"].model_copy(update={"addressing": narrow})
+    vlans[10] = vlans[10].model_copy(update={"addressing": narrow})
     profile = put_vlans(wire.profile, vlans, desired_at(SPOKE_EDGES_STAGE))
     return dataclasses.replace(wire, profile=profile)
 
@@ -128,8 +128,8 @@ def with_corp_prefix(wire: EdgeWire, length: int) -> EdgeWire:
 @pytest.mark.parametrize("length", [25, 28, 30])
 def test_edge_rows_carry_the_pool_of_the_profile_prefix(length: int) -> None:
     wire = with_corp_prefix(spoke_1(), length)
-    value = {"corp": EdgeVlan(address=IPv4Interface(f"10.1.10.1/{length}"))}
-    written = put_vlans_at(wire, value | {"guest": GUEST}, SPOKE_EDGES_STAGE)
+    value = {10: EdgeVlan(address=IPv4Interface(f"10.1.10.1/{length}"))}
+    written = put_vlans_at(wire, value | {20: GUEST}, SPOKE_EDGES_STAGE)
     pool = dhcp_pool(length)
     corp = row(written, "corp")
     assert (corp["netmask"], corp["baseDhcpAddr"], corp["numDhcpAddr"]) == (
@@ -138,13 +138,13 @@ def test_edge_rows_carry_the_pool_of_the_profile_prefix(length: int) -> None:
         pool.count,
     )
     names = edge_at(SPOKE_EDGES_STAGE, "ut1-spoke-1")[1]
-    assert EdgeLan(written, names).addresses == value | {"guest": GUEST}
+    assert EdgeLan(written, names).addresses == value | {20: GUEST}
 
 
 def test_profile_prefix_change_rewrites_the_edge_pool() -> None:
     wire = with_corp_prefix(spoke_1(), 25)
     assert row(wire, "corp")["numDhcpAddr"] == dhcp_pool(24).count
-    value = {"corp": EdgeVlan(address=IPv4Interface("10.1.10.1/25")), "guest": GUEST}
+    value = {10: EdgeVlan(address=IPv4Interface("10.1.10.1/25")), 20: GUEST}
     corp = row(put_vlans_at(wire, value, SPOKE_EDGES_STAGE), "corp")
     pool = dhcp_pool(25)
     assert (corp["netmask"], corp["baseDhcpAddr"], corp["numDhcpAddr"]) == (
@@ -160,8 +160,8 @@ def test_a_missing_row_on_an_addressed_edge_is_refused() -> None:
         lan["networks"] = [r for r in lan["networks"] if r["name"] != "voice"]
 
     wire = edited(spoke_1(), drop_voice)
-    with pytest.raises(PutError, match="voice"):
-        put_vlans_at(wire, {"corp": CORP, "guest": GUEST}, SPOKE_EDGES_STAGE)
+    with pytest.raises(PutError, match=r"no row for VLAN 30 \(voice\)"):
+        put_vlans_at(wire, {10: CORP, 20: GUEST}, SPOKE_EDGES_STAGE)
 
 
 def test_an_edge_vlan_row_the_profile_lacks_is_refused() -> None:
@@ -183,7 +183,7 @@ def test_existing_rows_keep_their_interfaces() -> None:
     stage = "35-scratch-vlan"
     wire, names = edge_at(stage, "ut1-spoke-1")
     value = readable(EdgeLan(wire, names).addresses)
-    value["corp"] = EdgeVlan(address=IPv4Interface("10.9.10.1/24"))
+    value[10] = EdgeVlan(address=IPv4Interface("10.9.10.1/24"))
     written = put_vlans_at(wire, value, stage)
     assert row(written, "corp")["cidrIp"] == "10.9.10.1"
     assert [r["interfaces"] for r in networks(written)] == [

@@ -32,13 +32,12 @@ from vlan_override_helpers import (
 
 GE2: Final = ("interfaces", "GE2")
 OVERRIDE_GE2: Final = ("overrides", "interfaces", "GE2")
-UI_TRUNK: Final = Trunk(mode="trunk", vlans=("corp", "guest"))
-IDS: Final = {"corp": 10, "guest": 20, "voice": 30, "cams": 40}
+UI_TRUNK: Final = Trunk(mode="trunk", vlans=(10, 20))
 CAMS: Final = (
-    "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true}\n"
+    "local_vlans:\n  40: {name: cams, address: 10.2.40.1/26, advertise: true}\n"
 )
 OVERRIDES_YAML: Final = (
-    "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [corp, guest]}\n"
+    "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [10, 20]}\n"
 )
 TAKEN_OVER: Final = (
     "edges/ut1-spoke-2.yaml interfaces.GE2 (device settings): last applied and files"
@@ -54,7 +53,7 @@ def ui_take_over(
     fake: FakeVco, state: Path, trunk: Trunk = UI_TRUNK, **changes: Json
 ) -> None:
     made = row_named(spoke_profile_family(fake, state)["lan"]["interfaces"], "GE2")
-    row = switched_override_row(made, trunk, IDS) | changes
+    row = switched_override_row(made, trunk) | changes
     spoke_2_lan(fake, state)["interfaces"] = [row]
     spoke_2_vlan(fake, state, 30)["interfaces"] = []
 
@@ -103,22 +102,24 @@ async def test_adopting_a_switched_take_over_names_its_vlans(tmp_path: Path) -> 
     assert (folder / SPOKE_2_FILE).read_text() == (
         before.replace("  GE2: {}\n", "")
         + "overrides:\n  interfaces:\n    GE2:\n      mode: trunk\n"
-        + "      vlans: [corp, guest]\n"
+        + "      vlans: [10, 20]\n"
     )
     assert await adopted_converge(fake, folder, state)
 
 
-async def test_adopting_a_take_over_names_a_local_vlan_by_name(tmp_path: Path) -> None:
+async def test_adopting_a_take_over_names_a_local_vlan_by_its_id(
+    tmp_path: Path,
+) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
     with (folder / SPOKE_2_FILE).open("a") as file:
         _ = file.write(CAMS)
     docs = load(folder)
     assert (await run(fake, docs, state)).ok
-    ui_take_over(fake, state, Trunk(mode="trunk", vlans=("cams", "corp")))
+    ui_take_over(fake, state, Trunk(mode="trunk", vlans=(10, 40)))
     result = await adopted(fake, docs, folder, state, Named(SPOKE_2, GE2))
     assert isinstance(result, Adopted)
-    assert "    GE2:\n      mode: trunk\n      vlans: [cams, corp]\n" in (
+    assert "    GE2:\n      mode: trunk\n      vlans: [10, 40]\n" in (
         (folder / SPOKE_2_FILE).read_text()
     )
     assert await adopted_converge(fake, folder, state)

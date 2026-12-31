@@ -128,11 +128,11 @@ class HoldCause(StrEnum):
 
 
 class WaitedVlan(NamedTuple):
-    """A profile VLAN that still has its name and VLAN ID, as a change of it is held."""
+    """A profile VLAN that the VCO still has as it was, as a change of it is held."""
 
     name: str
     vlan_id: int
-    change: Literal["removal", "new VLAN ID"]
+    change: Literal["removal", "new name"]
 
     @override
     def __str__(self) -> str:

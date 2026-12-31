@@ -14,10 +14,10 @@ from execute_helpers import (
     applied_to_an_empty_vco,
     converged,
     fail_read_after,
-    first_network,
     group_folder,
     group_row,
     lower_default_rule,
+    name_a_rule_too_long,
     observed_documents,
     record_all,
     record_in,
@@ -314,13 +314,13 @@ async def test_a_profile_made_outside_during_the_run_stops_it_at_its_create() ->
 async def test_a_reading_the_state_cannot_hold_after_a_step_is_a_failed_save() -> None:
     fake, store = FakeVco(), Store()
 
-    def name_a_vlan_too_long(_params: dict[str, Json], made: Json) -> None:
+    def make_reading_too_long(_params: dict[str, Json], made: Json) -> None:
         assert isinstance(made, dict)
         number = made["id"]
         assert isinstance(number, int)
-        first_network(fake, number)["name"] = "v" * 1100
+        name_a_rule_too_long(fake, number)
 
-    fake.after[CLONE] = name_a_vlan_too_long
+    fake.after[CLONE] = make_reading_too_long
     with pytest.raises(StateSaveError, match=r"could not be saved: .*cannot be stored"):
         _ = await run_on(fake, DOCS, store)
     assert writes(fake) == [INSERT_GROUP, CLONE]

@@ -50,7 +50,7 @@ async def test_an_address_is_found_in_the_vlan_that_holds_it() -> None:
     found = groups_of(await asked(lab(), "10.2.10.7"))
     assert found["edge ut1-spoke-2  section=vlans"] == [
         (
-            "  corp: advertise true, vlan_id 10, addressing per_edge [profile];"
+            "  corp: vlan_id 10, advertise true, addressing per_edge [profile];"
             " address 10.2.10.1/24 [edge]"
         )
     ]

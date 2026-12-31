@@ -108,14 +108,13 @@ def put_override_port(
     module: dict[str, Json],
     port: str,
     want: PortOverride,
-    ids: Mapping[str, int],
 ) -> None:
     """Set one port override, replacing any row of the opposite kind."""
     family = edge_family_of(wire)
     if reason := override_refusal(wire, family, port, want):
         raise PutError(f"port {port}: {reason}")
     if not isinstance(want, Routed):
-        put_switched_override(wire, module, port, want, ids)
+        put_switched_override(wire, module, port, want)
         return
     made = profile_row(wire, family, port)
     if made is None:

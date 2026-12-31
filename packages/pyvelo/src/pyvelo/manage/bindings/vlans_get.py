@@ -10,7 +10,6 @@ from pyvelo.manage.bindings.helpers import (
     built,
     cidr,
     module_data,
-    read_keyed,
     rows_at,
     segment_ids,
     typed,
@@ -19,7 +18,16 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.vlan_dhcp_get import DhcpWire, pool_problem, read_dhcp
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.identity import ConfiguredWire
-from pyvelo.manage.model.vlan import PerEdge, Shared, Vlan, prefix_length
+from pyvelo.manage.model.common import VLAN_IDS
+from pyvelo.manage.model.vlan import (
+    NamedVlan,
+    PerEdge,
+    Shared,
+    Vlan,
+    prefix_length,
+    same_name_problems,
+    vlan_label,
+)
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire.row_tables import VLAN_ROW, meanings
 
@@ -55,14 +63,14 @@ def is_local(row: Mapping[str, Json], profile_ids: Container[int]) -> bool:
     return row.get("override") is True and local
 
 
-def vlan_names(wire: ProfileWire) -> dict[int, tuple[str, ...]]:
-    """The names of the profile's VLANs by VLAN ID; more than one is a clash."""
-    found: dict[int, tuple[str, ...]] = {}
-    for row in networks(wire):
-        vlan_id, name = row.get("vlanId"), row.get("name")
-        if isinstance(vlan_id, int) and isinstance(name, str):
-            found[vlan_id] = (*found.get(vlan_id, ()), name)
-    return found
+def vlan_names(wire: ProfileWire) -> dict[int, str]:
+    """The name of each VLAN the profile stores, by VLAN ID."""
+    return {
+        vlan_id: name
+        for row in networks(wire)
+        if (vlan_id := vlan_id_of(row)) is not None
+        and isinstance(name := row.get("name"), str)
+    }
 
 
 def _prefix_length(label: str, netmask: str | None) -> Read[int]:
@@ -127,17 +135,25 @@ def _profile_fixed_ips(label: str, meant: dict[str, Json]) -> Unrepresentable | 
     )
 
 
+def _no_vlan_id(label: str, row: _Network) -> Unrepresentable | None:
+    if row["vlanId"] in VLAN_IDS:
+        return None
+    return Unrepresentable(f"{label}: vlanId {row['vlanId']} is no VLAN ID")
+
+
 def read_vlan(
     raw: dict[str, Json], segments: Mapping[int, str]
-) -> Read[tuple[str, Vlan]]:
-    """One VLAN row's name and VLAN, given segment names by ID, or why not."""
+) -> Read[tuple[int, Vlan]]:
+    """One VLAN row's VLAN ID and VLAN, given segment names by ID, or why not."""
     label = f"vlan {raw.get('name')!r}"
     meant = meanings(raw, VLAN_ROW)
     row = typed(label, meant, _Network)
     if isinstance(row, Unrepresentable):
         return row
-    if problem := unread_key(label, meant, VLAN_ROW) or _profile_fixed_ips(
-        label, meant
+    if problem := (
+        unread_key(label, meant, VLAN_ROW)
+        or _profile_fixed_ips(label, meant)
+        or _no_vlan_id(label, row)
     ):
         return problem
     segment = segments.get(row["segmentId"])
@@ -152,7 +168,7 @@ def read_vlan(
     vlan = built(
         label,
         lambda: Vlan(
-            vlan_id=row["vlanId"],
+            name=str(row["name"]),
             segment=segment,
             addressing=addressing,
             dhcp=dhcp,
@@ -161,7 +177,7 @@ def read_vlan(
             advertise=row["advertise"],
         ),
     )
-    return vlan if isinstance(vlan, Unrepresentable) else (str(row["name"]), vlan)
+    return vlan if isinstance(vlan, Unrepresentable) else (row["vlanId"], vlan)
 
 
 def vlan_id_of(row: Mapping[str, Json]) -> int | None:
@@ -169,26 +185,33 @@ def vlan_id_of(row: Mapping[str, Json]) -> int | None:
     return whole(row.get("vlanId"))
 
 
-def _vlans(wire: ProfileWire, names: Names) -> Read[dict[str, Vlan]]:
-    """The profile's VLANs by name; one unreadable VLAN holds them all."""
+def listed_twice(label: str, first: str, second: str) -> Unrepresentable:
+    """Why VLANs cannot be read when two rows, of these names, have one VLAN ID."""
+    return Unrepresentable(f"{label} is listed twice: as {first} and as {second}")
+
+
+def _vlans(wire: ProfileWire, names: Names) -> Read[dict[int, Vlan]]:
+    """The profile's VLANs by VLAN ID; one unreadable VLAN holds them all."""
     del names
     segments = segment_ids(wire)
-    by_id: dict[int, str] = {}
-
-    def read(raw: dict[str, Json]) -> Read[tuple[str, Vlan]]:
-        found = read_vlan(raw, segments)
-        if isinstance(found, Unrepresentable):
-            return found
-        name, vlan = found
-        other = by_id.get(vlan.vlan_id)
-        if other is not None and name not in by_id.values():
-            return Unrepresentable(
-                f"vlan {name!r}: VLAN ID {vlan.vlan_id} is also VLAN {other!r}"
-            )
-        by_id[vlan.vlan_id] = name
-        return found
-
-    return read_keyed(networks(wire), read, lambda name: f"vlan {name!r}: named twice")
+    found: dict[int, Vlan] = {}
+    for raw in networks(wire):
+        read = read_vlan(raw, segments)
+        if isinstance(read, Unrepresentable):
+            return read
+        vlan_id, vlan = read
+        if (first := found.get(vlan_id)) is not None:
+            return listed_twice(vlan_label(vlan_id), first.name, vlan.name)
+        found[vlan_id] = vlan
+    return same_names(found) or found
 
 
-VLANS: Final = Binding[ProfileWire, dict[str, Vlan]]("vlans", _vlans, "deviceSettings")
+def same_names(
+    vlans: Mapping[int, NamedVlan], *, what: str = "VLAN"
+) -> Unrepresentable | None:
+    """Why *vlans* cannot be read when a segment has two of one name, or None."""
+    problems = same_name_problems((), vlans, what=what)
+    return Unrepresentable(problems[0][1]) if problems else None
+
+
+VLANS: Final = Binding[ProfileWire, dict[int, Vlan]]("vlans", _vlans, "deviceSettings")

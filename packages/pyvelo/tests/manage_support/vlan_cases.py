@@ -17,8 +17,9 @@ from row_values import with_values
 STAGE: Final = "00-setup"
 PROFILE: Final = "chk-vlan-p"
 NAME: Final = "Corporate"
+VLAN_ID: Final = 1
 WIRE: Final = profile_at(STAGE, PROFILE, VLAN_UI)
-BASE: Final = readable(VLANS.get(*WIRE))[NAME]
+BASE: Final = readable(VLANS.get(*WIRE))[VLAN_ID]
 RELAY_STORED: Final[dict[str, Json]] = {
     "servers": ["10.0.0.67"],
     "sourceFromSecondaryIp": False,
@@ -34,7 +35,7 @@ class ReadCase(NamedTuple):
 
 class WriteCase(NamedTuple):
     row: str
-    vlans: Mapping[str, Vlan]
+    vlans: Mapping[int, Vlan]
     writes: Mapping[str, Mapping[str, Json]]
     stored: Mapping[str, Value] = {}
 
@@ -56,8 +57,8 @@ def dhcp_table(
     return {"dhcp": table}
 
 
-def with_dhcp(dhcp: Dhcp) -> dict[str, Vlan]:
-    return {NAME: BASE.model_copy(update={"dhcp": dhcp})}
+def with_dhcp(dhcp: Dhcp) -> dict[int, Vlan]:
+    return {VLAN_ID: BASE.model_copy(update={"dhcp": dhcp})}
 
 
 def changed(row: dict[str, Json], fragment: Mapping[str, Value]) -> dict[str, Json]:
@@ -81,11 +82,11 @@ def check_read(case: ReadCase) -> None:
     if isinstance(case.reads, str):
         assert found == Unrepresentable(f"vlan {NAME!r}{case.reads}")
     else:
-        assert found == (NAME, BASE.model_copy(update=case.reads))
+        assert found == (VLAN_ID, BASE.model_copy(update=case.reads))
 
 
 def check_write(case: WriteCase) -> None:
-    stored = edited(WIRE[0], row_changed(1, case.stored))
+    stored = edited(WIRE[0], row_changed(VLAN_ID, case.stored))
     written = put_vlans(stored, case.vlans, desired_at(STAGE, VLAN_UI))
     rows = rows_by_name(networks(written))
     found = {

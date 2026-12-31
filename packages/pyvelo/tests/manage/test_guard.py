@@ -73,7 +73,7 @@ def test_referrers_are_blocked_transitively() -> None:
 SPOKE_LEAVES: Final = dict(flatten(DOCS.profiles["ut1-spoke"]).leaves)
 EDGE_LEAVES: Final = dict(flatten(DOCS.edges["ut1-spoke-1"]).leaves)
 VLANS: Final[FieldPath] = ("vlans",)
-GUEST: Final[FieldPath] = ("vlans", "guest")
+GUEST: Final[FieldPath] = ("vlans", "20")
 LICENCE: Final[FieldPath] = ("licence",)
 
 

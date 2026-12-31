@@ -32,9 +32,9 @@ from state_helpers import stored
 
 GE3: Final = ("models", "edge6X0", "interfaces", "GE3")
 GE4: Final = (*GE3[:-1], "GE4")
-VOICE: Final = ("vlans", "voice")
-GUEST_LEASE: Final = ("vlans", "guest", "dhcp", "lease")
-ACCESS: Final = {"mode": "access", "vlan": "corp"}
+VOICE: Final = ("vlans", "30")
+GUEST_LEASE: Final = ("vlans", "20", "dhcp", "lease")
+ACCESS: Final = {"mode": "access", "vlan": 10}
 
 
 class Read(NamedTuple):
@@ -65,7 +65,7 @@ def with_ge3_access(files: Path) -> Documents:
 def as_read(
     found: Read,
     models: Mapping[Family, ModelSettings],
-    vlans: Mapping[str, Vlan] | None = None,
+    vlans: Mapping[int, Vlan] | None = None,
 ) -> Profile:
     profile = found.seen[SPOKE].value
     assert isinstance(profile, Profile)
@@ -113,7 +113,7 @@ async def test_the_view_of_documents_holds_each_value_that_differs(
     files = copy_hub_and_spokes(tmp_path)
     found = await read(fake, load(files), root)
     file = with_ge3_access(files).profiles[SPOKE.name]
-    vlans = {name: vlan for name, vlan in file.vlans.items() if name != "voice"}
+    vlans = {n: vlan for n, vlan in file.vlans.items() if n != 30}
     profile = as_read(found, models=file.models, vlans=vlans)
     docs = with_profile(load(files), profile)
     after = AfterRun.of_documents(docs, found.snapshot, found.seen)

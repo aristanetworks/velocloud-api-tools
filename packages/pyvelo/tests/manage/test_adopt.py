@@ -58,8 +58,8 @@ from vlan_override_helpers import (
 )
 from yaml_files import write_yaml
 
-ADDRESS: Final = ("vlans", "corp", "address")
-DHCP: Final = ("vlans", "guest", "dhcp")
+ADDRESS: Final = ("vlans", "10", "address")
+DHCP: Final = ("vlans", "20", "dhcp")
 SPOKE_FILE: Final = PurePosixPath("profiles/ut1-spoke.yaml")
 SPOKE_1_FILE: Final = PurePosixPath("edges/ut1-spoke-1.yaml")
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
@@ -89,7 +89,7 @@ async def test_adopting_drift_writes_the_vcos_value_into_the_files(
     result = await adopted(fake, DOCS, folder, state, Named(SPOKE_2, ADDRESS))
     assert result.files == {SPOKE_2_FILE: (ADDRESS,)}
     assert (folder / SPOKE_2_FILE).read_text() == before.replace(
-        "corp: {address: 10.2.10.1/24}", "corp: {address: 10.2.10.5/24}"
+        "10: {address: 10.2.10.1/24}", "10: {address: 10.2.10.5/24}"
     )
     stored = await recorded_as_converged(fake, folder, state, SPOKE_2, ADDRESS)
     assert stored == "10.2.10.5/24"
@@ -138,8 +138,8 @@ async def test_adopting_a_ui_made_lan_port_states_what_differs(tmp_path: Path) -
     )
 
 
-CAMS: Final = "  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true}\n"
-DOORS: Final = "  doors: {vlan_id: 41, address: 10.2.41.1/26, advertise: true}\n"
+CAMS: Final = "  40: {name: cams, address: 10.2.40.1/26, advertise: true}\n"
+DOORS: Final = "  41: {name: doors, address: 10.2.41.1/26, advertise: true}\n"
 ISP: Final = "  isp: {mode: public, interfaces: [GE3]}\n"
 
 
@@ -167,7 +167,7 @@ async def test_adopting_the_deletion_of_an_edges_entry_removes_it_from_the_file(
     else:
         rows = spoke_2_networks(fake, state)
     rows.remove(row_named(rows, gone))
-    entry = ("wan_links" if gone == "isp" else "local_vlans", gone)
+    entry = ("wan_links", gone) if gone == "isp" else ("local_vlans", "40")
     named = Named(SPOKE_2, () if whole_edge else entry)
     _ = await adopted(fake, docs, folder, state, named)
     assert (folder / SPOKE_2_FILE).read_text() == without + after
@@ -245,7 +245,7 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
         }
     )
     data: Json = {
-        "vlan_id": 40,
+        "name": "data",
         "addressing": {"mode": "shared", "address": "172.16.40.1/24"},
         "advertise": True,
     }
@@ -259,7 +259,7 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
                     update={"firewall": (), "business_policy": policy}
                 )
             },
-            "vlans": {**changed.vlans, "data": Vlan.model_validate(data)},
+            "vlans": {**changed.vlans, 40: Vlan.model_validate(data)},
         }
     )
     files, vco = flatten(spoke).leaves, flatten(in_vco).leaves
@@ -278,11 +278,13 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
         },
         POLICY: ["bulk-app", "critical-app"],
         ("segments", GLOBAL_SEGMENT, "firewall"): ABSENT,
-        ("vlans", "data"): data,
+        ("vlans", "40"): data,
     }
     folder = copy_hub_and_spokes(tmp_path)
     write_yaml(folder / SPOKE_FILE, Profile, edits)
     assert flatten(load(folder).profiles[SPOKE.name]).leaves == vco
+    lines = (folder / SPOKE_FILE).read_text().splitlines()
+    assert "  40:" in lines[lines.index("  30:") :]
 
 
 def test_adopted_entries_named_by_digits_are_written_in_number_order() -> None:
@@ -603,7 +605,7 @@ async def test_a_refused_file_leaves_every_file_of_the_adopt_as_it_was(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
-    guest = "guest: {address: 10.2.20.1/24}"
+    guest = "20: {address: 10.2.20.1/24}"
     edit(folder, SPOKE_2_FILE, guest, guest.replace("{", "{\n    # guests\n    "))
     ids = ids_of(state)
     for edge in (SPOKE_1, SPOKE_2):

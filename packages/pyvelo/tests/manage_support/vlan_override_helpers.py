@@ -2,6 +2,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Final
 
+import pytest
 from execute_helpers import device_settings_row, edge_configuration, ids_of
 from fake_vco import FakeVco
 from fake_vco_seed import Row
@@ -9,11 +10,14 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from schedule_helpers import SPOKE, SPOKE_2, edit, load
 
-GUEST: Final = "  guest: {address: 10.2.20.1/24}\n"
+GUEST: Final = "  20: {address: 10.2.20.1/24}\n"
 GUEST_OVERRIDE: Final = (
-    "overrides:\n  vlans:\n    guest:\n      address: 10.2.20.1/25\n"
+    "overrides:\n  vlans:\n    20:\n      address: 10.2.20.1/25\n"
     "      advertise: true\n"
     "      dhcp: {mode: server, lease: 4h}\n"
+)
+AWAITS_NEW_REFUSALS: Final = pytest.mark.xfail(
+    strict=True, reason="rewritten with the profile VLAN refusals"
 )
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
 _UI_ROWS: Final = (

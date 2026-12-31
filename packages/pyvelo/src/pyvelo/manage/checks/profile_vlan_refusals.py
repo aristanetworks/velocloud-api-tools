@@ -21,10 +21,11 @@ from pyvelo.manage.bindings.vlans_get import (
     vlan_names,
 )
 from pyvelo.manage.checks.after_run import AfterRun
-from pyvelo.manage.flatten import render_path
+from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge_overrides import PORT_OVERRIDES
+from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import (
     EdgeWire,
@@ -150,21 +151,21 @@ class _VlanChange:
     """A profile's VLANs before and after a run."""
 
     file: PurePosixPath | None
-    had: Mapping[int, tuple[str, ...]]
-    """The names by VLAN ID before."""
-    vlans: Mapping[str, int]
-    """Each VLAN's ID by name after."""
+    had: Mapping[int, str]
+    """Each VLAN's name by VLAN ID before."""
+    vlans: Mapping[int, str]
+    """Each VLAN's name by VLAN ID after."""
 
     @cached_property
-    def new(self) -> dict[str, int]:
+    def new(self) -> dict[int, str]:
         """The VLANs whose VLAN ID the profile did not have."""
-        return {name: n for name, n in self.vlans.items() if n not in self.had}
+        return {n: name for n, name in self.vlans.items() if n not in self.had}
 
     def keeps(self, ids: frozenset[int]) -> bool:
         """Whether *ids* are the same VLANs before and after."""
-        before = {name for vlan_id in ids for name in self.had.get(vlan_id, ())}
+        before = {self.had[vlan_id] for vlan_id in ids if vlan_id in self.had}
         return before == {
-            name for name, vlan_id in self.vlans.items() if vlan_id in ids
+            self.vlans[vlan_id] for vlan_id in ids if vlan_id in self.vlans
         }
 
     def passes_to(self, vlan_id: int, *, only_if_own_stays: bool = False) -> str | None:
@@ -172,39 +173,35 @@ class _VlanChange:
 
         With *only_if_own_stays*, also None if the run removes its own VLAN.
         """
-        own = self.had[vlan_id]
-        now = [name for name, number in self.vlans.items() if number == vlan_id]
-        if not now or not {*now}.isdisjoint(own):
+        own, now = self.had[vlan_id], self.vlans.get(vlan_id)
+        if now is None or now == own:
             return None
-        if self.vlans.keys().isdisjoint(own):
-            before = {name for names in self.had.values() for name in names}
-            if only_if_own_stays or before.isdisjoint(now):
-                return None
-        return ", ".join(now)
+        if own not in self.vlans.values() and (
+            only_if_own_stays or now not in self.had.values()
+        ):
+            return None
+        return now
 
     def taken_away(self, vlan_id: int, held: _TakenOver | _Carried) -> list[Problem]:
         """What is wrong with *vlan_id* leaving its VLAN while *held* has it."""
-        if held.passes_to is None and vlan_id in self.vlans.values():
+        if held.passes_to is None and vlan_id in self.vlans:
             return []
-        names = self.had[vlan_id]
-        if renumbered := [name for name in names if name in self.vlans]:
-            why = held.why(f"VLAN ID {vlan_id}")
+        label = vlan_label(vlan_id, self.had[vlan_id])
+        at: FieldPath = ("vlans", str(vlan_id))
+        if vlan_id in self.vlans:
             return [
                 Problem(
                     self.file,
-                    render_path(("vlans", name, "vlan_id")),
-                    f"changing the VLAN ID of VLAN {name} from {vlan_id} to"
-                    f" {self.vlans[name]} is refused while {why}",
+                    render_path((*at, "name")),
+                    f"naming {label} {self.vlans[vlan_id]} is refused while"
+                    f" {held.why(f'VLAN ID {vlan_id}')}",
                 )
-                for name in renumbered
             ]
-        name = ", ".join(names)
         return [
             Problem(
                 self.file,
-                render_path(("vlans", name)),
-                f"removing VLAN {name} (VLAN ID {vlan_id}) is refused while"
-                f" {held.why('it')}",
+                render_path(at),
+                f"removing {label} is refused while {held.why('it')}",
             )
         ]
 
@@ -237,22 +234,22 @@ def _passes_under(change: _VlanChange, port: _OwnPort, vlan_id: int) -> _Passed 
     stays = change.keeps(port.ids)
     if stays and vlan_id != port.untagged:
         return None
-    if port.access_after not in {None, *change.had[vlan_id]}:
+    if port.access_after not in {None, vlan_id}:
         return None
     to = change.passes_to(vlan_id, only_if_own_stays=True)
-    if to is None or (stays and to == port.untagged_after):
+    if to is None or (stays and vlan_id == port.untagged_after):
         return None
     return _Passed(to, only_untagged=stays)
 
 
 def _added(
     file: PurePosixPath | None,
-    new: Mapping[str, int],
+    new: Mapping[int, str],
     edge: str,
     local: str | None,
     vlan_id: int,
 ) -> Iterator[Problem]:
-    for name, new_id in new.items():
+    for new_id, name in new.items():
         if new_id == vlan_id:
             same = "VLAN ID"
             outcome = (
@@ -268,8 +265,8 @@ def _added(
             continue
         yield Problem(
             file,
-            render_path(("vlans", name)),
-            f"adding VLAN {name} (VLAN ID {new_id}) is refused while edge {edge} has"
-            f" local VLAN {local} (VLAN ID {vlan_id}) with the same {same} in the VCO,"
+            render_path(("vlans", str(new_id))),
+            f"adding {vlan_label(new_id, name)} is refused while edge {edge} has"
+            f" local {vlan_label(vlan_id, local)} with the same {same} in the VCO,"
             f" {outcome}; remove it from the edge first",
         )

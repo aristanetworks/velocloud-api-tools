@@ -133,15 +133,15 @@ class ProfileAfter:
         """The untagged VLAN that the run's settings give a trunk *port*, or None."""
         return self._written(family, port).get("untagged")
 
-    def vlans(self) -> dict[str, int] | None:
-        """Each VLAN's ID by name after the run; None if it leaves them as stored."""
+    def vlans(self) -> dict[int, str] | None:
+        """Each VLAN's name by ID after the run; None if it leaves them as stored."""
         if self.device_settings_held:
             return None
-        found: dict[str, int] = {}
+        found: dict[int, str] = {}
         for path, value in self.after.items():
             match path, value:
-                case ("vlans", name, "vlan_id"), int(vlan_id):
-                    found[name] = vlan_id
+                case ("vlans", vlan_id, "name"), str(name):
+                    found[int(vlan_id)] = name
                 case _:
                     pass
         return found

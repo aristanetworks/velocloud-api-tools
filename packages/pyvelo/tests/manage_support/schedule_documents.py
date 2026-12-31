@@ -85,20 +85,20 @@ def with_spoke_rules(
 
 
 def with_guest_lease(profile: Profile, hours: int) -> Profile:
-    guest = profile.vlans["guest"]
+    guest = profile.vlans[20]
     dhcp = DhcpServer(mode="server", lease=timedelta(hours=hours))
-    vlans = {**profile.vlans, "guest": guest.model_copy(update={"dhcp": dhcp})}
+    vlans = {**profile.vlans, 20: guest.model_copy(update={"dhcp": dhcp})}
     return profile.model_copy(update={"vlans": vlans})
 
 
 def without_guest_profile(profile: Profile, name: str | None = None) -> Profile:
     settings = profile.models["edge6X0"]
-    trunk = settings.interfaces["GE2"].model_copy(update={"vlans": ("corp", "voice")})
+    trunk = settings.interfaces["GE2"].model_copy(update={"vlans": (10, 30)})
     interfaces = {**settings.interfaces, "GE2": trunk}
     return profile.model_copy(
         update={
             "name": name or profile.name,
-            "vlans": {k: v for k, v in profile.vlans.items() if k != "guest"},
+            "vlans": {k: v for k, v in profile.vlans.items() if k != 20},
             "models": {
                 "edge6X0": settings.model_copy(update={"interfaces": interfaces})
             },
@@ -110,7 +110,7 @@ def without_guest_edge(edge: Edge, profile: str | None = None) -> Edge:
     return edge.model_copy(
         update={
             "profile": profile or edge.profile,
-            "vlans": {k: v for k, v in edge.vlans.items() if k != "guest"},
+            "vlans": {k: v for k, v in edge.vlans.items() if k != 20},
         }
     )
 

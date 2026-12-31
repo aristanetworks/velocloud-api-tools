@@ -22,6 +22,7 @@ from vlan_cases import (
     NAME,
     RELAY,
     RELAY_STORED,
+    VLAN_ID,
     ReadCase,
     WriteCase,
     check_read,
@@ -47,7 +48,7 @@ EDGE_ROWS: Final = (
     "edge prefix after a UI save",
 )
 SHARED: Final = Vlan(
-    vlan_id=30,
+    name="sh",
     addressing=Shared(mode="shared", address=IPv4Interface("10.9.30.1/24")),
     advertise=True,
 )
@@ -55,8 +56,8 @@ SHARED: Final = Vlan(
 OFF: Final = DhcpOff(mode="off")
 
 
-def _off(field: str) -> dict[str, Vlan]:
-    return {NAME: BASE.model_copy(update={field: False})}
+def _off(field: str) -> dict[int, Vlan]:
+    return {VLAN_ID: BASE.model_copy(update={field: False})}
 
 
 PRINTER_ROW: Final[dict[str, Json]] = {
@@ -190,12 +191,12 @@ WRITES: Final = (
     WriteCase("advertise", _off("advertise"), {NAME: {"advertise": False}}),
     WriteCase(
         "advertise",
-        {NAME: BASE, "sh": SHARED},
+        {VLAN_ID: BASE, 30: SHARED},
         {"sh": {"advertise": True, "pingResponse": True, "dnsProxy": True}},
     ),
     WriteCase(
         "advertise",
-        {NAME: BASE, "sh": SHARED.model_copy(update={"advertise": False})},
+        {VLAN_ID: BASE, 30: SHARED.model_copy(update={"advertise": False})},
         {"sh": {"advertise": False}},
     ),
     WriteCase(
@@ -235,7 +236,9 @@ WRITES: Final = (
             {"servers": ["10.0.0.67"]}, lease=3600, options=[{"option": 6}]
         ),
     ),
-    WriteCase("profile fixed IPs", {NAME: BASE, "sh": SHARED}, {"sh": {"fixedIp": []}}),
+    WriteCase(
+        "profile fixed IPs", {VLAN_ID: BASE, 30: SHARED}, {"sh": {"fixedIp": []}}
+    ),
 )
 
 EDGE_STAGE: Final = "10-fixed-ip"
@@ -260,7 +263,7 @@ class EdgeReadCase(NamedTuple):
     row: str
     wire: Mapping[str, Value]
     reads: EdgeVlan | None | str
-    vlan_id: int = 1
+    vlan_id: int = VLAN_ID
     profile: Mapping[str, Value] = {}
 
 
@@ -495,24 +498,26 @@ def test_edge_vlan_row_reads(case: EdgeReadCase) -> None:
     wire = _edge_wire(case.vlan_id, case.wire, case.profile)
     found = EdgeLan(wire, EDGE_WIRE[1]).addresses
     if isinstance(case.reads, str):
-        label = "Corporate" if case.vlan_id == 1 else "sh"
+        label = NAME if case.vlan_id == VLAN_ID else "sh"
         reason = f"VLAN {case.vlan_id} {label!r}{case.reads}"
         assert found == Unrepresentable(reason)
     else:
-        assert found == ({} if case.reads is None else {NAME: case.reads})
+        assert found == ({} if case.reads is None else {VLAN_ID: case.reads})
 
 
 @pytest.mark.parametrize("case", EDGE_WRITES, ids=lambda c: f"{c.row}-{c.writes}")
 def test_edge_vlan_writes(case: EdgeWriteCase) -> None:
-    wire = _edge_wire(1, case.stored, case.profile)
-    value = {} if case.vlan is None else {NAME: case.vlan}
+    wire = _edge_wire(VLAN_ID, case.stored, case.profile)
+    value = {} if case.vlan is None else {VLAN_ID: case.vlan}
     written = EDGE_VLANS_PUT.put(wire, value, desired_at(EDGE_STAGE, VLAN_UI))
-    (row,) = (r for r in networks(written) if vlan_id_of(r) == 1)
+    (row,) = (r for r in networks(written) if vlan_id_of(r) == VLAN_ID)
     assert {k: row.get(k, ABSENT) for k in case.writes} == case.writes
     assert readable(EdgeLan(written, EDGE_WIRE[1]).addresses) == value
 
 
 def test_an_edge_write_refuses_fixed_ips_under_relay() -> None:
-    wire = _edge_wire(1, {}, dhcp_table(RELAY_STORED))
+    wire = _edge_wire(VLAN_ID, {}, dhcp_table(RELAY_STORED))
     with pytest.raises(PutError, match="fixed IPs need the profile's DHCP server"):
-        EDGE_VLANS_PUT.put(wire, {NAME: WITH_PRINTER}, desired_at(EDGE_STAGE, VLAN_UI))
+        EDGE_VLANS_PUT.put(
+            wire, {VLAN_ID: WITH_PRINTER}, desired_at(EDGE_STAGE, VLAN_UI)
+        )

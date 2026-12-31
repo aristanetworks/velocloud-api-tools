@@ -284,7 +284,7 @@ async def test_rolling_back_another_field_beside_such_a_port_is_written(
     configuration = edge_configuration(made.fake, made.state, SPOKE_2)
     edit_corp_address(made.fake, configuration, "10.2.10.5")
     docs, sent = load(made.folder), len(writes(made.fake))
-    named = Named(SPOKE_2, ("vlans", "corp", "address"))
+    named = Named(SPOKE_2, ("vlans", "10", "address"))
     assert (await rolled(made.fake, docs, made.state, named)).ok
     assert writes(made.fake)[sent:] == [UPDATE]
     assert await converged(made.fake, docs, made.state)

@@ -130,7 +130,7 @@ async def test_retiring_an_edge_leaves_no_object_of_it(tmp_path: Path) -> None:
 def spoke_3_alone(tmp_path: Path) -> Documents:
     files = copy_hub_and_spokes(tmp_path)
     edge = (CHANGES / "u3-new-spoke" / SPOKE_3_FILE).read_text()
-    write(files, SPOKE_3_FILE, edge.replace("  lab: {address: 10.3.40.1/24}\n", ""))
+    write(files, SPOKE_3_FILE, edge.replace("  40: {address: 10.3.40.1/24}\n", ""))
     return load(files)
 
 

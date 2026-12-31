@@ -19,12 +19,12 @@ from vlan_override_helpers import (
     ui_add_edge_only,
 )
 
-GUEST: Final = ("vlans", "guest")
-OVERRIDE_GUEST: Final = ("overrides", "vlans", "guest")
-EDGE_ONLY: Final = ("local_vlans", "edgeonly")
-GUEST_LINE: Final = "  guest: {address: 10.2.20.1/24}\n"
+GUEST: Final = ("vlans", "20")
+OVERRIDE_GUEST: Final = ("overrides", "vlans", "20")
+EDGE_ONLY: Final = ("local_vlans", "50")
+GUEST_LINE: Final = "  20: {address: 10.2.20.1/24}\n"
 GUEST_OVERRIDE: Final = (
-    "overrides:\n  vlans:\n    guest:\n      dhcp: {mode: server, lease: 4h}\n"
+    "overrides:\n  vlans:\n    20:\n      dhcp: {mode: server, lease: 4h}\n"
     "      advertise: true\n"
     "      address: 10.2.20.1/24\n"
 )
@@ -58,7 +58,7 @@ async def test_a_take_over_made_in_the_vco_is_one_drift_line(tmp_path: Path) -> 
     ui_take_over(fake, state)
     assert await lines(fake, DOCS, state) == [
         (
-            "edges/ut1-spoke-2.yaml vlans.guest (device settings): last applied and"
+            "edges/ut1-spoke-2.yaml vlans.20 (device settings): last applied and"
             " files inherited from the profile, VCO overridden"
         )
     ]
@@ -71,7 +71,7 @@ async def test_a_give_back_made_in_the_vco_is_one_drift_line(tmp_path: Path) -> 
     ui_give_back(fake, state)
     assert await lines(fake, docs, state) == [
         (
-            "edges/ut1-spoke-2.yaml vlans.guest (device settings): last applied and"
+            "edges/ut1-spoke-2.yaml vlans.20 (device settings): last applied and"
             " files overridden, VCO inherited from the profile"
         )
     ]
@@ -117,8 +117,7 @@ async def test_adopting_a_vlan_made_in_the_vco_writes_it_into_local_vlans(
     result = await adopted(fake, DOCS, folder, state, Named(SPOKE_2, EDGE_ONLY))
     assert isinstance(result, Adopted)
     assert (folder / SPOKE_2_FILE).read_text() == before + (
-        "local_vlans:\n"
-        "  edgeonly: {advertise: true, address: 10.1.50.1/24, vlan_id: 50}\n"
+        "local_vlans:\n  50: {advertise: true, address: 10.1.50.1/24, name: edgeonly}\n"
     )
     assert await adopted_converge(fake, folder, state)
 
@@ -130,7 +129,7 @@ async def test_adopting_a_held_vlan_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SelectionRefused) as refused:
         _ = await adopted(fake, DOCS, tmp_path, state, Named(SPOKE_2, GUEST))
     assert str(refused.value) == (
-        "refused: Edge ut1-spoke-2 vlans.guest: cannot be read: VLAN 20 'guest':"
+        "refused: Edge ut1-spoke-2 vlans.20: cannot be read: VLAN 20 'guest':"
         " unknownKey is 1, not absent; an override that changes it is not supported"
         " yet; only roll back settles it, writing it whole"
     )
@@ -200,10 +199,9 @@ async def test_a_vlan_made_in_the_vco_is_drift_under_local_vlans(
     ui_add_edge_only(fake, state)
     found = await lines(fake, DOCS, state)
     assert (
-        "edges/ut1-spoke-2.yaml local_vlans.edgeonly.address (device settings): last"
+        "edges/ut1-spoke-2.yaml local_vlans.50.address (device settings): last"
         " applied and files absent, VCO 10.1.50.1/24"
     ) in found
     assert all(
-        line.startswith("edges/ut1-spoke-2.yaml local_vlans.edgeonly.")
-        for line in found
+        line.startswith("edges/ut1-spoke-2.yaml local_vlans.50.") for line in found
     )

@@ -42,7 +42,6 @@ from schedule_helpers import (
     copy_hub_and_spokes,
     edit,
     load,
-    write,
 )
 from vlan_override_helpers import (
     GUEST,
@@ -52,12 +51,12 @@ from vlan_override_helpers import (
     stated,
 )
 
-TRUNK: Final = "[corp, guest, voice]"
+TRUNK: Final = "[10, 20, 30]"
 
 
 def kept(edge: ResourceKey, setting: str) -> str:
     return (
-        f"? {edge.label} {setting}: kept while Profile ut1-spoke keeps VLAN guest,"
+        f"? {edge.label} {setting}: kept while Profile ut1-spoke keeps VLAN 20,"
         f" whose removal is held with {HELD_WITH}\n"
     )
 
@@ -81,7 +80,7 @@ async def test_an_edge_keeps_its_address_while_the_profile_keeps_the_vlan(
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     if not on_a_port:
-        edit(files, SPOKE_FILE, TRUNK, "[corp, voice]")
+        edit(files, SPOKE_FILE, TRUNK, "[10, 30]")
         assert (await run(fake, load(files), state)).ok
         edit(files, SPOKE_FILE, GUEST_VLAN, "")
         remove_guest_addresses(files, *SPOKE_EDGE_FILES)
@@ -94,9 +93,9 @@ async def test_an_edge_keeps_its_address_while_the_profile_keeps_the_vlan(
     assert writes(fake, since) == []
     assert_address_kept(fake, state)
     text = render_report(report)
-    assert kept(SPOKE_2, "vlans.guest.address") in text
-    assert stuck(SPOKE_2, "vlans.guest") in text
-    assert stuck(SPOKE_1, "vlans.guest") in text
+    assert kept(SPOKE_2, "vlans.20.address") in text
+    assert stuck(SPOKE_2, "vlans.20") in text
+    assert stuck(SPOKE_1, "vlans.20") in text
     make_readable(fake, provider)
     assert (await run(fake, load(files), state)).ok
     assert await converged(fake, load(files), state)
@@ -119,8 +118,8 @@ async def test_an_edge_keeps_its_take_over_while_the_profile_keeps_the_vlan(
     assert_address_kept(fake, state, 25)
     assert spoke_2_vlan(fake, state, 20)["override"] is True
     text = render_report(report)
-    assert kept(SPOKE_2, "overrides.vlans.guest.address") in text
-    assert stuck(SPOKE_2, "overrides.vlans.guest") in text
+    assert kept(SPOKE_2, "overrides.vlans.20.address") in text
+    assert stuck(SPOKE_2, "overrides.vlans.20") in text
     make_readable(fake, provider)
     refused = (await run(fake, load(files), state)).refused or ""
     assert "takes it over in the VCO" in refused
@@ -160,30 +159,37 @@ async def test_the_other_changes_of_an_edge_are_written_beside_a_kept_address(
     assert spoke_2_vlan(fake, state, 10)["cidrIp"] == "10.2.11.1"
     assert_address_kept(fake, state)
     assert not report.ok
-    assert stuck(SPOKE_2, "vlans.guest") in render_report(report)
+    assert stuck(SPOKE_2, "vlans.20") in render_report(report)
     make_readable(fake, provider)
     assert (await run(fake, load(files), state)).ok
     assert await converged(fake, load(files), state)
 
 
-async def test_renaming_a_vlan_that_the_profile_keeps_is_still_refused(
+async def test_a_new_vlan_name_waits_until_the_profile_can_be_written(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
-    for file in (SPOKE_FILE, *SPOKE_EDGE_FILES):
-        write(files, file, (files / file).read_text().replace("guest", "visitors"))
-    _ = make_cloud_security_unreadable(fake, SPOKE.name)
+    edit(files, SPOKE_FILE, "name: guest", "name: visitors")
+    edit(files, SPOKE_2_FILE, "10.2.10.1/24", "10.2.11.1/24")
+    provider = make_cloud_security_unreadable(fake, SPOKE.name)
     since = len(fake.calls)
-    refused = (await run(fake, load(files), state)).refused or ""
-    assert "vlans names visitors, which Profile ut1-spoke vlans lacks" in refused
-    assert writes(fake, since) == []
+    report = await run(fake, load(files), state)
+    assert report.refused is None
+    assert not report.ok
+    assert writes(fake, since) == ["configuration/updateConfigurationModule"]
+    assert spoke_2_vlan(fake, state, 10)["cidrIp"] == "10.2.11.1"
+    assert spoke_2_vlan(fake, state, 20)["name"] == "guest"
+    make_readable(fake, provider)
+    assert (await run(fake, load(files), state)).ok
+    assert spoke_2_vlan(fake, state, 20)["name"] == "visitors"
+    assert await converged(fake, load(files), state)
 
 
 def unaddressed(file: str, profile: str = SPOKE.name) -> str:
     return (
-        f"refused: {file}:vlans.guest: profile {profile} keeps VLAN guest (VLAN ID"
-        " 20), whose removal is held, and this edge has no address for it; make the"
+        f"refused: {file}:vlans.20: profile {profile} keeps VLAN 20 (guest),"
+        " whose removal is held, and this edge has no address for it; make the"
         " profile readable first"
     )
 
@@ -236,7 +242,7 @@ async def test_a_new_edge_with_the_kept_vlan_on_no_port_is_not_refused(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
-    edit(files, SPOKE_FILE, TRUNK, "[corp, voice]")
+    edit(files, SPOKE_FILE, TRUNK, "[10, 30]")
     assert (await run(fake, load(files), state)).ok
     edit(files, SPOKE_FILE, GUEST_VLAN, "")
     remove_guest_addresses(files, *SPOKE_EDGE_FILES)
@@ -249,14 +255,14 @@ async def test_a_new_edge_that_takes_over_the_port_of_the_kept_vlan_is_not_refus
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     edit(files, SPOKE_2_FILE, "  GE2: {}\n", "")
-    own = "overrides:\n  interfaces:\n    GE2: {mode: access, vlan: corp}\n"
+    own = "overrides:\n  interfaces:\n    GE2: {mode: access, vlan: 10}\n"
     assert (await run(fake, stated(files, add=own), state)).ok
     remove_guest(files)
     _ = await new_edge_beside_a_kept_vlan(fake, files, state)
 
 
 def test_a_draft_names_the_profile_that_keeps_the_vlan() -> None:
-    address, held_field = ("vlans", "guest", "address"), ("segments", "a", "firewall")
+    address, held_field = ("vlans", "20", "address"), ("segments", "a", "firewall")
     change = FieldChange(
         address, FieldOutcome.HELD, "10.2.20.1/24", ABSENT, "10.2.20.1/24", "no rule"
     )
@@ -265,12 +271,12 @@ def test_a_draft_names_the_profile_that_keeps_the_vlan() -> None:
         change,
         HoldCause.KEPT_WITH_OTHER,
         held_field,
-        kept_with=KeptWith(SPOKE, ("vlans", "guest")),
+        kept_with=KeptWith(SPOKE, ("vlans", "20")),
     )
     edited = {SPOKE_2: Flat({}, frozenset())}
     (refused,) = draft_plan(Plan(()), Schedule((), (hold,), ()), edited).refused
     assert refused == (
-        'edge ut1-spoke-2: vlans["guest"].address cannot be removed while profile'
-        ' ut1-spoke keeps VLAN guest: its segments["a"].firewall cannot be read:'
+        "edge ut1-spoke-2: vlans[20].address cannot be removed while profile"
+        ' ut1-spoke keeps VLAN 20: its segments["a"].firewall cannot be read:'
         " no rule"
     )

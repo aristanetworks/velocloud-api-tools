@@ -427,6 +427,11 @@ def first_network(fake: FakeVco, configuration: int) -> Row:
     return device_settings_row(fake, configuration)["data"]["lan"]["networks"][0]
 
 
+def name_a_rule_too_long(fake: FakeVco, configuration: int) -> None:
+    firewall = fake.store.module_row(configuration, "firewall")
+    firewall["data"]["segments"][0]["outbound"][0]["name"] = "r" * 1100
+
+
 def network_named(fake: FakeVco, configuration: int, name: str) -> Row:
     networks = device_settings_row(fake, configuration)["data"]["lan"]["networks"]
     (row,) = (row for row in networks if row["name"] == name)

@@ -5,9 +5,10 @@ from typing import NamedTuple
 
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import (
-    PerKey,
+    PerKeyOf,
     Read,
     Unrepresentable,
+    by_key,
 )
 from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlan,
@@ -22,11 +23,13 @@ from pyvelo.manage.bindings.vlan_override_rows import (
     unchanged,
 )
 from pyvelo.manage.bindings.vlans_get import (
+    listed_twice,
     override_networks,
+    same_names,
     vlan_id_of,
 )
 from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
-from pyvelo.manage.model.vlan import Shared
+from pyvelo.manage.model.vlan import Shared, vlan_label
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
 
@@ -52,9 +55,9 @@ def _whole[V: VlanOverride](
 
 
 def _override(
-    raw: dict[str, Json], taken: ProfileVlan, segments: Mapping[int, str]
+    raw: dict[str, Json], vlan_id: int, taken: ProfileVlan, segments: Mapping[int, str]
 ) -> Read[VlanOverride]:
-    label = f"VLAN {taken.vlan.vlan_id} {taken.name!r}"
+    label = f"VLAN {vlan_id} {taken.vlan.name!r}"
     if isinstance(taken.vlan.addressing, Shared):
         return Unrepresentable(f"{label}: {SHARED_VLAN_OVERRIDE}")
     return _whole(label, raw, taken.made, segments, lambda f: VlanOverride(**f))
@@ -70,19 +73,19 @@ def _local(
         raw,
         base,
         segments,
-        lambda fields: LocalVlan(**fields, vlan_id=vlan_id),
+        lambda fields: LocalVlan(**fields, name=name),
     )
 
 
 class VlanOverrides(NamedTuple):
-    """Profile and local VLANs split by the ID in the original edge row."""
+    """Profile and local VLANs by VLAN ID, split by the ID in the original edge row."""
 
-    taken: PerKey[VlanOverride]
-    local: PerKey[LocalVlan]
+    taken: PerKeyOf[int, VlanOverride]
+    local: PerKeyOf[int, LocalVlan]
 
 
 def vlan_overrides(wire: EdgeWire, profile: Read[ProfileVlans] | None) -> VlanOverrides:
-    """Classify each override once. A malformed local key holds only local VLANs."""
+    """Classify each override once. A malformed local row holds only local VLANs."""
     rows = override_networks(wire)
     if profile is None and not rows:
         return VlanOverrides({}, {})
@@ -90,27 +93,31 @@ def vlan_overrides(wire: EdgeWire, profile: Read[ProfileVlans] | None) -> VlanOv
         profile = Unrepresentable("the edge has no profile")
     if isinstance(profile, Unrepresentable):
         return VlanOverrides(profile, profile)
-    taken: dict[str, Read[VlanOverride]] = {}
-    local: dict[str, Read[LocalVlan]] = {}
+    taken: dict[int, Read[VlanOverride]] = {}
+    local: dict[int, Read[LocalVlan]] = {}
+    names: dict[int, str] = {}
     issue = None
     for raw in rows:
-        if (vlan := profile.of(raw)) is not None:
-            name = vlan.name
-            taken[name] = (
-                Unrepresentable(f"VLAN {name!r}: listed twice")
-                if name in taken
-                else _override(raw, vlan, profile.segments)
+        vlan_id = vlan_id_of(raw)
+        if vlan_id is not None and (vlan := profile.by_id.get(vlan_id)) is not None:
+            taken[vlan_id] = (
+                Unrepresentable(f"VLAN {vlan.vlan.name!r}: listed twice")
+                if vlan_id in taken
+                else _override(raw, vlan_id, vlan, profile.segments)
             )
         elif issue is None:
             name = raw.get("name")
-            if (vlan_id := vlan_id_of(raw)) is None:
+            if vlan_id is None:
                 issue = Unrepresentable(
                     f"an override VLAN row's vlanId is {raw.get('vlanId')!r}"
                 )
             elif not isinstance(name, str):
                 issue = Unrepresentable(f"local VLAN {vlan_id}: its name is {name!r}")
-            elif name in local:
-                local[name] = Unrepresentable(f"local VLAN {name!r}: listed twice")
+            elif vlan_id in local:
+                label = f"local {vlan_label(vlan_id)}"
+                issue = listed_twice(label, names[vlan_id], name)
             else:
-                local[name] = _local(raw, name, vlan_id, profile.segments)
+                names[vlan_id] = name
+                local[vlan_id] = _local(raw, name, vlan_id, profile.segments)
+    issue = issue or same_names(by_key(local).value, what="local VLAN")
     return VlanOverrides(taken, issue or local)
