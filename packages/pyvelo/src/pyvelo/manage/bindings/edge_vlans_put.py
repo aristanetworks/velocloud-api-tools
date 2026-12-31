@@ -9,7 +9,6 @@ from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlan,
     ProfileVlans,
-    fixed_within,
     unaddressed_prefix,
 )
 from pyvelo.manage.bindings.helpers import rows_at
@@ -19,6 +18,7 @@ from pyvelo.manage.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.manage.bindings.vlan_override_rows import (
     fixed_ip_rows,
     fixed_ips,
+    fixed_within,
     inherited_vlan_row,
     local_base,
     own_keys,

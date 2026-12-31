@@ -307,8 +307,7 @@ EDGE_READS: Final = (
     EdgeReadCase(
         "edge fixed IPs",
         {"fixedIp": [PRINTER_ROW | {"lanIp": "10.72.1.20"}]},
-        ': fixed["0"]: 10.72.1.20 is outside 10.71.1.0/24;'
-        " write an address in the network",
+        ADDRESSED,
     ),
     *(
         EdgeReadCase(

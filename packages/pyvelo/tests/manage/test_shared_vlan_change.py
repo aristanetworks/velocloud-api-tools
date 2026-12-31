@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
@@ -13,7 +14,13 @@ from execute_helpers import (
 from fake_vco import UPDATE, FakeVco, held
 from fake_vco_behaviours import Row
 from pyvelo.manage.run_report import render_report
-from schedule_edits import SPOKE_EDGE_FILES, SPOKE_FILE, remove_guest_addresses
+from schedule_edits import (
+    SPOKE_EDGE_FILES,
+    SPOKE_FILE,
+    add_spoke_b,
+    move_spoke_1,
+    remove_guest_addresses,
+)
 from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import spoke_2_networks, spoke_2_vlan
 
@@ -21,6 +28,7 @@ PER_EDGE: Final = (
     "{mode: per_edge}\n    advertise: true\n    dhcp: {mode: server, lease: 4h}"
 )
 SHARED: Final = PER_EDGE.replace("per_edge", "shared, address: 172.16.20.1/24")
+SPOKE_B_FILE: Final = "profiles/ut1-spoke-b.yaml"
 SPOKE_2_FILE: Final = SPOKE_EDGE_FILES[1]
 FIXED_ROW: Final = {
     "macAddress": "00:00:5e:00:53:01",
@@ -184,7 +192,28 @@ async def test_an_edge_of_a_vlan_made_shared_elsewhere_is_read_and_written(
     edit(files, SPOKE_2_FILE, "10.2.10.1/24", "10.2.11.1/24")
     assert (await run(fake, load(files), state)).ok
     assert shown(spoke_2_vlan(fake, state, 20)) == ["172.16.20.1", True, []]
-    assert len(writes(fake, since)) <= 2
+    assert writes(fake, since) == [UPDATE]
+
+
+CANNOT: Final = (
+    "refused: profiles/ut1-spoke.yaml:vlans.guest.addressing: VLAN guest cannot be"
+)
+
+
+async def refused(fake: FakeVco, files: Path, state: Path) -> str | None:
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert writes(fake, since) == []
+    return report.refused
+
+
+def share_as(files: Path, address: str) -> None:
+    remove_guest_addresses(files, *SPOKE_EDGE_FILES)
+    edit(files, SPOKE_FILE, PER_EDGE, SHARED.replace("172.16.20.1/24", address))
+
+
+def store_fixed_ip(fake: FakeVco, state: Path) -> None:
+    spoke_2_vlan(fake, state, 20)["fixedIp"] = [dict(FIXED_ROW)]
 
 
 async def test_fixed_ips_that_would_stay_in_a_shared_network_refuse_the_run(
@@ -192,33 +221,104 @@ async def test_fixed_ips_that_would_stay_in_a_shared_network_refuse_the_run(
 ) -> None:
     fake, state, files = await applied(tmp_path, ("guest", 20))
     edit(files, SPOKE_2_FILE, f", {fixed('10.2.20.9')}", "")
-    remove_guest_addresses(files, *SPOKE_EDGE_FILES)
-    edit(files, SPOKE_FILE, PER_EDGE, SHARED.replace("172.16.20.1", "10.2.20.1"))
-    since = len(fake.calls)
-    assert (await run(fake, load(files), state)).refused == (
-        "refused: profiles/ut1-spoke.yaml:vlans.guest.addressing: VLAN guest cannot be"
-        " made shared while edge ut1-spoke-2 has fixed IPs in 10.2.20.0/24; remove them"
-        " in a run before"
+    share_as(files, "10.2.20.1/24")
+    assert await refused(fake, files, state) == (
+        f"{CANNOT} shared in 10.2.20.0/24 while edge ut1-spoke-2 has fixed IPs there:"
+        " 10.2.20.9; remove them in a run before"
     )
-    assert writes(fake, since) == []
+
+
+async def test_a_shared_vlan_does_not_move_onto_an_edges_old_fixed_ips(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await applied(tmp_path)
+    share_as(files, "172.16.20.1/24")
+    assert (await run(fake, load(files), state)).ok
+    store_fixed_ip(fake, state)
+    edit(files, SPOKE_FILE, "172.16.20.1/24", "10.2.20.1/24")
+    assert (await refused(fake, files, state) or "").startswith(
+        f"{CANNOT} shared in 10.2.20.0/24 while edge ut1-spoke-2 has fixed IPs there"
+    )
+
+
+@pytest.mark.parametrize("change", [share_guest, swap_guest_and_voice])
+async def test_fixed_ips_that_the_files_cannot_show_are_not_removed_unseen(
+    tmp_path: Path, change: Callable[[Path], None]
+) -> None:
+    fake, state, files = await applied(tmp_path)
+    edit(files, SPOKE_FILE, "{mode: server, lease: 4h}", "{mode: off}")
+    assert (await run(fake, load(files), state)).ok
+    store_fixed_ip(fake, state)
+    text = (files / SPOKE_FILE).read_text()
+    if change is share_guest:
+        remove_guest_addresses(files, *SPOKE_EDGE_FILES)
+        old = PER_EDGE.replace("{mode: server, lease: 4h}", "{mode: off}")
+        new = SHARED.replace("{mode: server, lease: 4h}", "{mode: off}")
+        assert old in text
+        _ = (files / SPOKE_FILE).write_text(text.replace(old, new))
+    else:
+        change(files)
+    assert (
+        "while edge ut1-spoke-2 stores fixed IPs that no file shows, as the VLAN's"
+        " DHCP server is off: 10.2.20.9; remove them in the VCO first"
+    ) in (await refused(fake, files, state) or "")
+
+
+async def test_a_shared_network_that_overlaps_an_edges_vlan_refuses_the_run(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await applied(tmp_path)
+    share_as(files, "10.2.10.129/25")
+    assert await refused(fake, files, state) == (
+        f"{CANNOT} shared in 10.2.10.128/25 while edge ut1-spoke-2 has VLAN corp in"
+        " 10.2.10.0/24; use networks that do not overlap"
+    )
+
+
+async def test_an_edge_moved_to_a_shared_vlan_does_not_keep_fixed_ips_in_it(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await applied(tmp_path)
+    old = "  guest: {address: 10.1.20.1/24"
+    edit(files, SPOKE_EDGE_FILES[0], old, f"{old}, {fixed('10.1.20.9')}")
+    add_spoke_b(files)
+    edit(files, SPOKE_B_FILE, PER_EDGE, SHARED.replace("172.16.20", "10.1.20"))
+    assert (await run(fake, load(files), state)).ok
+    move_spoke_1(files)
+    edit(files, SPOKE_EDGE_FILES[0], f"{old}, {fixed('10.1.20.9')}}}\n", "")
+    assert (
+        "VLAN guest cannot be shared in 10.1.20.0/24 while edge ut1-spoke-1 has fixed"
+        " IPs there: 10.1.20.9; remove them in a run before"
+    ) in (await refused(fake, files, state) or "")
+
+
+async def test_an_edge_whose_vlan_was_shared_for_a_while_is_read_and_written(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await applied(tmp_path)
+    store_fixed_ip(fake, state)
+    row = spoke_2_vlan(fake, state, 20)
+    row.update({"cidrIp": "172.16.20.1", "cidrPrefix": 24})
+    edit(files, SPOKE_2_FILE, "10.2.20.1/24", "172.16.20.1/24")
+    assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKE_2_FILE, "172.16.20.1/24", "10.2.21.1/24")
+    report = await run(fake, load(files), state)
+    assert report.ok, render_report(report)
+    assert shown(spoke_2_vlan(fake, state, 20)) == ["10.2.21.1", False, []]
 
 
 async def test_a_take_over_of_a_vlan_made_shared_refuses_the_run(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await applied(tmp_path)
-    row = "  guest: {address: 10.2.20.1/24}\n"
-    edit(files, SPOKE_2_FILE, row, "")
+    edit(files, SPOKE_2_FILE, "  guest: {address: 10.2.20.1/24}\n", "")
     take_over_guest(files)
     assert (await run(fake, load(files), state)).ok
     text = (files / SPOKE_2_FILE).read_text()
     _ = (files / SPOKE_2_FILE).write_text(text[: text.index("overrides:")])
     remove_guest_addresses(files, SPOKE_EDGE_FILES[0])
     share_guest(files)
-    since = len(fake.calls)
-    assert (await run(fake, load(files), state)).refused == (
-        "refused: profiles/ut1-spoke.yaml:vlans.guest.addressing: VLAN guest cannot be"
-        " made shared while edge ut1-spoke-2 takes it over; give it back on the edge in"
-        " a run before"
+    assert await refused(fake, files, state) == (
+        f"{CANNOT} shared in 172.16.20.0/24 while edge ut1-spoke-2 takes it over; give"
+        " it back on the edge in a run before"
     )
-    assert writes(fake, since) == []

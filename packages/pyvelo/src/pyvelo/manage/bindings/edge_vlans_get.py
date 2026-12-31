@@ -1,13 +1,17 @@
 """Reads of an edge's own addresses on its profile's per-edge VLANs."""
 
-from collections.abc import Iterable, Mapping
-from ipaddress import IPv4Network
+from collections.abc import Mapping
 from typing import NamedTuple, NotRequired, TypedDict
 
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import as_object, overrides, segment_ids, typed
-from pyvelo.manage.bindings.vlan_override_rows import OWN_KEYS, fixed_ips, read_own
+from pyvelo.manage.bindings.vlan_override_rows import (
+    OWN_KEYS,
+    fixed_ips,
+    fixed_within,
+    read_own,
+)
 from pyvelo.manage.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
 from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
@@ -55,15 +59,6 @@ def unaddressed_prefix(stored: Json, made: Mapping[str, Json], length: int) -> b
     nulls the profile row's prefix while the edges keep the VLAN's length.
     """
     return stored in (made.get("cidrPrefix"), length)
-
-
-def fixed_within(fixed: Iterable[FixedIp], network: IPv4Network) -> tuple[FixedIp, ...]:
-    """The *fixed* IPs in *network*.
-
-    An edge of a VLAN made shared keeps the others, and the VCO then refuses every
-    write of its device settings.
-    """
-    return tuple(each for each in fixed if each.address in network)
 
 
 def _without_fixed(

@@ -122,7 +122,7 @@ def _rewrite_lan(
 
 
 def _edge_row(profile_row: Row, model: Row, held: Row | None = None) -> Row:
-    keys = SHARED_KEPT if profile_row.get("bindEdgeAddress") is True else EDGE_KEPT
+    keys = SHARED_KEPT if profile_row.get(BOUND) is True else EDGE_KEPT
     kept = {k: held[k] for k in (*keys, BOUND) if k in held} if held else {}
     vlan = profile_row["vlanId"]
     return {**copy_json(profile_row), **kept, "interfaces": _ports(model, vlan)}
