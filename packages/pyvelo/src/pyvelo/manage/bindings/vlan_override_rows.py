@@ -2,7 +2,8 @@
 
 Own keys: the keys of a VLAN row holding the edge's address and DHCP pool.
 Take-over row: the profile's row with the override's settings, own keys and fixed
-    IPs, the three override flags and `angularUpdate` true; `interfaces` kept.
+    IPs, the three override flags and `angularUpdate` true; `interfaces` kept, and
+    without a DHCP server also the stored fixed IPs, lease and options.
 Local row: a take-over row over a new per-edge row with the VLAN's name and ID.
 Inherited row: the profile's row, the three flags false, the edge's own keys, fixed
     IPs and `interfaces` kept.
@@ -25,7 +26,7 @@ from pyvelo.manage.bindings.helpers import (
     unknown_key,
 )
 from pyvelo.manage.bindings.put_helpers import stamped
-from pyvelo.manage.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
+from pyvelo.manage.bindings.vlan_dhcp_get import SERVER_KEYS, DhcpPool, dhcp_pool
 from pyvelo.manage.bindings.vlan_dhcp_put import dhcp_table
 from pyvelo.manage.bindings.vlans_get import read_vlan
 from pyvelo.manage.flatten import render_value
@@ -102,8 +103,14 @@ def taken_over_row(
     row |= own_keys(vlan)
     if isinstance(vlan.dhcp, DhcpServer):
         row["fixedIp"] = fixed_ip_rows(vlan.fixed)
-    elif "fixedIp" in stored:
-        row["fixedIp"] = copy_json(stored["fixedIp"])
+    else:
+        if "fixedIp" in stored:
+            row["fixedIp"] = copy_json(stored["fixedIp"])
+        if is_dict(own := stored.get("dhcp")):
+            table = as_object(row["dhcp"])
+            row["dhcp"] = {
+                key: value for key, value in table.items() if key not in SERVER_KEYS
+            } | {key: copy_json(own[key]) for key in SERVER_KEYS if key in own}
     if "interfaces" in stored:
         row["interfaces"] = copy_json(stored["interfaces"])
     _flagged(row, on=True)
