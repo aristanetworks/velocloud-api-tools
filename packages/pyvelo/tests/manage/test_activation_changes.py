@@ -388,6 +388,19 @@ def test_a_call_that_the_vco_took_without_an_effect_is_a_failure(runs: Runs) -> 
     )
 
 
+def test_a_cancel_that_the_vco_answers_without_a_change_tells_its_reason(
+    runs: Runs,
+) -> None:
+    hold(runs, {"store-1": WAITING})
+    runs.fake.leave_unchanged(CANCEL_REACTIVATION)
+    runs.fake.answer_next(CANCEL_REACTIVATION, {"rows": 0})
+    assert change(runs, "cancel", "store-1") == (
+        1,
+        f"Edge store-1  reactivation pending  key {KEY}  {UNTIL}\n",
+        "Edge store-1: cancel edge reactivation failed: it changed nothing\n",
+    )
+
+
 def test_an_edge_that_is_gone_after_its_call_is_told(runs: Runs) -> None:
     hold(runs, {"store-1": ACTIVATED})
     edges = runs.fake.store.edges

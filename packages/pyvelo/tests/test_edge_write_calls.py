@@ -4,15 +4,25 @@ from typing import NamedTuple
 import httpx2
 import pytest
 from pydantic import MISSING
-from pyvelo.client.exceptions import VcoReadOnlyError
+from pyvelo.client.exceptions import (
+    VcoNothingChangedError,
+    VcoReadOnlyError,
+    VcoUnconfirmedError,
+)
 from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     ConfigurationUpdate,
     UpdateConfiguration,
 )
+from pyvelo.client.schemas.diagnostic_bundles import (
+    DeleteDiagnosticBundle,
+    UpdateDiagnosticBundle,
+    UpdateDiagnosticBundleFields,
+)
 from pyvelo.client.schemas.edge import (
     EdgeAttributesUpdate,
+    RequestEdgeHaFailover,
     SetEdgeEnterpriseConfiguration,
     SetSecureDeviceSecretsOption,
     UpdateEdgeAttributes,
@@ -72,14 +82,43 @@ WRITES: list[WriteCase] = [
         ),
         {"id": 7, "enterpriseId": 1, "_update": {"name": "ut1-core-1"}},
     ),
+    WriteCase(
+        "edge/edgeRequestEdgeHaFailover",
+        lambda c, enterprise_id: c.edge.request_edge_ha_failover.send(
+            RequestEdgeHaFailover(edge_id=7, enterprise_id=enterprise_id)
+        ),
+        {"edgeId": 7, "enterpriseId": 1},
+    ),
+    WriteCase(
+        "diagnosticBundle/deleteDiagnosticBundle",
+        lambda c, enterprise_id: c.diagnostic_bundle.delete_diagnostic_bundle.send(
+            DeleteDiagnosticBundle(id_=5, enterprise_id=enterprise_id)
+        ),
+        {"id": 5, "enterpriseId": 1},
+    ),
+    WriteCase(
+        "diagnosticBundle/updateDiagnosticBundle",
+        lambda c, enterprise_id: c.diagnostic_bundle.update_diagnostic_bundle.send(
+            UpdateDiagnosticBundle(
+                id_=5,
+                enterprise_id=enterprise_id,
+                update=UpdateDiagnosticBundleFields(age_out_time=None),
+            )
+        ),
+        {"id": 5, "enterpriseId": 1, "_update": {"ageOutTime": None}},
+    ),
 ]
 IDS = [case.method for case in WRITES]
 
 
-def _capture(sent: list[JsonObject]) -> Callable[[httpx2.Request], httpx2.Response]:
+def _capture(
+    sent: list[JsonObject], answer: JsonObject | None = None
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    result = {"rows": 1} if answer is None else answer
+
     def handle(request: httpx2.Request) -> httpx2.Response:
         sent.append(parse_json_object(request.content))
-        return httpx2.Response(200, json=make_jsonrpc_response({"rows": 1}))
+        return httpx2.Response(200, json=make_jsonrpc_response(result))
 
     return handle
 
@@ -113,3 +152,28 @@ async def test_a_read_only_client_refuses_each_write_before_sending(
     assert sent == []
     assert case.method in WRITE_METHODS
     assert case.method not in READ_METHODS
+
+
+@pytest.mark.parametrize("case", WRITES, ids=IDS)
+async def test_each_write_answered_with_an_error_raises_it(case: WriteCase) -> None:
+    client = make_client(_capture([], {"rows": 1, "error": "busy"}))
+    with pytest.raises(VcoUnconfirmedError) as caught:
+        await case.write(client, 1)
+    assert caught.value.error == "busy"
+
+
+UNCOUNTED = "edge/edgeRequestEdgeHaFailover"
+
+
+@pytest.mark.parametrize("answer", [{}, {"rows": 0}], ids=["no count", "no rows"])
+@pytest.mark.parametrize("case", WRITES, ids=IDS)
+async def test_only_a_failover_needs_no_changed_row(
+    case: WriteCase, answer: JsonObject
+) -> None:
+    client = make_client(_capture([], answer))
+    if case.method == UNCOUNTED:
+        await case.write(client, 1)
+        return
+    with pytest.raises(VcoUnconfirmedError) as caught:
+        await case.write(client, 1)
+    assert isinstance(caught.value, VcoNothingChangedError) is ("rows" in answer)

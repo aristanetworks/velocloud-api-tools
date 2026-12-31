@@ -4,6 +4,7 @@ import httpx2
 import pytest
 from manage_testing import MockVcoClient, ObjectStore, RpcError, make_module_json
 from pydantic import RootModel, SecretStr
+from pyvelo.client.endpoints import RowsModified
 from pyvelo.client.enums.edge import ActivationState
 from pyvelo.client.enums.enterprise import (
     EnterpriseServicesParamsWith,
@@ -40,7 +41,6 @@ from pyvelo.client.schemas.profiles import (
     CreateProfile,
     GetEnterpriseConfigurations,
 )
-from pyvelo.core import RowsModifiedConfirmation
 from pyvelo.core.enums import ModelNumber
 from pyvelo.core.errors import VcoError
 
@@ -84,11 +84,11 @@ async def row(client: MockVcoClient, object_id: int) -> dict[str, Any]:
 
 async def update_service(
     client: MockVcoClient, object_id: int, fields: dict[str, Any]
-) -> RowsModifiedConfirmation:
+) -> RowsModified:
     return await client.portal(
         "enterprise/updateEnterpriseService",
         GenericRequest.model_validate({"id": object_id, "_update": fields}),
-        RowsModifiedConfirmation,
+        RowsModified,
     )
 
 
@@ -108,11 +108,11 @@ async def insert_segment(client: MockVcoClient, name: str) -> NetworkSegment:
 
 async def update_segment(
     client: MockVcoClient, object_id: int, fields: dict[str, Any]
-) -> RowsModifiedConfirmation:
+) -> RowsModified:
     return await client.portal(
         "enterprise/updateEnterpriseNetworkSegment",
         GenericRequest.model_validate({"id": object_id, "_update": fields}),
-        RowsModifiedConfirmation,
+        RowsModified,
     )
 
 
@@ -262,16 +262,15 @@ async def test_a_dns_update_without_data_and_an_update_of_an_unknown_id_are_refu
     )
 
 
-async def test_a_delete_answers_its_rows_and_a_second_delete_is_refused() -> None:
+async def test_a_second_delete_of_a_service_is_refused() -> None:
     client = MockVcoClient()
     object_id = await dns(client)
-    answer = await client.enterprise.delete_enterprise_service.send(
+    await client.enterprise.delete_enterprise_service.send(
         DeleteEnterpriseService(id_=object_id)
     )
-    assert answer.rows == 1
     assert sent(client)[-1] == ("enterprise/deleteEnterpriseService", {"id": object_id})
     with pytest.raises(VcoError) as caught:
-        _ = await client.enterprise.delete_enterprise_service.send(
+        await client.enterprise.delete_enterprise_service.send(
             DeleteEnterpriseService(id_=object_id)
         )
     code, data = error_of(caught)
@@ -310,7 +309,7 @@ async def test_a_delete_of_a_service_a_configurations_refs_name_is_refused() -> 
     object_id = await dns(client)
     _uses(client, object_id)
     with pytest.raises(VcoError) as caught:
-        _ = await client.enterprise.delete_enterprise_service.send(
+        await client.enterprise.delete_enterprise_service.send(
             DeleteEnterpriseService(id_=object_id)
         )
     assert error_of(caught)[0] == -32603
@@ -398,7 +397,7 @@ async def test_a_new_segment_takes_the_first_unused_number_and_keeps_it() -> Non
     )
     second = await insert_segment(client, "Voice")
     assert (first.data.segment_id, second.data.segment_id) == (1, 2)
-    _ = await client.enterprise.delete_enterprise_network_segment.send(
+    await client.enterprise.delete_enterprise_network_segment.send(
         DeleteEnterpriseNetworkSegment(id_=first.id_)
     )
     third = await insert_segment(client, "Cameras")
@@ -565,7 +564,7 @@ async def test_a_canceled_reactivation_leaves_the_first_key_and_the_later_expiry
 
     request, cancel = RequestEdgeReactivation(edge_id=7), CancelEdgeReactivation(id_=7)
     with pytest.raises(VcoError, match="for this operation: ACTIVATED"):
-        _ = await client.edge.cancel_edge_reactivation.send(cancel)
+        await client.edge.cancel_edge_reactivation.send(cancel)
     made = await client.edge.request_edge_reactivation.send(request)
     assert made.activation_key.get_secret_value() != "FIRST"
     assert await activation() == (
@@ -575,7 +574,7 @@ async def test_a_canceled_reactivation_leaves_the_first_key_and_the_later_expiry
     )
     with pytest.raises(VcoError, match="for this operation: REACTIVATION_PENDING"):
         _ = await client.edge.request_edge_reactivation.send(request)
-    _ = await client.edge.cancel_edge_reactivation.send(cancel)
+    await client.edge.cancel_edge_reactivation.send(cancel)
     assert await activation() == ("ACTIVATED", "FIRST", made.activation_key_expires)
 
 

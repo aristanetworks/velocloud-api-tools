@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import final
 
 from pyvelo.client.attributes import OperationAttributes, read
-from pyvelo.client.endpoints import Call, Group, ListCall
+from pyvelo.client.endpoints import Call, Group, HandledCall, ListCall
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.pki import (
     EdgeCsrResult,
     GatewayCsrResult,
@@ -20,6 +21,16 @@ from pyvelo.client.schemas.pki import (
     RenewEdgeCertificateResult,
     RevokedCertificatesResult,
 )
+
+
+class _RenewalAnswer(RenewEdgeCertificateResult):
+    error: str | None = None
+
+
+def _renewed(answer: _RenewalAnswer) -> RenewEdgeCertificateResult:
+    if answer.error:
+        raise VcoOperationError("renew edge certificate", answer.error)
+    return RenewEdgeCertificateResult(id_=answer.id_, rows=answer.rows)
 
 
 @final
@@ -56,14 +67,15 @@ class PkiGroup(Group):
     identities.
     """
 
-    renew_edge_certificate = Call(
+    renew_edge_certificate = HandledCall(
         method="pki/renewEdgeCertificate",
         request=RenewEdgeCertificate,
         attributes=OperationAttributes(kind="action", effect="action"),
-        result=RenewEdgeCertificateResult,
+        result=_RenewalAnswer,
+        handle=_renewed,
     )
     """Request Edge certificate renewal. The Edge must be connected for renewal to take
-    effect.
+    effect. A refused renewal raises VcoOperationError.
     """
 
     get_gateway_csr = Call(

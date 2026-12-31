@@ -1,12 +1,22 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
-from typing import Annotated, final, override
+from inspect import isfunction
+from typing import Annotated, final, get_args, get_type_hints, override
 
 import httpx2
 import pytest
-from pydantic import MISSING, TypeAdapter, ValidationError
+from pydantic import MISSING, BaseModel, TypeAdapter, ValidationError
 from pyvelo.client.attributes import OperationAttributes
-from pyvelo.client.endpoints import Group, WriteCall
+from pyvelo.client.catalog import catalog
+from pyvelo.client.endpoints import (
+    Call,
+    FilteredCall,
+    Group,
+    HandledCall,
+    ListCall,
+    RootCall,
+    WriteCall,
+)
 from pyvelo.client.exceptions import (
     VcoEmptyResultError,
     VcoNothingChangedError,
@@ -14,6 +24,7 @@ from pyvelo.client.exceptions import (
     VcoReadOnlyError,
     VcoUnconfirmedError,
 )
+from pyvelo.client.protocol import group_types
 from pyvelo.core import Alias, VcoModel
 from pyvelo.core.errors import VcoError
 from pyvelo.testing import make_jsonrpc_response
@@ -234,3 +245,41 @@ async def test_a_private_write_is_named_without_its_underscore() -> None:
     with pytest.raises(VcoNothingChangedError) as caught:
         await _things({"rows": 0}).delete_hidden()
     assert caught.value.operation == "delete hidden"
+
+
+def _given(operation: object) -> object:
+    match operation:
+        case WriteCall():
+            return None
+        case Call() | FilteredCall():
+            return operation.result
+        case RootCall():
+            return operation.result.model_fields["root"].annotation
+        case ListCall():
+            return operation.item
+        case HandledCall():
+            return get_type_hints(operation.handle)["return"]
+        case _ if isfunction(operation):
+            return get_type_hints(operation)["return"]
+        case _:
+            raise TypeError(f"{operation!r} gives an answer of an unknown kind")
+
+
+def _models(annotation: object) -> Iterator[type[BaseModel]]:
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        yield annotation
+    for part in get_args(annotation):
+        yield from _models(part)
+
+
+def test_no_write_leaves_the_vcos_error_for_its_caller_to_find() -> None:
+    found = [
+        f"{prefix}.{name}"
+        for prefix, group in group_types()
+        for name, operation in vars(group).items()
+        if not name.startswith("_")
+        and (known := catalog().get(f"{prefix}.{name}")) is not None
+        and known.attributes.effect != "read"
+        and any("error" in model.model_fields for model in _models(_given(operation)))
+    ]
+    assert found == []

@@ -359,17 +359,22 @@ async def test_an_insert_that_did_not_ask_for_the_row_returns_its_id(
     assert result.id_ == 8
 
 
+@pytest.mark.parametrize("more", [{"id": 0, "rows": 0}, {}], ids=["with ID", "no ID"])
 async def test_an_insert_answered_with_an_error_raises(
-    mock_vco_client: MockVcoClientFactory,
+    mock_vco_client: MockVcoClientFactory, more: JsonObject
 ) -> None:
     client = await mock_vco_client(
         lambda _: httpx2.Response(
             200,
-            json=make_jsonrpc_response({"id": 0, "error": "duplicate", "rows": 0}),
+            json=make_jsonrpc_response({"error": "duplicate", **more}),
         )
     )
-    with pytest.raises(VcoOperationError, match="insert configuration module"):
+    with pytest.raises(VcoOperationError) as caught:
         _ = await client.configuration.insert_configuration_module(qos_insert())
+    assert (caught.value.operation, caught.value.error) == (
+        "insert configuration module",
+        "duplicate",
+    )
 
 
 async def test_the_same_body_from_another_operation_is_an_http_error(

@@ -122,13 +122,6 @@ class CountResult(VcoModel):
     count: int
 
 
-class RowsModifiedConfirmation(VcoModel):
-    """The answer of a VCO write: the count of rows it changed, or an error."""
-
-    error: str | None = None
-    rows: int | None = None
-
-
 class InsertionConfirmation(VcoModel):
     """The answer of a VCO insert: the new row's ``id``."""
 

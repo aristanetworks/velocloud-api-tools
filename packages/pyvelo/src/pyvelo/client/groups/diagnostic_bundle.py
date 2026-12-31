@@ -8,17 +8,15 @@ from typing import TYPE_CHECKING, final
 from pydantic import MISSING
 
 from pyvelo.client.attributes import OperationAttributes, helper, read
-from pyvelo.client.endpoints import Call, Group, ListCall
+from pyvelo.client.endpoints import Call, Group, ListCall, WriteCall
 from pyvelo.client.schemas.diagnostic_bundles import (
     DeleteDiagnosticBundle,
-    DeleteDiagnosticBundleResult,
     DiagnosticBundle,
     GetDiagnosticBundle,
     GetDiagnosticBundles,
     InsertDiagnosticBundle,
     InsertDiagnosticBundleResult,
     UpdateDiagnosticBundle,
-    UpdateDiagnosticBundleResult,
 )
 
 if TYPE_CHECKING:
@@ -80,20 +78,18 @@ class DiagnosticBundleGroup(Group):
         )
         return ordered[: request.count]
 
-    delete_diagnostic_bundle = Call(
+    delete_diagnostic_bundle = WriteCall(
         method="diagnosticBundle/deleteDiagnosticBundle",
         request=DeleteDiagnosticBundle,
         attributes=OperationAttributes(kind="action", effect="delete"),
-        result=DeleteDiagnosticBundleResult,
     )
-    """Delete a diagnostic bundle by its ID. Returns the count of rows deleted."""
+    """Delete a diagnostic bundle by its ID."""
 
-    update_diagnostic_bundle = Call(
+    update_diagnostic_bundle = WriteCall(
         method="diagnosticBundle/updateDiagnosticBundle",
         request=UpdateDiagnosticBundle,
         attributes=OperationAttributes(kind="action", effect="update"),
-        result=UpdateDiagnosticBundleResult,
     )
     """Set when a diagnostic bundle ages out, the one field this updates.
 
-    Returns the count of rows updated."""
+    Raises VcoNothingChangedError when there is no such bundle."""

@@ -19,7 +19,6 @@ from pyvelo.core.identity import EdgeIdentity
 
 __all__ = [
     "DeleteDiagnosticBundle",
-    "DeleteDiagnosticBundleResult",
     "DiagnosticBundle",
     "DiagnosticBundleType",
     "DiagnosticDumpOptions",
@@ -30,7 +29,6 @@ __all__ = [
     "PacketCaptureOptions",
     "UpdateDiagnosticBundle",
     "UpdateDiagnosticBundleFields",
-    "UpdateDiagnosticBundleResult",
 ]
 
 
@@ -120,10 +118,6 @@ class DeleteDiagnosticBundle(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
-class DeleteDiagnosticBundleResult(VcoModel):
-    rows: int
-
-
 class UpdateDiagnosticBundleFields(VcoModel):
     age_out_time: datetime | None
 
@@ -132,7 +126,3 @@ class UpdateDiagnosticBundle(VcoModel):
     id_: Annotated[int, Alias("id")]
     enterprise_id: int | MISSING = MISSING
     update: Annotated[UpdateDiagnosticBundleFields, Alias("_update")]
-
-
-class UpdateDiagnosticBundleResult(VcoModel):
-    rows: int

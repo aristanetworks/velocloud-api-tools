@@ -39,16 +39,13 @@ def client_into(
 async def test_a_request_names_the_edge_by_edge_id_and_the_other_calls_by_id() -> None:
     arrived: list[JsonObject] = []
     _ = await client_into(arrived, KEY).edge.request_edge_reactivation.send(REQUESTED)
-    canceled = await client_into(
-        arrived, {"rows": 1}
-    ).edge.cancel_edge_reactivation.send(CANCELED)
+    await client_into(arrived, {"rows": 1}).edge.cancel_edge_reactivation.send(CANCELED)
     _ = await client_into(arrived, KEY).edge.renew_edge_activation_key.send(RENEWED)
     assert [(one["method"], one["params"]) for one in arrived] == [
         ("edge/edgeRequestReactivation", {"edgeId": 7, "enterpriseId": 1}),
         ("edge/edgeCancelReactivation", {"id": 7, "enterpriseId": 1}),
         ("edge/updateEdgeActivationKeyExpires", {"id": 7, "enterpriseId": 1}),
     ]
-    assert canceled.rows == 1
 
 
 async def test_a_request_and_a_renewal_answer_the_new_key_and_its_expiry() -> None:
@@ -71,7 +68,7 @@ async def test_a_read_only_client_sends_none_of_them() -> None:
     with pytest.raises(VcoReadOnlyError, match="edge/edgeRequestReactivation"):
         _ = await edge.request_edge_reactivation.send(REQUESTED)
     with pytest.raises(VcoReadOnlyError, match="edge/edgeCancelReactivation"):
-        _ = await edge.cancel_edge_reactivation.send(CANCELED)
+        await edge.cancel_edge_reactivation.send(CANCELED)
     with pytest.raises(VcoReadOnlyError, match="edge/updateEdgeActivationKeyExpires"):
         _ = await edge.renew_edge_activation_key.send(RENEWED)
     assert arrived == []

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, final
+from typing import Any, final
 
 from pydantic import RootModel
 
@@ -10,12 +10,10 @@ from pyvelo.client.attributes import OperationAttributes, read
 from pyvelo.client.endpoints import (
     Call,
     Group,
-    HandledCall,
     ListCall,
     RootCall,
     WriteCall,
 )
-from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.edge import (
     ActivationKeyResult,
     CancelEdgeReactivation,
@@ -54,18 +52,6 @@ from pyvelo.client.schemas.edge import (
     UpdateEdgeAttributes,
 )
 from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
-from pyvelo.core import RowsModifiedConfirmation
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-
-def _confirmation(operation: str) -> Callable[[RowsModifiedConfirmation], None]:
-    def check(answer: RowsModifiedConfirmation) -> None:
-        if answer.error:
-            raise VcoOperationError(operation, answer.error)
-
-    return check
 
 
 def _empty() -> None:
@@ -117,11 +103,10 @@ class EdgeGroup(Group):
     Refused while an earlier request waits, also when its key has expired.
     """
 
-    cancel_edge_reactivation = Call(
+    cancel_edge_reactivation = WriteCall(
         method="edge/edgeCancelReactivation",
         request=CancelEdgeReactivation,
         attributes=OperationAttributes(kind="inventory", effect="update"),
-        result=RowsModifiedConfirmation,
     )
     """Withdraw an edge's reactivation request; refused when none waits.
 
@@ -205,12 +190,11 @@ class EdgeGroup(Group):
     standby status.
     """
 
-    request_edge_ha_failover = HandledCall(
+    request_edge_ha_failover = WriteCall(
         method="edge/edgeRequestEdgeHaFailover",
         request=RequestEdgeHaFailover,
         attributes=OperationAttributes(kind="action", effect="action"),
-        result=RowsModifiedConfirmation,
-        handle=_confirmation("request edge HA failover"),
+        count_known=False,
     )
     """Promote the healthy standby appliance to active on an HA pair. Switchover
     briefly interrupts traffic. A refused failover raises VcoOperationError.

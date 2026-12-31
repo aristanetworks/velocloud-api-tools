@@ -48,7 +48,6 @@ from pyvelo.client.schemas.profiles import (
     CreateProfile,
     CreateProfileResult,
 )
-from pyvelo.core import RowsModifiedConfirmation
 
 if TYPE_CHECKING:
     from pyvelo.core.errors import VcoError
@@ -139,17 +138,14 @@ class ConfigurationGroup(Group):
     ``noData``, so that no row's data or refs is read or parsed; a request with
     ``no_data=False`` raises ``ValueError``."""
 
-    delete_configuration_module = Call(
+    delete_configuration_module = WriteCall(
         attributes=OperationAttributes(kind="configuration", effect="delete"),
         method="configuration/deleteConfigurationModule",
         request=DeleteConfigurationModule,
-        result=RowsModifiedConfirmation,
     )
     """Delete one module of a configuration, by the module's ID.
 
-    The result holds the answer's ``error`` and ``rows``, each None when
-    the answer has none; where the VCO gives a row count, 0 means nothing
-    was deleted."""
+    Raises VcoNothingChangedError when there is no such module."""
 
     _update_configuration_module_rows = Call(
         attributes=OperationAttributes(kind="configuration", effect="update"),
@@ -215,10 +211,9 @@ class ConfigurationGroup(Group):
         answer = await self._insert_configuration_module.send(request)
         if request.return_data is True and _is_module_row(answer):
             return answer
-        result = InsertConfigurationModuleResult.model_validate(answer)
-        if isinstance(result.error, str):
-            raise VcoOperationError("insert configuration module", result.error)
-        return result
+        if error := RowsModified.model_validate(answer).error:
+            raise VcoOperationError("insert configuration module", error)
+        return InsertConfigurationModuleResult.model_validate(answer)
 
     create_enterprise_profile = Call(
         method="configuration/cloneEnterpriseTemplate",
