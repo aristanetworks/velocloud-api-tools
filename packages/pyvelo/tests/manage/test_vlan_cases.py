@@ -517,7 +517,16 @@ def test_edge_vlan_writes(case: EdgeWriteCase) -> None:
 
 def test_an_edge_write_refuses_fixed_ips_under_relay() -> None:
     wire = _edge_wire(VLAN_ID, {}, dhcp_table(RELAY_STORED))
-    with pytest.raises(PutError, match="fixed IPs need the profile's DHCP server"):
+    needs = r"^VLAN 1 \(Corporate\): fixed IPs need the profile's DHCP server$"
+    with pytest.raises(PutError, match=needs):
         EDGE_VLANS_PUT.put(
             wire, {VLAN_ID: WITH_PRINTER}, desired_at(EDGE_STAGE, VLAN_UI)
+        )
+
+
+def test_an_edge_write_refuses_an_address_on_a_shared_vlan() -> None:
+    wire = _edge_wire(SHARED_VLAN_ID, {}, {})
+    with pytest.raises(PutError, match=r"^VLAN 30 \(sh\) is shared: "):
+        EDGE_VLANS_PUT.put(
+            wire, {SHARED_VLAN_ID: WITH_PRINTER}, desired_at(EDGE_STAGE, VLAN_UI)
         )

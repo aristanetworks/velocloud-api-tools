@@ -38,11 +38,14 @@ from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
 type _Row = dict[str, Json]
 
 
-def _address(row: _Row, taken: ProfileVlan, address: EdgeVlan | None) -> None:
+def _address(
+    row: _Row, vlan_id: int, taken: ProfileVlan, address: EdgeVlan | None
+) -> None:
     vlan, made = taken
+    label = vlan_label(vlan_id, vlan.name)
     if not isinstance(vlan.addressing, PerEdge):
         if address is not None:
-            raise PutError(f"VLAN {vlan.name!r} is shared: the edge has no own address")
+            raise PutError(f"{label} is shared: the edge has no own address")
         stored = fixed_ips("edge row", row)
         if isinstance(stored, Unrepresentable):
             return
@@ -64,7 +67,7 @@ def _address(row: _Row, taken: ProfileVlan, address: EdgeVlan | None) -> None:
         if fixed_ips("edge row", row) != fixed:
             row["fixedIp"] = fixed_ip_rows(fixed)
     elif fixed:
-        raise PutError(f"VLAN {vlan.name!r}: fixed IPs need the profile's DHCP server")
+        raise PutError(f"{label}: fixed IPs need the profile's DHCP server")
 
 
 @final
@@ -111,7 +114,7 @@ class VlanRows:
                     continue
                 self._inherit(row, taken)
             before = dict(row)
-            _address(row, taken, value.get(vlan_id))
+            _address(row, vlan_id, taken, value.get(vlan_id))
             if row != before:
                 row["bindEdgeAddress"] = taken.made.get("bindEdgeAddress")
         self._store()
