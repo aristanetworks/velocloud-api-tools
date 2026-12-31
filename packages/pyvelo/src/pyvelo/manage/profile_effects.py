@@ -30,7 +30,7 @@ from pyvelo.manage.model.edge_overrides import (
 )
 from pyvelo.manage.model.vlan import (
     VLANS_FIELD,
-    serves_dhcp_at,
+    dhcp_serves,
     shared_address_at,
     vlan_names_at,
 )
@@ -84,7 +84,7 @@ def edge_after(edge: Leaves, before: Leaves, after: Leaves) -> dict[FieldPath, J
         elif address := shared_address_at(own, before):
             if not under(now, (taken,)):
                 _put(now, own, {("address",): address, ("fixed",): []})
-        elif under(now, (own,)) and not serves_dhcp_at(own, after):
+        elif under(now, (own,)) and not dhcp_serves(after.get((*own, "dhcp"))):
             _put(now, own, {("fixed",): []})
     return now
 

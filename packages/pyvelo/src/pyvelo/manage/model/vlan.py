@@ -7,7 +7,7 @@ from typing import Annotated, Final, Literal, NamedTuple, Protocol
 
 from pydantic import AfterValidator, Field
 
-from pyvelo.core.json import dig
+from pyvelo.core.json import Json, dig
 from pyvelo.manage.flatten import FieldPath, Leaves
 from pyvelo.manage.model.common import (
     GLOBAL_SEGMENT,
@@ -34,6 +34,7 @@ __all__ = [
     "Vlan",
     "VlanName",
     "VlanSettings",
+    "dhcp_serves",
     "local_vlan_label",
     "name_key",
     "names_by_id",
@@ -41,7 +42,6 @@ __all__ = [
     "prefix_length",
     "same_name_problems",
     "same_vlan",
-    "serves_dhcp_at",
     "shared_address_at",
     "vlan_label",
 ]
@@ -225,9 +225,9 @@ def shared_address_at(vlan: FieldPath, leaves: Leaves) -> str | None:
     return address if isinstance(address, str) else None
 
 
-def serves_dhcp_at(vlan: FieldPath, leaves: Leaves) -> bool:
-    """Whether the profile VLAN at *vlan* has its DHCP server on."""
-    return dig(leaves.get((*vlan, "dhcp")), "mode") == "server"
+def dhcp_serves(dhcp: Json) -> bool:
+    """Whether *dhcp*, a VLAN's DHCP settings, turns the DHCP server on."""
+    return dig(dhcp, "mode") == "server"
 
 
 def same_vlan(
