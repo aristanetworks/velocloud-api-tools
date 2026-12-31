@@ -1,7 +1,7 @@
 from typing import Final
 
 from lab_stages import snapshot
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list, json_nodes
 from pyvelo.wire import TemplateName
 from row_values import Path, with_values
 
@@ -148,13 +148,9 @@ def captured(name: TemplateName) -> Json:
     return unredacted(item)
 
 
-def key_paths(value: Json, prefix: str = "") -> set[str]:
-    if is_dict(value):
-        return {
-            path
-            for key, item in value.items()
-            for path in {f"{prefix}{key}"} | key_paths(item, f"{prefix}{key}.")
-        }
-    if is_list(value):
-        return {path for item in value for path in key_paths(item, f"{prefix}[].")}
-    return set()
+def key_paths(value: Json) -> set[str]:
+    return {
+        ".".join("[]" if isinstance(step, int) else step for step in path)
+        for path, _ in json_nodes(value)
+        if path and isinstance(path[-1], str)
+    }

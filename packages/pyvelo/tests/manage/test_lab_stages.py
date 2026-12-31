@@ -13,20 +13,16 @@ from lab_stages import (
     module_hashes,
     stage_json,
 )
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list, json_nodes
 from pyvelo.manage.snapshot import vco_id
 
 
 def secret_values(value: Json) -> list[Json]:
-    if isinstance(value, dict):
-        return [
-            found
-            for key, item in value.items()
-            for found in ([item] if secret_key(key) else secret_values(item))
-        ]
-    if isinstance(value, list):
-        return [found for item in value for found in secret_values(item)]
-    return []
+    return [
+        node
+        for path, node in json_nodes(value)
+        if path and isinstance(key := path[-1], str) and secret_key(key)
+    ]
 
 
 def test_every_stage_resolves_its_modules() -> None:
@@ -44,15 +40,12 @@ def test_every_write_check_resolves_its_modules() -> None:
 
 
 def provider_ids(found: Json) -> set[int]:
-    if isinstance(found, list):
-        return set[int]().union(*(provider_ids(item) for item in found))
-    if not isinstance(found, dict):
-        return set()
-    below = set[int]().union(*(provider_ids(item) for item in found.values()))
-    target = found.get("enterpriseObjectId")
-    if found.get("ref") == "deviceSettings:css:provider" and isinstance(target, int):
-        return below | {target}
-    return below
+    return {
+        target
+        for _, node in json_nodes(found)
+        if is_dict(node) and node.get("ref") == "deviceSettings:css:provider"
+        if isinstance(target := node.get("enterpriseObjectId"), int)
+    }
 
 
 @pytest.mark.parametrize(

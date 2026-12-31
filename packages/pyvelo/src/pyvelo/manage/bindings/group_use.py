@@ -6,7 +6,7 @@ It reads the rules as stored, so a rule that the engine cannot read counts as we
 from collections.abc import Collection, Iterator, Mapping
 from typing import NamedTuple
 
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, JsonPath, is_dict, json_nodes
 from pyvelo.manage.bindings.helpers import as_object, embedded_segment_name, module_refs
 from pyvelo.manage.bindings.rules_get import GROUP_KINDS, named_groups
 from pyvelo.manage.snapshot import RULE_MODULES, RuleModule
@@ -26,19 +26,16 @@ class StoredUse(NamedTuple):
     """
 
 
-def _rules(
-    value: Json, segment: str | None
-) -> Iterator[tuple[str | None, dict[str, Json]]]:
-    """Each object under *value* that has a match, with the segment it lies in."""
-    if is_list(value):
-        for item in value:
-            yield from _rules(item, segment)
-    elif is_dict(value):
-        inside = embedded_segment_name(value) or segment
-        if is_dict(value.get("match")):
-            yield inside, value
-        for item in value.values():
-            yield from _rules(item, inside)
+def _rules(data: Json) -> Iterator[tuple[str | None, dict[str, Json]]]:
+    """Each object in *data* that has a match, with the segment it lies in."""
+    segments: dict[JsonPath, str | None] = {}
+    for path, node in json_nodes(data):
+        segment = segments.get(path[:-1])
+        if is_dict(node):
+            segment = embedded_segment_name(node) or segment
+            if is_dict(node.get("match")):
+                yield segment, node
+        segments[path] = segment
 
 
 def _listed(row: Mapping[str, Json]) -> set[str]:
@@ -57,7 +54,7 @@ def stored_uses(
     for module in RULE_MODULES:
         row = modules.get(module, {})
         found = list[StoredUse]()
-        for segment, rule in _rules(row.get("data"), None):
+        for segment, rule in _rules(row.get("data")):
             match = as_object(rule.get("match"))
             named = {logical_id for _, logical_id in named_groups(match)}
             stored_name = rule.get("name")

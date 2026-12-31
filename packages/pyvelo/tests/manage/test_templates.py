@@ -1,5 +1,5 @@
 import pytest
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list, json_strings
 from pyvelo.manage.bindings.put_helpers import segment_entry
 from pyvelo.manage.snapshot import Module
 from pyvelo.wire import TemplateName, template
@@ -14,14 +14,6 @@ def _items(stage: str, module: Module, rows: str) -> list[dict[str, Json]]:
     return [row for row in found if is_dict(row)]
 
 
-def _values(value: Json) -> list[Json]:
-    if is_dict(value):
-        return [found for item in value.values() for found in _values(item)]
-    if is_list(value):
-        return [found for item in value for found in _values(item)]
-    return [value]
-
-
 @pytest.mark.parametrize("name", sorted(TEMPLATES))
 def test_each_template_is_its_captured_item(name: TemplateName) -> None:
     assert template(name) == captured(name)
@@ -29,7 +21,7 @@ def test_each_template_is_its_captured_item(name: TemplateName) -> None:
 
 @pytest.mark.parametrize("name", sorted(TEMPLATES))
 def test_no_template_holds_a_redacted_value(name: TemplateName) -> None:
-    assert REDACTED not in _values(template(name))
+    assert REDACTED not in json_strings(template(name))
 
 
 @pytest.mark.parametrize("name", ["pub-wireless", "priv-wired"])

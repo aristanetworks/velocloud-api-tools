@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from pyvelo.client.ref_names import REBUILDING_MODULES, REBUILT_REF_NAMES
 from pyvelo.core.json import Json, dig, is_dict, is_list, same_json
+from pyvelo.core.masking import without_ciphertexts
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.edge_lan_put import list_vlan_ports, put_lan
@@ -51,9 +52,6 @@ _REBUILT_FROM: Final[tuple[tuple[str, ...], ...]] = (
     ("zscaler", "deployment", "subLocations"),
 )
 """The ``deviceSettings`` settings the VCO makes ref rows from, when they are set."""
-
-_ENCRYPTED: Final = "{ENCRYPTED}"
-"""How a secret begins for a user who may not see it, encrypted anew at each read."""
 
 
 def _puts(
@@ -186,21 +184,10 @@ def stored_module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:
     return wire.modules.get(source)
 
 
-def _without_ciphertexts(value: Json) -> Json:
-    """A copy of *value* that has only the mark of each encrypted secret."""
-    if is_dict(value):
-        return {key: _without_ciphertexts(item) for key, item in value.items()}
-    if is_list(value):
-        return [_without_ciphertexts(item) for item in value]
-    if isinstance(value, str) and value.startswith(_ENCRYPTED):
-        return _ENCRYPTED
-    return value
-
-
 def _same_in_both_reads(was: Json, now: Json) -> bool:
     """Whether two reads show the same, whatever each has for an encrypted secret."""
     return same_json(was, now) or same_json(
-        _without_ciphertexts(was), _without_ciphertexts(now)
+        without_ciphertexts(was), without_ciphertexts(now)
     )
 
 

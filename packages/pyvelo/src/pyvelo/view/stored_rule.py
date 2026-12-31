@@ -4,21 +4,28 @@ left = what no words have been found for yet; at the end that is what a reader i
 is not understood, so no field can go missing without a word.
 """
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from typing import Final, NamedTuple, final
 
-from pyvelo.core.json import ABSENT, Absent, Json, is_dict, is_list, same_json
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    JsonPath,
+    is_dict,
+    is_list,
+    json_leaves,
+    same_json,
+)
 from pyvelo.core.narrowing import is_int
 from pyvelo.manage.state_text import json_text
 from pyvelo.view.answer import clipped, shown_name
-
-type RulePath = tuple[str | int, ...]
 
 
 class Problem(NamedTuple):
     """A field that is not understood, in full and as a line gives it."""
 
-    path: RulePath
+    path: JsonPath
     said: str
 
     @property
@@ -43,24 +50,13 @@ type Say = Callable[[Json], str | None]
 _LONGEST_VALUE: Final = 160
 
 
-def _leaves(value: Json, at: RulePath) -> Iterator[tuple[RulePath, Json]]:
-    if is_dict(value) and value:
-        for key, item in value.items():
-            yield from _leaves(item, (*at, key))
-    elif is_list(value) and value:
-        for index, item in enumerate(value):
-            yield from _leaves(item, (*at, index))
-    else:
-        yield at, value
-
-
 def _inside(value: Json, step: str | int) -> Json | Absent:
     if isinstance(step, str):
         return value.get(step, ABSENT) if is_dict(value) else ABSENT
     return value[step] if is_list(value) and step < len(value) else ABSENT
 
 
-def _path_text(path: RulePath) -> str:
+def _path_text(path: JsonPath) -> str:
     steps = [f"[{s}]" if isinstance(s, int) else f".{shown_name(s)}" for s in path]
     return "".join(steps).removeprefix(".")
 
@@ -72,9 +68,9 @@ class StoredRule:
     def __init__(self, row: Mapping[str, Json]) -> None:
         """Start with every field of *row* left to put into words."""
         self._row = dict(row)
-        self._all = dict(_leaves(self._row, ()))
+        self._all = dict(json_leaves(self._row))
         self._left = dict(self._all)
-        self._missing: dict[RulePath, None] = {}
+        self._missing: dict[JsonPath, None] = {}
 
     def value(self, *path: str | int) -> Json | Absent:
         """What the row holds at *path*."""
@@ -123,7 +119,7 @@ class StoredRule:
             if not isinstance(value := self.value(*at), Absent)
         ]
 
-    def _whole(self, at: RulePath) -> RulePath:
+    def _whole(self, at: JsonPath) -> JsonPath:
         """The outermost list around *at* that is left whole, or *at* itself."""
         for depth, step in enumerate(at):
             if isinstance(step, int) and all(
@@ -132,7 +128,7 @@ class StoredRule:
                 return at[:depth]
         return at
 
-    def _missing_in(self, under: tuple[str, ...]) -> list[RulePath]:
+    def _missing_in(self, under: tuple[str, ...]) -> list[JsonPath]:
         return [at for at in self._missing if at[0] in under]
 
     @property

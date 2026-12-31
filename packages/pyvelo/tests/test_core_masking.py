@@ -1,11 +1,10 @@
 import json
-from collections.abc import Iterator
 from typing import Final
 
 import pytest
 from lab_stages import LAB
-from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.core.masking import is_secret, masked
+from pyvelo.core.json import Json, json_leaves
+from pyvelo.core.masking import is_secret, masked, without_ciphertexts
 
 _SECRET_SOUNDING: Final = (
     *("community", "credential", "key", "pass", "psk", "secret", "simpin", "token"),
@@ -28,14 +27,12 @@ _KNOWN_AS_NO_SECRET: Final = frozenset(
 )
 
 
-def _fields(value: Json, at: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
-    if is_dict(value):
-        for key, item in value.items():
-            yield (*at, key)
-            yield from _fields(item, (*at, key))
-    elif is_list(value):
-        for item in value:
-            yield from _fields(item, at)
+def _fields(value: Json) -> set[tuple[str, ...]]:
+    whole = {
+        tuple(step for step in path if isinstance(step, str))
+        for path, _ in json_leaves(value)
+    }
+    return {field[:end] for field in whole for end in range(1, len(field) + 1)}
 
 
 def test_each_recorded_field_that_sounds_like_a_secret_is_known_as_one_or_not() -> None:
@@ -106,6 +103,17 @@ def test_all_that_a_secret_holds_is_secret() -> None:
 
 def test_a_secret_the_vco_encrypted_is_masked_in_any_field() -> None:
     assert masked({"a": ["{ENCRYPTED}c2VjcmV0", "shown"]}) == {"a": ["***", "shown"]}
+
+
+def test_of_an_encrypted_secret_only_its_mark_is_kept() -> None:
+    value: Json = {"password": ["{ENCRYPTED}c2VjcmV0", "s3cret"], "a": 1}
+    kept: Json = {"password": ["{ENCRYPTED}", "s3cret"], "a": 1}
+    assert without_ciphertexts(value) == kept
+
+
+def test_a_list_position_does_not_hide_that_a_field_is_a_secret() -> None:
+    assert is_secret(("ntpServer", 0, "keys", 1, "key"))
+    assert masked("s3cret", at=("snmpv2c", 0, "community")) == "***"
 
 
 def test_a_secret_that_is_not_set_is_shown_as_it_is() -> None:

@@ -8,9 +8,9 @@ from typing import Final, NamedTuple, Self
 
 from pydantic import ValidationError
 
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, JsonPath, is_list, json_nodes
 from pyvelo.manage.file_names import document_stems, told_file_names
-from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.flatten import render_path
 from pyvelo.manage.model import (
     RESOURCES,
     AddressGroup,
@@ -203,23 +203,18 @@ def validation_problems(
     ]
 
 
-def _empty(value: Json, path: FieldPath) -> Iterator[FieldProblem]:
-    if is_dict(value):
-        items = [(key, item, _EMPTY_KEY) for key, item in value.items()]
-    elif is_list(value):
-        items = [(str(at), item, _EMPTY_ITEM) for at, item in enumerate(value)]
-    else:
-        return
-    for key, item, message in items:
-        if item is None:
-            yield (*path, key), message
-        else:
-            yield from _empty(item, (*path, key))
-
-
 def empty_values(document: Json) -> list[FieldProblem]:
     """Each key or list item *document* states with no value, which files never do."""
-    return list(_empty(document, ()))
+    lists = set[JsonPath]()
+    found: list[FieldProblem] = []
+    for path, value in json_nodes(document):
+        if is_list(value):
+            lists.add(path)
+        elif value is None and path:
+            message = _EMPTY_ITEM if path[:-1] in lists else _EMPTY_KEY
+            # A YAML key can be a number, such as 100.
+            found.append((tuple(map(str, path)), message))
+    return found
 
 
 def _mapping(

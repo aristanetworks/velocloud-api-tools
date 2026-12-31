@@ -1,4 +1,3 @@
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
@@ -7,7 +6,7 @@ import yaml
 from execute_helpers import converged, run, u1_applied, writes
 from fake_vco import CLONE, ENABLE_BACKHAUL, ENABLE_HUB, MOVE, UPDATE, FakeVco
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
-from pyvelo.core.json import Json
+from pyvelo.core.json import json_strings
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
@@ -34,16 +33,8 @@ CORE_1: Final = ResourceKey("Edge", "ut1-core-1")
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
 
 
-def _strings(value: Json) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, list | dict):
-        for item in value if isinstance(value, list) else value.values():
-            yield from _strings(item)
-
-
 def names_in(flat: Flat) -> set[str]:
-    return {s for value in flat.leaves.values() for s in _strings(value)}
+    return {s for value in flat.leaves.values() for s in json_strings(value)}
 
 
 def last_module_written(fake: FakeVco) -> str:

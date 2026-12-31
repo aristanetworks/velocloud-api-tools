@@ -1,9 +1,12 @@
 """JSON values, the absent marker, and the equality and copy helpers over them."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Final, TypeIs, cast, final, override
 
-type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
+type JsonScalar = None | bool | int | float | str
+type Json = JsonScalar | list[Json] | dict[str, Json]
+type JsonPath = tuple[str | int, ...]
+"""Where a value lies in another: the object keys and list positions down to it."""
 
 
 @final
@@ -72,16 +75,45 @@ def same_json(a: object, b: object) -> bool:
     return a == b
 
 
+def json_nodes(value: Json, *, at: JsonPath = ()) -> Iterator[tuple[JsonPath, Json]]:
+    """*value*, which lies at *at*, and all in it with its path, containers first."""
+    yield at, value
+    if is_dict(value):
+        for key, item in value.items():
+            yield from json_nodes(item, at=(*at, key))
+    elif is_list(value):
+        for position, item in enumerate(value):
+            yield from json_nodes(item, at=(*at, position))
+
+
+def json_leaves(value: Json, *, at: JsonPath = ()) -> Iterator[tuple[JsonPath, Json]]:
+    """Each scalar and empty container in *value*, which lies at *at*, with its path."""
+    return (
+        (path, node)
+        for path, node in json_nodes(value, at=at)
+        if not (node and (is_dict(node) or is_list(node)))
+    )
+
+
 def json_strings(value: Json) -> Iterator[str]:
     """Every string value inside *value*; object keys are not values."""
-    if isinstance(value, str):
-        yield value
-    elif is_dict(value):
-        for item in value.values():
-            yield from json_strings(item)
-    elif is_list(value):
-        for item in value:
-            yield from json_strings(item)
+    return (leaf for _, leaf in json_leaves(value) if isinstance(leaf, str))
+
+
+def map_scalars(
+    value: Json, change: Callable[[JsonPath, JsonScalar], Json], *, at: JsonPath = ()
+) -> Json:
+    """A copy of *value*, which lies at *at*, with each scalar as *change* gives it."""
+    if is_dict(value):
+        return {
+            key: map_scalars(item, change, at=(*at, key)) for key, item in value.items()
+        }
+    if is_list(value):
+        return [
+            map_scalars(item, change, at=(*at, position))
+            for position, item in enumerate(value)
+        ]
+    return change(at, value)
 
 
 def copy_json[V: Value](value: V, copies: dict[int, Json] | None = None) -> V:

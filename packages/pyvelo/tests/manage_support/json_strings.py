@@ -1,7 +1,7 @@
 import re
 from typing import Final
 
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, json_nodes, json_strings
 
 _SECRET_KEY: Final = re.compile(
     r"password|passphrase|secret|token|apikey|api_key|privatekey|private_key"
@@ -15,11 +15,8 @@ def secret_key(key: str) -> bool:
 
 
 def strings(value: Json) -> list[str]:
-    if is_dict(value):
-        return [*value, *(found for item in value.values() for found in strings(item))]
-    if is_list(value):
-        return [found for item in value for found in strings(item)]
-    return [value] if isinstance(value, str) else []
+    keys = [key for _, node in json_nodes(value) if is_dict(node) for key in node]
+    return [*keys, *json_strings(value)]
 
 
 def object_at(value: Json, *path: str) -> dict[str, Json]:
