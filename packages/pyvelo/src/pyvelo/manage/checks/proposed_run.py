@@ -8,7 +8,7 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
 from pyvelo.manage.edges_first import edges_first
-from pyvelo.manage.freed_vlans import freed_first
+from pyvelo.manage.freed_vlans import freed_first, vlans_given_up
 from pyvelo.manage.load import Documents
 from pyvelo.manage.local_vlan_waits import KeptVlan, kept_vlans_by_profile
 from pyvelo.manage.model import ResourceKey
@@ -73,6 +73,10 @@ class ProposedRun:
             isinstance(step, Write) and step.source == "deviceSettings"
             for step in (*steps.first, *steps.build, *steps.remove)
         )
+
+    def gives_up(self, edge: ResourceKey) -> frozenset[int]:
+        """The VLANs that *edge*'s own write settles (see `vlans_given_up`)."""
+        return vlans_given_up(edge, self._steps, self._inputs.wanted, self.seen)
 
     def writes_first(self, edge: ResourceKey, profile: ResourceKey) -> bool:
         """Whether the device settings of *edge* are written before *profile*'s.

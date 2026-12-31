@@ -150,6 +150,15 @@ def same_at(path: FieldPath, one: Leaves, other: Leaves) -> bool:
     return same_value(one.get(path, ABSENT), other.get(path, ABSENT))
 
 
+def differences(wanted: Leaves, stored: Leaves) -> Iterator[FieldChange]:
+    """Each leaf of *wanted* or *stored* that is not the same in both, as a change."""
+    for path in dict.fromkeys((*wanted, *stored)):
+        if not same_at(path, wanted, stored):
+            now = stored.get(path, ABSENT)
+            new = wanted.get(path, ABSENT)
+            yield FieldChange(path, FieldOutcome.APPLY, now, new, now)
+
+
 def compare_resource(  # noqa: PLR0913 (key, three values and four keyword options)
     key: ResourceKey,
     previous: Flat | None,

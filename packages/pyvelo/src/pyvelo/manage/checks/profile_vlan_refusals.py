@@ -12,6 +12,7 @@ from pathlib import PurePosixPath
 from typing import Final, NamedTuple, Self
 
 from pyvelo.core.json import Json, whole
+from pyvelo.manage.bindings.edge_vlan_overrides_get import reads_as_local
 from pyvelo.manage.bindings.helpers import as_list, module_data, segment_ids
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.bindings.vlans_get import override_networks, row_name, vlan_id_of
@@ -34,7 +35,7 @@ from pyvelo.manage.model.vlan import (
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, vco_name
 
-type _Rows = Mapping[int, Mapping[str, Json]]
+type _Rows = Mapping[int, dict[str, Json]]
 
 _FREE_THE_NAME: Final = "roll the edge back or rename the local VLAN in the VCO first"
 
@@ -69,8 +70,9 @@ def profile_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
             for row in override_networks(wire)
             if (vlan_id := vlan_id_of(row)) is not None
         }
-        yield from _removed(profile, name, wire, overrides)
-        yield from _added(profile, name, overrides)
+        given_up = run.gives_up(ResourceKey("Edge", name))
+        yield from _removed(profile, name, wire, overrides, given_up)
+        yield from _added(profile, name, overrides, given_up)
         stored = {n: row for n, row in overrides.items() if n not in profile.had}
         local = _local_vlans(run.after, name, stored, segment_ids(wire.profile))
         yield from _clashes(run, profile, name, local)
@@ -152,8 +154,14 @@ def _own_ports(wire: EdgeWire) -> Iterator[_OwnPort]:
 
 
 def _removed(
-    profile: _ProfileVlans, edge: str, wire: EdgeWire, overrides: _Rows
+    profile: _ProfileVlans,
+    edge: str,
+    wire: EdgeWire,
+    overrides: _Rows,
+    given_up: Collection[int],
 ) -> Iterator[Problem]:
+    """Each removed VLAN that the edge keeps in the VCO, but for those *given_up*."""
+    segments = {} if wire.profile is None else segment_ids(wire.profile)
     removed = profile.had.keys() - profile.has.keys()
 
     def refused(vlan_id: int, why: str) -> Problem:
@@ -162,6 +170,11 @@ def _removed(
 
     taken_over = removed & overrides.keys()
     for vlan_id in sorted(taken_over):
+        name = profile.had[vlan_id].name
+        if vlan_id in given_up and reads_as_local(
+            overrides[vlan_id], name, vlan_id, segments
+        ):
+            continue
         yield refused(
             vlan_id,
             f"edge {edge} takes it over in the VCO, which would keep it as a local"
@@ -177,9 +190,11 @@ def _removed(
             )
 
 
-def _added(profile: _ProfileVlans, edge: str, overrides: _Rows) -> Iterator[Problem]:
+def _added(
+    profile: _ProfileVlans, edge: str, overrides: _Rows, given_up: Collection[int]
+) -> Iterator[Problem]:
     added = profile.has.keys() - profile.had.keys()
-    for vlan_id in sorted(added & overrides.keys()):
+    for vlan_id in sorted((added & overrides.keys()).difference(given_up)):
         local = local_vlan_label(vlan_id, row_name(overrides[vlan_id]))
         yield profile.problem(
             vlan_id,

@@ -46,7 +46,6 @@ from schedule_helpers import (
     drop,
     edit,
     load,
-    spoke_renamed,
 )
 from vlan_override_helpers import (
     CAMS,
@@ -194,44 +193,6 @@ async def test_a_run_that_adds_and_removes_a_local_vlan_converges(
     edit(folder, SPOKE_2_FILE, CAMS, "")
     assert (await run(fake, load(folder), state)).ok
     assert 40 not in [row["vlanId"] for row in spoke_2_networks(fake, state)]
-
-
-@pytest.mark.parametrize("profile", ["ut1-spoke", "ut1-spoke-x"])
-async def test_removing_a_profile_vlan_an_edge_takes_over_is_refused_before_any_call(
-    tmp_path: Path, profile: str
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    folder = copy_hub_and_spokes(tmp_path)
-    assert (await run(fake, stated(folder, remove=GUEST, add=GUEST_OVERRIDE), state)).ok
-    edit(folder, SPOKE_2_FILE, GUEST_OVERRIDE, "")
-    remove_guest_vlan(folder)
-    remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
-    docs = load(folder) if profile == "ut1-spoke" else spoke_renamed(folder)
-    sent = len(writes(fake))
-    report = await run(fake, docs, state)
-    assert report.refused == (
-        f"refused: profiles/{profile}.yaml:vlans.20: removing VLAN 20 (guest)"
-        " is refused while edge ut1-spoke-2 takes it over in the VCO, which would"
-        " keep it as a local VLAN of the edge; give it back on the edge first"
-    )
-    assert len(writes(fake)) == sent
-
-
-async def test_changing_a_vlan_id_an_edge_takes_over_is_refused_before_any_call(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    folder = copy_hub_and_spokes(tmp_path)
-    assert (await run(fake, stated(folder, remove=GUEST, add=GUEST_OVERRIDE), state)).ok
-    renumber(folder, corp=10, guest=21)
-    sent = len(writes(fake))
-    report = await run(fake, load(folder), state)
-    assert report.refused == (
-        "refused: profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
-        " refused while edge ut1-spoke-2 takes it over in the VCO, which would keep it"
-        " as a local VLAN of the edge; give it back on the edge first"
-    )
-    assert len(writes(fake)) == sent
 
 
 async def test_adding_a_profile_vlan_with_the_id_of_a_local_one_is_refused(
@@ -526,26 +487,6 @@ async def test_a_new_edge_takes_what_a_profile_vlan_gives_up_in_that_run(
         _ = file.write(CAMS.replace("cams", "Lab"))
     assert (await run(fake, load(folder), state)).ok
     assert await converged(fake, load(folder), state)
-
-
-async def test_a_take_over_that_becomes_a_local_vlan_is_one_problem(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    folder = copy_hub_and_spokes(tmp_path)
-    lab = NEW_VLAN.format("lab").replace("shared, address: 172.16.50.1/24", "per_edge")
-    address = "  50: {address: 10.1.50.1/24}\n"
-    edit(folder, SPOKE_FILE, "models:\n", f"{lab}models:\n")
-    edit(folder, SPOKE_EDGE_FILES[0], "vlans:\n", f"vlans:\n{address}")
-    own = CORP_OVERRIDE.replace("10:", "50:").replace("10.2.10.1", "10.2.50.1")
-    assert (await run(fake, stated(folder, add=own), state)).ok
-    edit(folder, SPOKE_FILE, lab, "")
-    edit(folder, SPOKE_EDGE_FILES[0], address, "")
-    local = CAMS.replace("40: {name: cams", "50: {name: lab")
-    docs = stated(folder, remove=own, add=local)
-    refused = (await run(fake, docs, state)).refused or ""
-    assert "edge ut1-spoke-2 takes it over in the VCO" in refused
-    assert "writes the edge first" not in refused
 
 
 async def test_a_profile_vlan_is_rolled_back_before_a_local_vlan_gets_its_name(
@@ -926,19 +867,6 @@ async def test_a_vlan_is_removed_once_the_edge_gives_its_disabled_port_back(
     assert 20 not in spoke_vlans(fake, state, SPOKE_2)
 
 
-async def test_a_removed_vlan_taken_over_and_on_an_own_port_is_one_problem(
-    tmp_path: Path,
-) -> None:
-    fake, state, folder = await guest_taken_over(tmp_path)
-    edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
-    docs = stated(folder, add="  interfaces:\n    GE1: {mode: access, vlan: 20}\n")
-    assert (await run(fake, docs, state)).ok
-    renumber(folder, corp=10, guest=21)
-    refused = (await run(fake, load(folder), state)).refused or ""
-    assert "edge ut1-spoke-2 takes it over in the VCO" in refused
-    assert "GE1" not in refused
-
-
 @pytest.mark.parametrize("use", ["take-over", "own port", "untagged", "disabled port"])
 async def test_two_vlans_trade_names_and_settings_under_an_edge_that_uses_one(
     tmp_path: Path, use: str
@@ -1073,7 +1001,7 @@ async def test_part_of_an_edges_entry_deleted_in_the_vco_is_not_rolled_back_alon
     assert (await rolled(fake, docs, state, Named(SPOKE_2, path[:2]))).ok
 
 
-async def test_a_removed_vlan_is_refused_beside_one_added_in_the_vco(
+async def test_a_vlan_an_edge_gives_back_is_removed_beside_one_added_in_the_vco(
     tmp_path: Path,
 ) -> None:
     fake, state, folder = await guest_taken_over(tmp_path)
@@ -1082,10 +1010,15 @@ async def test_a_removed_vlan_is_refused_beside_one_added_in_the_vco(
     remove_guest_vlan(folder)
     remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
     since = len(fake.calls)
-    refused = (await run(fake, load(folder), state)).refused or ""
-    assert "removing VLAN 20 (guest) is refused" in refused
-    assert "extra" not in refused
-    assert writes(fake, since) == []
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    assert report.executed is not None
+    assert report.executed.stop is None
+    assert len(writes(fake, since)) == 2
+    assert 20 not in spoke_vlans(fake, state, SPOKE_2)
+    names = {row["name"] for row in spoke_networks(fake)}
+    assert "extra" in names
+    assert "guest" not in names
 
 
 async def test_removing_an_unreadable_vlan_does_not_refuse_the_run(

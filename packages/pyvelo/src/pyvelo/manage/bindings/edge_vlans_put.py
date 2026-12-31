@@ -150,6 +150,9 @@ class VlanRows:
         if isinstance(want, Absent):
             if row is not None and row.get("override") is True:
                 self._inherit(row, taken)
+                # The VCO refuses the edge's own fixed IPs outside the shared network.
+                if not isinstance(taken.vlan.addressing, PerEdge):
+                    row["fixedIp"] = []
             return
         if not isinstance(taken.vlan.addressing, PerEdge):
             label = vlan_label(vlan_id, taken.vlan.name)

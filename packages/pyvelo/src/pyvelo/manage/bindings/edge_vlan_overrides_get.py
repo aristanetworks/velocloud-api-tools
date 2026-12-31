@@ -64,6 +64,37 @@ def _override(
     return _whole(label, raw, taken.made, segments, lambda f: VlanOverride(**f))
 
 
+def outgrown_take_overs(
+    wire: EdgeWire, profile: Read[ProfileVlans] | None
+) -> dict[int, VlanOverride]:
+    """Each take-over of a VLAN that the profile shares now, as it was per edge.
+
+    The VCO leaves such a row as it was, so it lacks the shared address.
+    """
+    found: dict[int, VlanOverride] = {}
+    if profile is None or isinstance(profile, Unrepresentable):
+        return found
+    for raw in override_networks(wire):
+        vlan_id = vlan_id_of(raw)
+        if vlan_id is None or (taken := profile.by_id.get(vlan_id)) is None:
+            continue
+        if not isinstance(taken.vlan.addressing, Shared):
+            continue
+        label = vlan_label(vlan_id, taken.vlan.name)
+        was = taken.made | {"bindEdgeAddress": False, "cidrIp": None}
+        value = _whole(label, raw, was, profile.segments, lambda f: VlanOverride(**f))
+        if not isinstance(value, Unrepresentable):
+            found[vlan_id] = value
+    return found
+
+
+def reads_as_local(
+    raw: dict[str, Json], name: str, vlan_id: int, segments: Mapping[int, str]
+) -> bool:
+    """Whether take-over row *raw* can be read once the profile lacks its VLAN."""
+    return not isinstance(_local(raw, name, vlan_id, segments), Unrepresentable)
+
+
 def _local(
     raw: dict[str, Json], name: str, vlan_id: int, segments: Mapping[int, str]
 ) -> Read[LocalVlan]:

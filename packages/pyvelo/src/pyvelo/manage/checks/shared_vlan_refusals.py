@@ -8,7 +8,7 @@ two of the edge's networks overlap.
 
 from collections.abc import Iterator, Mapping
 from ipaddress import IPv4Interface, IPv4Network
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Unrepresentable
@@ -24,9 +24,20 @@ from pyvelo.manage.checks.stated_vlans import (
 from pyvelo.manage.flatten import Leaves, entry_of, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_MAPS
-from pyvelo.manage.model.vlan import VLANS_FIELD, VlanName, vlan_label, vlan_names_at
+from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
+    VlanName,
+    dhcp_serves,
+    vlan_label,
+    vlan_names_at,
+)
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.read import held_in
+from pyvelo.manage.read import held_in, observed_flat
+
+_HIDDEN: Final = (
+    "stores fixed IPs that no file shows, as the VLAN's DHCP server is off: {};"
+    " remove them in the VCO first"
+)
 
 
 class _Network(NamedTuple):
@@ -69,14 +80,36 @@ def _fixed_ip_reason(
     # The VCO takes no fixed IP outside a network the VLAN was already shared in.
     lost = [a for a in outside if was.shared is None or a in was.shared]
     if not was.serves and ((inside and now.serves) or lost):
-        return (
-            "stores fixed IPs that no file shows, as the VLAN's DHCP server is off:"
-            f" {', '.join(map(str, (*inside, *outside)))}; remove them in the VCO first"
-        )
+        return _HIDDEN.format(", ".join(map(str, (*inside, *outside))))
     if inside and now.serves:
         addresses = ", ".join(map(str, inside))
         return f"has fixed IPs there: {addresses}; remove them in a run before"
     return None
+
+
+def _own_row_reason(
+    run: ProposedRun,
+    edge: ResourceKey,
+    vlan_id: int,
+    row: Mapping[str, Json],
+    *,
+    is_new: bool,
+) -> str | None:
+    """What keeps the edge's take-over or local VLAN *row* from being given back.
+
+    `profile_vlan_problems` refuses a new profile VLAN over a local one that stays.
+    """
+    if vlan_id not in run.gives_up(edge):
+        if is_new:
+            return None
+        return "takes it over; give it back on the edge in a run before"
+    settings = observed_flat(run.seen.get(edge)).leaves
+    fixed = fixed_ips("edge row", row)
+    if isinstance(fixed, Unrepresentable) or any(
+        dhcp_serves(settings.get((*at, str(vlan_id), "dhcp"))) for at in VLAN_MAPS
+    ):
+        return None
+    return _HIDDEN.format(", ".join(str(f.address) for f in fixed)) if fixed else None
 
 
 def _edge_reasons(
@@ -93,11 +126,13 @@ def _edge_reasons(
         if (vlan_id := vlan_id_of(row)) is None:
             continue
         vlan, old = changed.get(vlan_id), before.get(vlan_id)
-        if vlan is None or vlan.shared is None or old is None:
+        if vlan is None or vlan.shared is None:
             continue
         if row.get("override") is True:
-            yield vlan, "takes it over; give it back on the edge in a run before"
-        elif (why := _fixed_ip_reason(row, old, vlan, vlan.shared)) is not None:
+            why = _own_row_reason(run, edge.key, vlan_id, row, is_new=old is None)
+        else:
+            why = old and _fixed_ip_reason(row, old, vlan, vlan.shared)
+        if why is not None:
             yield vlan, why
     own = [*_networks(run.after.settings(edge.key).leaves, edge.after)]
     for vlan in changed.values():

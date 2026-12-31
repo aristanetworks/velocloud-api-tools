@@ -12,7 +12,7 @@ from typing import Final, NamedTuple
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.checks.edge_reader import is_on
-from pyvelo.manage.compare import same_at
+from pyvelo.manage.compare import FieldChange, differences, same_at
 from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
@@ -34,6 +34,7 @@ from pyvelo.manage.model.vlan import (
     shared_address_at,
     vlan_names_at,
 )
+from pyvelo.manage.outgrown_take_overs import showing
 from pyvelo.manage.read import (
     Observation,
     Seen,
@@ -87,6 +88,17 @@ def edge_after(edge: Leaves, before: Leaves, after: Leaves) -> dict[FieldPath, J
         elif under(now, (own,)) and not dhcp_serves(after.get((*own, "dhcp"))):
             _put(now, own, {("fixed",): []})
     return now
+
+
+def changes_after(
+    edge: Leaves, wanted: Leaves, before: Leaves, after: Leaves
+) -> tuple[FieldChange, ...]:
+    """What gives an edge the VLANs of *wanted* once its profile changed.
+
+    *edge*, *before* and *after* are as in `edge_after`.
+    """
+    then = edge_after(edge, before, after)
+    return tuple(differences(under(wanted, VLAN_MAPS), under(then, VLAN_MAPS)))
 
 
 def _by_vlan(paths: Iterable[FieldPath]) -> dict[str, set[FieldPath]]:
@@ -155,7 +167,7 @@ def landing(entry: Building, edge: Observation, seen: Seen) -> Landing:
     left it. The edge alone is none, since a person can make the same change to it.
     A VLAN counts whole or not at all: part of one is no valid value to record.
     """
-    effect = entry.sending
+    effect, edge = entry.sending, showing(edge, edge.outgrown)
     profile = seen.get(ResourceKey("Profile", str(entry.reading.get(_PROFILE))))
     if effect is None or profile is None:
         return NOTHING_LANDED
