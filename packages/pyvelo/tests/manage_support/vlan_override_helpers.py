@@ -4,13 +4,20 @@ from copy import deepcopy
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from execute_helpers import device_settings_row, edge_configuration, ids_of
+from execute_helpers import (
+    device_settings_row,
+    edge_configuration,
+    ids_of,
+    run,
+    u1_applied,
+)
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
-from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, edit, load
+from schedule_edits import SPOKE_FILE
+from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, copy_hub_and_spokes, edit, load
 
 GUEST: Final = "  20: {address: 10.2.20.1/24}\n"
 GUEST_OVERRIDE: Final = (
@@ -19,6 +26,17 @@ GUEST_OVERRIDE: Final = (
     "      dhcp: {mode: server, lease: 4h}\n"
 )
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
+CAMS: Final = (
+    "local_vlans:\n  40: {name: cams, address: 10.2.40.1/26, advertise: true,"
+    " pool: {start: 10, size: 20}}\n"
+)
+NEW_VLAN: Final = (
+    "  50:\n    name: {}\n    segment: Global Segment\n"
+    "    addressing: {{mode: shared, address: 172.16.50.1/24}}\n    advertise: false\n"
+)
+CORP: Final = "{mode: access, vlan: 10}"
+ON_CORP: Final = f"GE1: {CORP}"
+ON_VOICE: Final = "GE1: {mode: access, vlan: 30}"
 _UI_ROWS: Final = (
     Path(__file__).parents[1] / "fixtures/lab/7.0.1.2/overrides/vlan_rows.jsonl"
 )
@@ -100,3 +118,23 @@ def ui_add_edge_only(
 
 def own_port(port: str) -> str:
     return f"overrides:\n  interfaces:\n    GE1: {port}\n"
+
+
+def name_profile_vlan(folder: Path, vlan_id: int, name: str) -> None:
+    if vlan_id == 50:
+        edit(folder, SPOKE_FILE, "models:\n", f"{NEW_VLAN.format(name)}models:\n")
+    else:
+        edit(folder, SPOKE_FILE, "name: guest", f"name: {name}")
+
+
+def take_over(folder: Path, port: str) -> None:
+    edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
+    append(folder, own_port(port))
+
+
+async def with_lab_on_no_port(tmp_path: Path) -> tuple[FakeVco, Path, Path]:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    name_profile_vlan(folder, 50, "lab")
+    assert (await run(fake, load(folder), state)).ok
+    return fake, state, folder

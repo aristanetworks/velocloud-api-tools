@@ -24,6 +24,17 @@ BLOCK_X: Final = (
 )
 
 
+PER_EDGE: Final = (
+    "{mode: per_edge}\n    advertise: true\n    dhcp: {mode: server, lease: 4h}"
+)
+SHARED: Final = PER_EDGE.replace("per_edge", "shared, address: 172.16.20.1/24")
+FIXED_ROW: Final = {
+    "macAddress": "00:00:5e:00:53:01",
+    "lanIp": "10.2.20.9",
+    "description": "",
+}
+
+
 def without_files(root: Path, *files: str) -> Documents:
     for file in files:
         drop(root, file)
@@ -131,3 +142,27 @@ def trade_vlans(folder: Path, one: int, two: int, *files: str) -> None:
         text = (folder / file).read_text()
         text = re.sub(r"(?m)^  (\d+):", lambda m: f"  {ids.get(m[1], m[1])}:", text)
         _ = (folder / file).write_text(text)
+
+
+def fixed(address: str) -> str:
+    return f"fixed: [{{mac: '00:00:5e:00:53:01', address: {address}}}]"
+
+
+def give_fixed_ip(files: Path, octet: int) -> None:
+    old = f"  {octet}: {{address: 10.2.{octet}.1/24"
+    edit(files, SPOKE_EDGE_FILES[1], old, f"{old}, {fixed(f'10.2.{octet}.9')}")
+
+
+def share_guest(files: Path) -> None:
+    edit(files, SPOKE_FILE, PER_EDGE, SHARED)
+
+
+def take_over_guest(files: Path) -> None:
+    with (files / SPOKE_EDGE_FILES[1]).open("a") as file:
+        _ = file.write(
+            "overrides:\n  vlans:\n    20: {address: 10.2.20.1/24, advertise: true}\n"
+        )
+
+
+def trade_guest_and_voice(files: Path) -> None:
+    trade_vlans(files, 20, 30, SPOKE_FILE, *SPOKE_EDGE_FILES)

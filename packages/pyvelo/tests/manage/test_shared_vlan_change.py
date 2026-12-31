@@ -19,11 +19,19 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan_run import Planned, plan_unwritten
 from pyvelo.manage.run_report import render_report
 from schedule_edits import (
+    FIXED_ROW,
+    PER_EDGE,
+    SHARED,
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
     add_spoke_b,
+    fixed,
+    give_fixed_ip,
     move_spoke_1,
     remove_guest_addresses,
+    share_guest,
+    take_over_guest,
+    trade_guest_and_voice,
     trade_vlans,
 )
 from schedule_helpers import (
@@ -46,42 +54,9 @@ from vlan_override_helpers import (
     spoke_2_vlan,
 )
 
-PER_EDGE: Final = (
-    "{mode: per_edge}\n    advertise: true\n    dhcp: {mode: server, lease: 4h}"
-)
-SHARED: Final = PER_EDGE.replace("per_edge", "shared, address: 172.16.20.1/24")
 SPOKE_B_FILE: Final = "profiles/ut1-spoke-b.yaml"
 SPOKE_2_FILE: Final = SPOKE_EDGE_FILES[1]
-FIXED_ROW: Final = {
-    "macAddress": "00:00:5e:00:53:01",
-    "lanIp": "10.2.20.9",
-    "description": "",
-}
 KEYS: Final = ("cidrIp", "bindEdgeAddress", "fixedIp")
-
-
-def fixed(address: str) -> str:
-    return f"fixed: [{{mac: '00:00:5e:00:53:01', address: {address}}}]"
-
-
-def give_fixed_ip(files: Path, octet: int) -> None:
-    old = f"  {octet}: {{address: 10.2.{octet}.1/24"
-    edit(files, SPOKE_2_FILE, old, f"{old}, {fixed(f'10.2.{octet}.9')}")
-
-
-def share_guest(files: Path) -> None:
-    edit(files, SPOKE_FILE, PER_EDGE, SHARED)
-
-
-def take_over_guest(files: Path) -> None:
-    with (files / SPOKE_2_FILE).open("a") as file:
-        _ = file.write(
-            "overrides:\n  vlans:\n    20: {address: 10.2.20.1/24, advertise: true}\n"
-        )
-
-
-def trade_guest_and_voice(files: Path) -> None:
-    trade_vlans(files, 20, 30, SPOKE_FILE, *SPOKE_EDGE_FILES)
 
 
 def share_guest_in_the_ui(fake: FakeVco, state: Path) -> None:

@@ -49,14 +49,17 @@ from schedule_helpers import (
     spoke_renamed,
 )
 from vlan_override_helpers import (
+    CAMS,
     GUEST,
     GUEST_OVERRIDE,
+    NEW_VLAN,
     SPOKE_2_FILE,
     add_beside_voice,
     add_branch_segment,
     append,
     edge_device_settings,
     in_the_vco,
+    name_profile_vlan,
     own_port,
     spoke_2_lan,
     spoke_2_networks,
@@ -64,11 +67,7 @@ from vlan_override_helpers import (
     spoke_profile_family,
     stated,
     ui_add_edge_only,
-)
-
-CAMS: Final = (
-    "local_vlans:\n  40: {name: cams, address: 10.2.40.1/26, advertise: true,"
-    " pool: {start: 10, size: 20}}\n"
+    with_lab_on_no_port,
 )
 
 
@@ -190,19 +189,6 @@ async def test_adding_a_profile_vlan_with_the_id_of_a_local_one_is_refused(
     assert writes(fake, since) == []
 
 
-NEW_VLAN: Final = (
-    "  50:\n    name: {}\n    segment: Global Segment\n"
-    "    addressing: {{mode: shared, address: 172.16.50.1/24}}\n    advertise: false\n"
-)
-
-
-def name_profile_vlan(folder: Path, vlan_id: int, name: str) -> None:
-    if vlan_id == 50:
-        edit(folder, SPOKE_FILE, "models:\n", f"{NEW_VLAN.format(name)}models:\n")
-    else:
-        edit(folder, SPOKE_FILE, "name: guest", f"name: {name}")
-
-
 def name_refused(vlan_id: int, name: str, local: str = "cams") -> str:
     return (
         f"refused: profiles/ut1-spoke.yaml:vlans.{vlan_id}.name: the name {name} is"
@@ -254,14 +240,6 @@ def edge_first(local: str, theirs: str) -> str:
         f" local VLAN {local} while profile ut1-spoke still has VLAN {theirs}: this run"
         f" writes the edge first; remove VLAN {theirs} in a run before"
     )
-
-
-async def with_lab_on_no_port(tmp_path: Path) -> tuple[FakeVco, Path, Path]:
-    fake, state = await u1_applied(tmp_path)
-    folder = copy_hub_and_spokes(tmp_path)
-    name_profile_vlan(folder, 50, "lab")
-    assert (await run(fake, load(folder), state)).ok
-    return fake, state, folder
 
 
 def name_in_the_vco(vlan_id: int, file: str = "ut1-spoke-2") -> str:
