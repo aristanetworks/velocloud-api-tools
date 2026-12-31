@@ -199,6 +199,14 @@ def _removal(step: Write, fetched: Snapshot) -> ModuleWrite:
     )
 
 
+def creation_kept(
+    built: ModuleWrite, after: Snapshot, key: ResourceKey, source: Module
+) -> bool:
+    """Whether a write with no user value stored the data it sent."""
+    stored = as_object(stored_module(after, key, source)).get("data")
+    return same_json(stored, built.data)
+
+
 def removal_kept(step: Write, sent: ModuleWrite, after: Snapshot) -> bool:
     """Whether the rules of *step*'s module are those *sent*, if it removes any."""
     if not step.removes:

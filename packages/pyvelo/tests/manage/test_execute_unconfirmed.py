@@ -219,6 +219,36 @@ async def test_an_unconfirmed_write_of_refs_alone_is_judged_by_the_refs(
     assert (done.stop is None) is stored_refs
 
 
+async def test_an_unconfirmed_creation_write_whose_data_is_not_stored_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake, store, context = await applied(U1)
+    row = held(fake, configuration_named(fake, SPOKE.name), "firewall")
+    base = dict(row["data"])
+    write = ModuleWrite(
+        row["id"],
+        row["version"],
+        {**base, "sent": True},
+        None,
+        changes=True,
+        changes_data=True,
+        value=None,
+        sending=Sending(frozenset(), {}),
+        preserved=frozenset(),
+    )
+    monkeypatch.setattr(execute_module, "build_write", lambda *_: write)
+
+    def store_other(_params: dict[str, Json], _result: Json) -> None:
+        fake.store.rows[row["id"]]["data"] = {**base, "other": True}
+
+    fake.after[UPDATE] = store_other
+    fake.answer_next(UPDATE, BUSY)
+    done = await execute([Write(SPOKE, "firewall", (), "build")], context, store)
+    assert (done.sent, done.done) == (1, 0)
+    assert done.stop is not None
+    assert "reads differently after the write" in done.stop.reason
+
+
 async def test_an_unconfirmed_hub_swap_write_that_cannot_be_read_is_finished_later(
     tmp_path: Path,
 ) -> None:

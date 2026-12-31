@@ -41,7 +41,12 @@ from pyvelo.manage.execute_record import (
     store_write_unsent,
 )
 from pyvelo.manage.execute_skip import module_label, needs_reading, skipped_told
-from pyvelo.manage.execute_write import ModuleWrite, build_write, removal_kept
+from pyvelo.manage.execute_write import (
+    ModuleWrite,
+    build_write,
+    creation_kept,
+    removal_kept,
+)
 from pyvelo.manage.flatten import Flat, Leaves, flatten, under
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
@@ -374,17 +379,8 @@ class _Run:
             await self._reread(sent=bool(built.changes))
             self._outside_a_swap(step, fetched, index)
             self._verify_write(step, built)
-            # The checked values do not show all of a write, such as a fill it adds.
-            if unconfirmed is not None and not module_changed(
-                fetched,
-                self.context.snapshot,
-                key,
-                step.source,
-                refs=not built.changes_data,
-            ):
-                raise _Stopped(
-                    f"the re-read does not show that {module_label(step)} changed"
-                )
+            if unconfirmed is not None:
+                self._shows_the_write(step, built, fetched)
 
     def _verify_write(self, step: Write, built: ModuleWrite) -> None:
         key = step.resource
@@ -401,6 +397,26 @@ class _Run:
             raise _Stopped(
                 f"{key.label} reads differently after the write: {', '.join(problems)}"
             )
+
+    def _shows_the_write(
+        self, step: Write, built: ModuleWrite, fetched: Snapshot
+    ) -> None:
+        """Stop unless the re-read shows the unconfirmed write took effect."""
+        key, source = step.resource, step.source
+        # The checked values do not show all of a write, such as a fill it adds.
+        if not module_changed(
+            fetched, self.context.snapshot, key, source, refs=not built.changes_data
+        ):
+            raise _Stopped(
+                f"the re-read does not show that {module_label(step)} changed"
+            )
+        # A creation write carries no user value, so its data is checked here.
+        if (
+            built.value is None
+            and not step.removes
+            and not creation_kept(built, self.context.snapshot, key, source)
+        ):
+            raise _Stopped(f"{module_label(step)} reads differently after the write")
 
     async def run(self, index: int) -> None:
         step, sent, before = self.steps[index], self.sent, self.seen

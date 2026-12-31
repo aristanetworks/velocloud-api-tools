@@ -210,7 +210,8 @@ class VcoNothingChangedError(VcoUnconfirmedError):
 
     For most kinds of object the VCO refuses a write to a missing one with a JSON-RPC
     error, a plain ``VcoOperationError``. So this covers deleting an object group or a
-    configuration module, and updating a diagnostic bundle.
+    configuration module, updating a diagnostic bundle, and
+    ``update_configuration_module`` with no version when the VCO changed no row.
     """
 
 
