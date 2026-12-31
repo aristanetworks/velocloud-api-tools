@@ -1,3 +1,4 @@
+import pickle
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final
@@ -204,6 +205,91 @@ async def test_an_edge_changed_by_hand_after_a_lost_answer_is_a_conflict(
         " differ\nrefused: Edge ut1-spoke-2 vlans.30.fixed: last applied, files and VCO"
         " all differ"
     )
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_a_change_by_hand_is_not_taken_for_a_profile_write_that_never_landed(
+    tmp_path: Path, *, answered: bool
+) -> None:
+    fake, state, files = await applied(tmp_path, 20)
+    before = {f: (files / f).read_text() for f in (SPOKE_FILE, SPOKE_2_FILE)}
+    edit(files, SPOKE_2_FILE, f", {fixed('10.2.20.9')}", "")
+    edit(files, SPOKE_FILE, PER_EDGE, PER_EDGE.replace("server, lease: 4h", "'off'"))
+    unwritten = pickle.dumps(fake)
+    if answered:
+        fake.fail_next(UPDATE)
+        assert not (await run(fake, load(files), state)).ok
+    else:
+        await answer_lost(fake, files, state)
+    assert entries(state) == (set() if answered else {SPOKE_2})
+    fake = pickle.loads(unwritten)
+    spoke_2_vlan(fake, state, 20)["fixedIp"] = []
+    for file, text in before.items():
+        _ = (files / file).write_text(text)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert not report.ok
+    assert "vlans.20.fixed (device settings): last applied and files" in (
+        render_report(report)
+    )
+    assert writes(fake, since) == []
+
+
+async def skipped_trade(root: Path) -> tuple[FakeVco, Path, Path]:
+    fake, state, files = await applied(root, 20)
+    trade_guest_and_voice(files)
+    row = device_settings_row(fake, configuration_named(fake, SPOKE.name))
+    fake.edit_before_next(
+        UPDATE, lambda: fake.store.other_writer(row["id"], lambda _: None)
+    )
+    report = await run(fake, load(files), state)
+    assert report.executed is not None
+    assert report.executed.stop is not None
+    assert "the VCO skipped the data" in report.executed.stop.reason
+    assert entries(state) == {SPOKE_1, SPOKE_2}
+    return fake, state, files
+
+
+async def test_edges_changed_by_a_skipped_profile_write_are_finished(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await skipped_trade(tmp_path)
+    assert not (await run(fake, load(files), state)).ok
+    assert entries(state) == set()
+    await finished(fake, files, state)
+
+
+async def test_a_refused_profile_write_leaves_what_an_earlier_one_did_to_settle(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await skipped_trade(tmp_path)
+    before = stored(state).building
+    fake.fail_next(UPDATE)
+    assert not (await run(fake, load(files), state)).ok
+    assert stored(state).building == before
+    assert not (await run(fake, load(files), state)).ok
+    await finished(fake, files, state)
+
+
+@pytest.mark.parametrize("unread", [SPOKE_2, SPOKE])
+async def test_an_edge_waits_for_a_reading_after_a_lost_answer(
+    tmp_path: Path, unread: ResourceKey
+) -> None:
+    fake, state, files = await lost_trade(tmp_path)
+    if unread == SPOKE_2:
+        row = spoke_2_vlan(fake, state, 30)
+        changed: Row = {"segmentId": 77}
+    else:
+        profile = device_settings_row(fake, configuration_named(fake, SPOKE.name))
+        row = profile["data"]["lan"]["networks"][0]
+        changed = {"segmentId": 77}
+    was = {name: row[name] for name in changed}
+    row.update(changed)
+    _ = await run(fake, load(files), state, limit=0)
+    kept = entries(state)
+    assert SPOKE_2 in kept
+    row.update(was)
+    await finished(fake, files, state)
 
 
 @pytest.mark.parametrize("stale", [False, True])

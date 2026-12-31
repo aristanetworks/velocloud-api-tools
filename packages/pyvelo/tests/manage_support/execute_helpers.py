@@ -239,7 +239,9 @@ def settings_of(fake: FakeVco) -> dict[str, Json]:
     return settings
 
 
-async def finished_after_each_stop(start: tuple[FakeVco, Path], files: Path) -> None:
+async def finished_after_each_stop(
+    start: tuple[FakeVco, Path], files: Path, *, only: str | None = None
+) -> None:
     """A run stopped after any write, or unanswered, is finished by the next run."""
     docs, saved, (_, state) = load(files), pickle.dumps(start[0]), start
 
@@ -255,6 +257,13 @@ async def finished_after_each_stop(start: tuple[FakeVco, Path], files: Path) -> 
     assert report.executed is not None
     steps, sent = report.executed.done, writes(fake, since)
     wanted = settings_of(fake)
+    limits = {f"stopped after step {n}": n for n in range(1, steps)}
+    lost = {f"answer lost to write {n}": n for n in range(1, len(sent) + 1)}
+    if only is not None:
+        limits = {stop: n for stop, n in limits.items() if stop == only}
+        lost = {stop: n for stop, n in lost.items() if stop == only}
+        if not limits and not lost:
+            raise LookupError(only)
 
     async def finish(fake: FakeVco, root: Path, stop: str) -> None:
         report = await run(fake, docs, root)
@@ -262,19 +271,20 @@ async def finished_after_each_stop(start: tuple[FakeVco, Path], files: Path) -> 
         assert await converged(fake, docs, root), stop
         assert settings_of(fake) == wanted, stop
 
-    for limit in range(1, steps):
+    for stop, limit in limits.items():
         fake, root = fresh(f"limit-{limit}")
         report = await run(fake, docs, root, limit=limit)
         assert report.executed is not None
         assert report.executed.done == limit
-        await finish(fake, root, f"stopped after step {limit}")
-    for number, method in enumerate(sent, 1):
+        await finish(fake, root, stop)
+    for stop, number in lost.items():
+        method = sent[number - 1]
         fake, root = fresh(f"lost-{number}")
         fake.lose_next(method, nth=sent[:number].count(method))
         report = await run(fake, docs, root)
         assert report.executed is not None
         assert report.executed.stop is not None
-        await finish(fake, root, f"answer lost to write {number}")
+        await finish(fake, root, stop)
 
 
 class _Prepared(NamedTuple):

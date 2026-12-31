@@ -23,17 +23,13 @@ from pyvelo.manage.execute_context import (
 )
 from pyvelo.manage.flatten import FieldPath, Flat, flatten, overlaps, within
 from pyvelo.manage.lifecycle import LifecycleError, possible
-from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.operations import is_create, is_delete, is_rename
 from pyvelo.manage.plan import resource_order
-from pyvelo.manage.profile_effects import EdgeEffect, shown_of
+from pyvelo.manage.profile_effects import EdgeEffect, effects_of_write, settle, settled
 from pyvelo.manage.read import Observation, Seen, building_of, observed_flat
-from pyvelo.manage.state import (
-    has_line,
-    state_after,
-    taken_at,
-    with_changes,
-)
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import Building, has_line, state_after, taken_at, with_changes
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, Write, holding_field
 from pyvelo.manage.store_writes import (
@@ -83,7 +79,7 @@ def _drop(key: ResourceKey, context: Context, store: Store) -> None:
 
 
 def _record(key: ResourceKey, flat: Flat, context: Context, store: Store) -> None:
-    store.record(key, flat)
+    store.record(key, flat, rest=_unsettled(key, context, store))
     context.previous[key] = flat
 
 
@@ -204,20 +200,44 @@ def _stored_as(key: ResourceKey, context: Context) -> ResourceKey:
     return key if renaming is None else renaming.old
 
 
+def _unsettled(key: ResourceKey, context: Context, store: Store) -> Building | None:
+    """What an edge on record still has to settle of a write of its profile."""
+    if key.kind != "Edge" or key not in context.previous:
+        return None
+    return store.building(_stored_as(key, context))
+
+
 def store_profile_effects(
-    effects: Mapping[ResourceKey, EdgeEffect], context: Context, store: Store
-) -> None:
-    """Store what a profile's write about to be sent does to its edges."""
-    for key, (reading, effect) in effects.items():
-        store.write_building(_stored_as(key, context), building_of(reading, effect))
+    step: Write,
+    value: Profile | Edge | None,
+    fetched: Snapshot,
+    context: Context,
+    store: Store,
+) -> Mapping[ResourceKey, EdgeEffect]:
+    """Store what *step*, about to be sent, does to the edges of its profile, if any."""
+    if not isinstance(value, Profile) or step.source != "deviceSettings":
+        return {}
+    effects = effects_of_write(
+        step.resource,
+        value,
+        fetched,
+        context.previous,
+        lambda edge: _unsettled(edge, context, store),
+    )
+    for key, effect in effects.items():
+        store.write_building(_stored_as(key, context), effect.entry)
+    return effects
 
 
 def drop_profile_effects(
-    effects: Collection[ResourceKey], context: Context, store: Store
+    effects: Mapping[ResourceKey, EdgeEffect], context: Context, store: Store
 ) -> None:
-    """Forget what a profile's write that was not made would have done."""
-    for key in effects:
-        store.drop_building(_stored_as(key, context))
+    """Put back each edge's entry as it was before a write that was not made."""
+    for key, effect in effects.items():
+        if effect.earlier is None:
+            store.drop_building(_stored_as(key, context))
+        else:
+            store.write_building(_stored_as(key, context), effect.earlier)
 
 
 def record_profile_effects(
@@ -228,14 +248,18 @@ def record_profile_effects(
     after: Seen,
 ) -> None:
     """Record what a verified profile's write did to its edges, as *after* shows it."""
-    for key, (_, effect) in effects.items():
-        found = after.get(key)
-        if found is None or not (shown := shown_of(effect, found)):
-            store.drop_building(_stored_as(key, context))
+    for key, (entry, _) in effects.items():
+        stored_as, found = _stored_as(key, context), after.get(key)
+        if found is None or entry.sending is None:
+            store.drop_building(stored_as)
             continue
-        flat = taken_at(context.previous[key], effect.leaves, shown)
-        context.previous[key] = flat
-        store.record(_stored_as(key, context), flat)
+        context.previous[key] = settle(
+            store,
+            stored_as,
+            context.previous[key],
+            entry,
+            settled(entry.sending, found),
+        )
 
 
 def record_effects(
@@ -265,7 +289,8 @@ def record_effects(
             continue
         flat = taken_at(previous, now, changed)
         context.previous[key] = flat
-        store.record(_stored_as(key, context), flat)
+        rest = _unsettled(key, context, store)
+        store.record(_stored_as(key, context), flat, rest=rest)
 
 
 def _released(comparison: ResourceComparison | None) -> tuple[FieldChange, ...]:

@@ -37,11 +37,11 @@ from pyvelo.manage.execute_record import (
 from pyvelo.manage.execute_skip import module_label, needs_reading, skipped_told
 from pyvelo.manage.execute_write import ModuleWrite, build_write, removal_kept
 from pyvelo.manage.flatten import Flat, Leaves, flatten, under
-from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import is_hub_role
-from pyvelo.manage.profile_effects import EdgeEffect, effects_of_write
+from pyvelo.manage.profile_effects import EdgeEffect
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot
 from pyvelo.manage.state import Sending, with_changes
@@ -296,11 +296,9 @@ class _Run:
         if built.changes:
             swaps = step.swap is not None and key in self.context.previous
             self._before(step, _changing(step) if swaps else built.sending)
-            if isinstance(built.value, Profile) and step.source == "deviceSettings":
-                self.effects = effects_of_write(
-                    key, built.value, fetched, self.context.previous
-                )
-                store_profile_effects(self.effects, self.context, self.store)
+            self.effects = store_profile_effects(
+                step, built.value, fetched, self.context, self.store
+            )
             try:
                 await write_module(
                     self.context.client,

@@ -9,12 +9,19 @@ from fake_vco_seed import Row
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.desired import Desired
 from pyvelo.manage.bindings.module_writes import module_payload, put_source
-from pyvelo.manage.flatten import FieldPath, Leaves, parse_path, under
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, parse_path, under
 from pyvelo.manage.load import Documents, load_documents
 from pyvelo.manage.overlay import resource_of
-from pyvelo.manage.profile_effects import edge_after, effect_on, shown_of
+from pyvelo.manage.profile_effects import (
+    Settled,
+    edge_after,
+    effect_on,
+    settle,
+    settled,
+)
 from pyvelo.manage.read import Observation, Seen, observed_flat, read_snapshot
-from pyvelo.manage.state import Sending
+from pyvelo.manage.state import Building, Sending, State
+from pyvelo.manage.state_store import Store
 from schedule_edits import (
     GUEST_VLAN,
     SPOKE_EDGE_FILES,
@@ -23,6 +30,7 @@ from schedule_edits import (
     trade_vlans,
 )
 from schedule_helpers import SPOKE, SPOKE_2, copy_hub_and_spokes, edit, load
+from state_helpers import owned
 from vlan_override_helpers import (
     GUEST,
     SPOKE_2_FILE,
@@ -169,15 +177,49 @@ def on_an_edge(leaves: Leaves, *held: FieldPath) -> Observation:
     )
 
 
-def test_an_effect_is_shown_by_whole_vlans_that_are_read() -> None:
-    on_30 = vlans("vlans.30", address="172.16.30.1/24", fixed=[])
-    effect = replaced(OWN, on_30)
-    assert shown_of(effect, on_an_edge(on_30)) == effect.fields
-    assert shown_of(effect, on_an_edge({**OWN, **on_30})) == on_30.keys()
-    by_hand = {**on_30, parse_path("vlans.30.address"): "10.9.30.1/24"}
-    assert shown_of(effect, on_an_edge(by_hand)) == OWN.keys()
-    assert shown_of(effect, on_an_edge(on_30, ("vlans", "20"))) == on_30.keys()
-    assert shown_of(effect, on_an_edge(NONE, ("vlans",))) == frozenset()
+ON_30: Final = vlans("vlans.30", address="172.16.30.1/24", fixed=[])
+BOTH: Final = replaced(OWN, ON_30)
+ON_20, ON_BOTH, NO_PATHS = frozenset(OWN), BOTH.fields, frozenset[FieldPath]()
+
+
+@pytest.mark.parametrize(
+    ("edge", "landed", "unknown"),
+    [
+        pytest.param(on_an_edge(ON_30), ON_BOTH, NO_PATHS, id="both"),
+        pytest.param(
+            on_an_edge({**OWN, **ON_30}), frozenset(ON_30), NO_PATHS, id="one not"
+        ),
+        pytest.param(
+            on_an_edge({**ON_30, parse_path("vlans.30.address"): "10.9.30.1/24"}),
+            ON_20,
+            NO_PATHS,
+            id="address changed since",
+        ),
+        pytest.param(
+            on_an_edge(ON_30, ("vlans", "20")), frozenset(ON_30), ON_20, id="one held"
+        ),
+        pytest.param(on_an_edge(NONE, ("vlans",)), NO_PATHS, ON_BOTH, id="all held"),
+        pytest.param(on_an_edge(NONE, ()), NO_PATHS, ON_BOTH, id="edge held"),
+    ],
+)
+def test_an_effect_is_settled_by_whole_vlans(
+    edge: Observation, landed: frozenset[FieldPath], unknown: frozenset[FieldPath]
+) -> None:
+    assert settled(BOTH, edge) == (landed, unknown)
+
+
+def test_a_vlan_that_landed_is_recorded_as_one_that_is_held_stays() -> None:
+    recorded = Flat(OWN, frozenset())
+    entry = Building({("profile",): "p"}, BOTH)
+    ids = {SPOKE_2: 1}
+    state = State(None, ids, frozenset(), {SPOKE_2: recorded}, {SPOKE_2: entry})
+    store = Store(owned(state))
+    held = settled(BOTH, on_an_edge(ON_30, ("vlans", "20")))
+    flat = settle(store, SPOKE_2, recorded, entry, held)
+    assert flat.leaves == {**OWN, **ON_30} == store.state.previous[SPOKE_2].leaves
+    assert store.building(SPOKE_2) == Building(entry.reading, replaced(OWN, NONE))
+    _ = settle(store, SPOKE_2, flat, entry, Settled(NO_PATHS, NO_PATHS))
+    assert store.building(SPOKE_2) is None
 
 
 def on_edge(settings: str = "") -> Edit:

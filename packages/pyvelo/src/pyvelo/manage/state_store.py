@@ -121,6 +121,11 @@ class Store:
         """Record the ID found by name for *key*, whose create's answer was lost."""
         self._change(lambda state: _with_claim(state, key, vco_id))
 
+    def building(self, key: ResourceKey) -> Building | None:
+        """A copy of *key*'s reading so far and its step in flight, if it has any."""
+        found = self._state.building.get(key)
+        return None if found is None else _mapped_building(key, found, _copied_leaves)
+
     def write_building(self, key: ResourceKey, building: Building) -> None:
         """Replace *key*'s reading so far and its step in flight."""
         self._change(lambda state: _with_building(state, key, building))
@@ -131,9 +136,14 @@ class Store:
             lambda state: replace(state, building=less(state.building, (key,)))
         )
 
-    def record(self, key: ResourceKey, flat: Flat) -> None:
-        """Replace *key*'s values, which finishes its create and ends its building."""
-        self._change(lambda state: _recorded(state, key, flat))
+    def record(
+        self, key: ResourceKey, flat: Flat, *, rest: Building | None = None
+    ) -> None:
+        """Replace *key*'s values, which finishes its create and ends its building.
+
+        *rest* is the part of its building that is still to settle, which is kept.
+        """
+        self._change(lambda state: _recorded(state, key, flat, rest))
 
     def set_completed(self, key: ModuleKey, completion: Completion) -> None:
         """Record that the engine completed *key*, a profile's module."""
@@ -367,8 +377,12 @@ def _with_values(state: State, values: Mapping[ResourceKey, Flat]) -> State:
     )
 
 
-def _recorded(state: State, key: ResourceKey, flat: Flat) -> State:
+def _recorded(
+    state: State, key: ResourceKey, flat: Flat, rest: Building | None
+) -> State:
     after = _with_values(state, {key: flat})
+    if rest is not None:
+        return _with_building(after, key, rest)
     return replace(after, building=less(after.building, (key,)))
 
 

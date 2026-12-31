@@ -40,7 +40,7 @@ from pyvelo.manage.operations.roles import DisableBackhaul
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.profile_effects import shown_of
+from pyvelo.manage.profile_effects import Settled, settle, settled_since
 from pyvelo.manage.read import (
     Observation,
     Seen,
@@ -182,7 +182,7 @@ def _with_landed_writes(seen: Seen, store: Store) -> State:
     """The state with what a write that landed unconfirmed changed, if one did.
 
     For a profile, that is a hub swap's first write; for an edge, what a write of
-    its profile did to its VLANs.
+    its profile did to its VLANs. What cannot be told yet stays to be settled.
     """
     state = store.state
     for key, building in state.building.items():
@@ -190,15 +190,12 @@ def _with_landed_writes(seen: Seen, store: Store) -> State:
         if stored is None or sent is None or key not in seen:
             continue
         found = seen[key]
-        landed = (
-            shown_of(sent, found)
-            if key.kind == "Edge"
-            else _landed(stored, sent, found)
-        )
-        if landed:
-            store.record(key, taken_at(stored, sent.leaves, landed))
+        # An edge on record gets an entry only from a write of its profile.
+        if key.kind == "Edge":
+            landed = settled_since(building, sent, seen, state, found)
         else:
-            store.drop_building(key)
+            landed = Settled(_landed(stored, sent, found), frozenset())
+        _ = settle(store, key, stored, building, landed)
     return store.state
 
 
