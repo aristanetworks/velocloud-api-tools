@@ -19,6 +19,7 @@ from pyvelo.manage.flatten import (
     starts_with,
     under,
 )
+from pyvelo.manage.local_vlan_waits import waiting_changes
 from pyvelo.manage.markers import KeysOfSite, keys_of_sites, map_keys, via_name
 from pyvelo.manage.model import Resource, ResourceKey, Wanted
 from pyvelo.manage.read import Observation, Seen, held_in, observed_flat
@@ -114,7 +115,7 @@ def held_removals(
     }
 
 
-def kept_with_target(
+def _kept_with_target(
     comparisons: _Compared, wanted: Wanted, observed: Seen
 ) -> dict[ResourceKey, list[Hold]]:
     """The referrers' removals of each key that a held removal keeps, by referrer."""
@@ -148,6 +149,16 @@ def kept_with_target(
                     )
                 )
     return found
+
+
+def kept_with_others(
+    comparisons: _Compared, wanted: Wanted, observed: Seen
+) -> dict[ResourceKey, list[Hold]]:
+    """The changes that a run leaves out while another resource is held, by resource."""
+    kept = _kept_with_target(comparisons, wanted, observed)
+    for key, holds in waiting_changes(comparisons, wanted, observed).items():
+        kept.setdefault(key, []).extend(holds)
+    return kept
 
 
 def _reshapes(
