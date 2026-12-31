@@ -10,18 +10,23 @@ from pydantic import MISSING, Field
 from pyvelo.client.enums.profiles import (
     GetEnterpriseConfigurationsWith,
 )
-from pyvelo.core import Alias, NoneIsMissing, VcoModel, VcoRequest
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+)
 
 
 class GetEnterpriseConfigurations(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_: Annotated[list[GetEnterpriseConfigurationsWith] | MISSING, Alias("with")] = (
         MISSING
     )
 
 
 class CreateProfile(VcoRequest):
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = Field(default=MISSING)
+    enterprise_id: OptionalEnterpriseId = Field(default=MISSING)
     name: str
     description: str | MISSING = Field(default=MISSING)
 

@@ -73,9 +73,7 @@ class NetworkServiceResolver(BaseResolver[NetworkServiceIdentity]):
     @override
     async def _load(self, context: ResolverContext) -> None:
         """Fetch every service of the enterprise and populate the lookup tables."""
-        request = GetEnterpriseServices()
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
+        request = GetEnterpriseServices(enterprise_id=context.enterprise_id)
 
         summaries = await self._client.enterprise.get_enterprise_service_summaries.send(
             request

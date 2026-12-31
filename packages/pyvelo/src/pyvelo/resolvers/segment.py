@@ -47,9 +47,7 @@ class SegmentResolver(BaseResolver[SegmentIdentity]):
     @override
     async def _load(self, context: ResolverContext) -> None:
         """Fetch all segments for the enterprise and populate lookup tables."""
-        request = GetEnterpriseNetworkSegments()
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
+        request = GetEnterpriseNetworkSegments(enterprise_id=context.enterprise_id)
 
         segments = await self._client.enterprise.get_enterprise_network_segments.send(
             request

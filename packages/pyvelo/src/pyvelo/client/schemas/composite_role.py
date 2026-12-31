@@ -7,11 +7,17 @@ from typing import Annotated, Any
 
 from pydantic import MISSING
 
-from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 
 
 class GetCompositeRoleByEnterprise(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     user_types: list[str]
     role_ids: list[int] | MISSING = MISSING
 

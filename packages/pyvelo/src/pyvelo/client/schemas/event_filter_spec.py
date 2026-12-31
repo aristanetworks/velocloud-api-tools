@@ -128,7 +128,6 @@ PROXY_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     _event_text("gateway_name", "gatewayName"),
     _event_text("enterprise_name", "enterpriseName"),
     _event_text("message", "message"),
-    Field("enterprise_id", Integer, param("enterprise_id"), ops=_ID_OPS),
     _EVENT_TIME,
 )
 

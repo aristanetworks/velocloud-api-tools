@@ -8,7 +8,13 @@ from typing import Annotated
 
 from pydantic import MISSING, Field
 
-from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, GatewayIdentity
 
@@ -34,7 +40,7 @@ class RevokedCertificatesResult(VcoModel):
 
 
 class GetEdgeCsr(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
 
 
@@ -69,7 +75,7 @@ class RenewEdgeCertificate(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: int | MISSING = Field(
+    enterprise_id: OptionalEnterpriseId = Field(
         MISSING, description="VCO enterprise ID; omit to use the session enterprise"
     )
 

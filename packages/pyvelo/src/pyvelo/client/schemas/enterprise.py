@@ -99,6 +99,7 @@ from pyvelo.client.schemas.route_table_filter_spec import (
 from pyvelo.core import (
     Alias,
     NoneIsMissing,
+    OptionalEnterpriseId,
     PaginatedVcoModel,
     Tinyint,
     VcoModel,
@@ -133,7 +134,7 @@ class GetEnterpriseEdgesItem(EdgeObject):
 
 
 class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_: Annotated[list[GetEdgesWith] | MISSING, Alias("with")] = MISSING
     edge_ids: list[int] | MISSING = MISSING
     prune_data: bool | MISSING = MISSING
@@ -200,9 +201,9 @@ class GetEnterpriseEdgeListItem(GetEnterpriseEdgesItem):
 
 
 class GetEnterpriseEdgeList(FilterableRequest, PaginatedVcoModel):
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = Field(
-        default=MISSING, ge=1
-    )
+    enterprise_id: Annotated[
+        Annotated[int, Field(ge=1)] | None | MISSING, NoneIsMissing
+    ] = MISSING
     with_: Annotated[list[GetEnterpriseEdgeListWith] | MISSING, Alias("with")] = MISSING
     edge_ids: list[int] | MISSING = MISSING
     only_hub_edges: bool | MISSING = MISSING
@@ -256,7 +257,7 @@ class PrivateNetworkData(VcoModel):
 
 
 class GetEnterpriseServices(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_: Annotated[list[EnterpriseServicesParamsWith] | MISSING, Alias("with")] = (
         MISSING
     )
@@ -285,7 +286,7 @@ class InsertEnterpriseService(VcoRequest):
     type_: Annotated[str, Alias("type")]
     name: str
     data: dict[str, Any]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
     )
@@ -296,7 +297,7 @@ class DeleteEnterpriseService(VcoRequest):
 
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
     logical_id: str | MISSING = MISSING
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseServiceBase(VcoModel):
@@ -459,14 +460,14 @@ type AnyEnterpriseService = Annotated[
 
 
 class GetEnterprisePrivateNetworks(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_: Annotated[list[EnterpriseServicesParamsWith] | MISSING, Alias("with")] = (
         MISSING
     )
 
 
 class GetNsdConfiguration(VcoRequest):
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class BgpFilterMatchConfig(VcoModel):
@@ -581,7 +582,7 @@ class PrivateNetwork(VcoModel):
 
 
 class GetObjectGroups(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     type_: Annotated[ObjectGroupType, Alias("type")]
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
 
@@ -592,7 +593,7 @@ class InsertObjectGroup(VcoRequest):
     name: str
     type_: Annotated[ObjectGroupType | MISSING, Alias("type")] = MISSING
     data: list[dict[str, Any]]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     description: str | MISSING = MISSING
 
 
@@ -600,7 +601,7 @@ class UpdateObjectGroup(VcoRequest):
     """Request to update an existing object group."""
 
     id_: Annotated[int, Alias("id")]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     name: str | MISSING = MISSING
     description: str | MISSING = MISSING
     data: list[dict[str, Any]] | MISSING = MISSING
@@ -610,7 +611,7 @@ class DeleteObjectGroup(VcoRequest):
     """Request to delete an object group."""
 
     id_: Annotated[int, Alias("id")]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class ObjectGroupBase(VcoModel):
@@ -741,7 +742,7 @@ type AnyObjectGroup = Annotated[
 
 
 class GetEnterpriseNetworkSegments(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_: Annotated[
         list[EnterpriseNetworkSegmentsParamsWith] | MISSING, Alias("with")
     ] = MISSING
@@ -753,7 +754,7 @@ class InsertEnterpriseNetworkSegment(VcoRequest):
     name: str
     type_: Annotated[NetworkSegmentType, Alias("type")]
     data: NewNetworkSegmentData
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     description: str | None | MISSING = MISSING
 
 
@@ -761,7 +762,7 @@ class DeleteEnterpriseNetworkSegment(VcoRequest):
     """Request to delete a network segment."""
 
     id_: Annotated[int, Alias("id")]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class NetworkSegment(VcoModel):
@@ -803,7 +804,7 @@ class NetworkSegment(VcoModel):
 
 
 class GetEnterpriseCustomApps(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_: Annotated[list[EnterpriseCustomAppsParamsWith] | MISSING, Alias("with")] = (
         MISSING
     )
@@ -837,7 +838,7 @@ class GetEnterprise(VcoRequest):
         Field(description="Enterprise integer ID; alias of enterpriseId."),
     ] = MISSING
     enterprise_id: Annotated[
-        int | MISSING,
+        OptionalEnterpriseId,
         Field(
             description=(
                 "Target enterprise integer ID. Inferred for an enterprise-scoped "
@@ -893,7 +894,7 @@ class EnterpriseResult(VcoModel):
 
 class GetEnterpriseUsers(VcoRequest):
     enterprise_id: Annotated[
-        int | MISSING,
+        OptionalEnterpriseId,
         Field(
             description=(
                 "Target enterprise integer ID. Inferred for an enterprise-scoped "
@@ -932,7 +933,7 @@ class EnterpriseUser(VcoModel):
 
 
 class GetEnterpriseGatewayHandoff(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseGatewayHandoffResult(VcoModel):
@@ -947,7 +948,7 @@ class EnterpriseGatewayHandoffResult(VcoModel):
 
 
 class GetEnterpriseServiceLicense(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseServiceLicenseResult(VcoModel):
@@ -974,7 +975,7 @@ class EnterpriseServiceLicenseResult(VcoModel):
 
 class GetEnterpriseCapabilities(VcoRequest):
     enterprise_id: Annotated[
-        int | MISSING,
+        OptionalEnterpriseId,
         Field(
             description=(
                 "Target enterprise integer ID. Inferred for an enterprise-scoped "
@@ -992,7 +993,7 @@ class EnterpriseCapabilitiesResult(VcoModel):
 
 
 class GetEnterpriseAddresses(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseAddressResult(VcoModel):
@@ -1004,7 +1005,7 @@ class EnterpriseAddressResult(VcoModel):
 
 
 class GetEnterpriseAllAlertsRecipients(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseAllAlertsRecipientsResult(VcoModel):
@@ -1015,7 +1016,7 @@ class EnterpriseAllAlertsRecipientsResult(VcoModel):
 
 
 class GetEnterpriseRateLimits(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseRateLimitsResult(VcoModel):
@@ -1026,7 +1027,7 @@ class EnterpriseRateLimitsResult(VcoModel):
 
 
 class GetEnterpriseProperty(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     name: str
     id_: Annotated[int | None, Alias("id")] = Field(
         default=None, description="ID of the property's row, not of an enterprise"
@@ -1041,7 +1042,7 @@ class EnterprisePropertyResult(VcoModel):
 
 
 class GetEnterpriseDefaultOperatorConfiguration(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseDefaultOperatorConfigurationResult(VcoModel):
@@ -1052,7 +1053,7 @@ class EnterpriseDefaultOperatorConfigurationResult(VcoModel):
 
 
 class GetEnterpriseDistributedCostCalculation(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseDistributedCostCalculationResult(VcoModel):
@@ -1063,7 +1064,7 @@ class EnterpriseDistributedCostCalculationResult(VcoModel):
 
 
 class GetEnterpriseMaximumSegments(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseMaximumSegmentsResult(VcoModel):
@@ -1074,7 +1075,7 @@ class EnterpriseMaximumSegmentsResult(VcoModel):
 
 
 class GetEnterpriseNetworkAllocation(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     id_: Annotated[int, Alias("id")]
     network_id: int | MISSING = MISSING
     zone: str | MISSING = MISSING
@@ -1091,7 +1092,7 @@ class EnterpriseNetworkAllocationResult(VcoModel):
 
 
 class GetEnterpriseNetworkAllocations(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     network_id: int | MISSING = MISSING
     name: str | MISSING = MISSING
     zone: str | MISSING = MISSING
@@ -1108,7 +1109,7 @@ class EnterpriseNetworkAllocationsResult(VcoModel):
 
 
 class GetEnterpriseOperatorConfiguration(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_: Annotated[GetEnterpriseOperatorConfigurationWith | None, Alias("with")] = (
         None
     )
@@ -1123,7 +1124,7 @@ class EnterpriseOperatorConfigurationResult(VcoModel):
 
 
 class GetEnterpriseSpecificOperatorConfigurations(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_modules: bool | MISSING = MISSING
     with_edge_count: bool | MISSING = MISSING
 
@@ -1171,7 +1172,7 @@ class AuthMigrationStatusResult(VcoModel):
 
 
 class GetUserExportStatus(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class UserExportStatusResult(VcoModel):
@@ -1182,7 +1183,7 @@ class UserExportStatusResult(VcoModel):
 
 
 class GetEnterpriseApiTokens(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseApiTokenResult(VcoModel):
@@ -1193,7 +1194,7 @@ class EnterpriseApiTokenResult(VcoModel):
 
 
 class GetEnterpriseSecurityObjects(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     type_: Annotated[SecurityObjectType, Alias("type")]
     with_: Annotated[list[GetEnterpriseSecurityObjectsWith] | None, Alias("with")] = (
         None
@@ -1234,7 +1235,7 @@ class EnterpriseSecurityObjectResult(VcoModel):
 
 
 class GetEnterpriseAlertConfigurations(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseAlertConfigurationResult(VcoModel):
@@ -1341,7 +1342,7 @@ class GetEnterpriseRouteTable(FilterableRequest):
         item_type=EnterpriseRouteTableEntry,
         widen=(EVERY_IP_VERSION,),
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     profiles: list[int] | MISSING = MISSING
     filters: Annotated[RouteTableFilter | MISSING, Alias("filter")] = Field(
         default=MISSING, init=False
@@ -1352,7 +1353,7 @@ class GetEnterpriseRouteTable(FilterableRequest):
 
 
 class GetEnterpriseRouteConfiguration(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseRouteConfigurationResult(VcoModel):
@@ -1363,7 +1364,7 @@ class EnterpriseRouteConfigurationResult(VcoModel):
 
 
 class GetEnterpriseUseNsdPolicy(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnterpriseUseNsdPolicyResult(VcoModel):
@@ -1382,7 +1383,7 @@ class EnableClusterHub(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnableClusterToEdgeBridge(VcoRequest):
@@ -1394,7 +1395,7 @@ class EnableClusterToEdgeBridge(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnableClusterBackHaul(VcoRequest):
@@ -1406,7 +1407,7 @@ class EnableClusterBackHaul(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class DisableClusterHub(VcoRequest):
@@ -1418,7 +1419,7 @@ class DisableClusterHub(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class DisableClusterToEdgeBridge(VcoRequest):
@@ -1430,7 +1431,7 @@ class DisableClusterToEdgeBridge(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class DisableClusterBackHaul(VcoRequest):
@@ -1442,4 +1443,4 @@ class DisableClusterBackHaul(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING

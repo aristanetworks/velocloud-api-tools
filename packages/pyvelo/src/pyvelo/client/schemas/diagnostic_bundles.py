@@ -13,7 +13,13 @@ from pydantic import MISSING, Field, SecretStr
 
 from pyvelo.client.enums.common import PendingActionStatus
 from pyvelo.client.enums.diagnostic_bundles import DiagnosticBundleType
-from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity
 
@@ -47,7 +53,7 @@ class PacketCaptureOptions(VcoRequest):
 
 class InsertDiagnosticBundle(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     reason: str | MISSING = MISSING
     options: DiagnosticDumpOptions | PacketCaptureOptions | MISSING = MISSING
 
@@ -58,11 +64,11 @@ class InsertDiagnosticBundleResult(VcoModel):
 
 class GetDiagnosticBundle(VcoRequest):
     id_: Annotated[int, Alias("id")]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class GetDiagnosticBundles(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
     )
@@ -115,7 +121,7 @@ class DiagnosticBundle(VcoModel):
 
 class DeleteDiagnosticBundle(VcoRequest):
     id_: Annotated[int, Alias("id")]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class UpdateDiagnosticBundleFields(VcoRequest):
@@ -124,5 +130,5 @@ class UpdateDiagnosticBundleFields(VcoRequest):
 
 class UpdateDiagnosticBundle(VcoRequest):
     id_: Annotated[int, Alias("id")]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     update: Annotated[UpdateDiagnosticBundleFields, Alias("_update")]

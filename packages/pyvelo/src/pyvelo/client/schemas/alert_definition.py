@@ -7,11 +7,16 @@ from typing import Annotated, Any
 
 from pydantic import MISSING
 
-from pyvelo.core import Alias, VcoModel, VcoRequest
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+)
 
 
 class GetEnterpriseAlertDefinitions(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class AlertDefinitionResult(VcoModel):
@@ -25,7 +30,7 @@ class AlertDefinitionResult(VcoModel):
 
 
 class GetEnterpriseAlertableEvents(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class AlertableEventItem(VcoModel):

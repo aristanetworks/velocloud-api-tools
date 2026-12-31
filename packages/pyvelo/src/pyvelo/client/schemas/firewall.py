@@ -5,7 +5,13 @@ from typing import Annotated, Self
 
 from pydantic import MISSING, RootModel, model_validator
 
-from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, SegmentIdentity
 
@@ -20,7 +26,7 @@ __all__ = [
 
 
 class GetEnterpriseFirewallRules(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     rule_logical_ids: list[str] | MISSING = MISSING
     rule_names: list[str] | MISSING = MISSING
 
@@ -67,7 +73,7 @@ GetMaliciousIpCategoriesResult = RootModel[dict[str, int]]
 
 
 class GetUrlFilteringCategories(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class GetUrlFilteringCategoriesResultItem(VcoModel):

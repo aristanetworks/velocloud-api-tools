@@ -48,9 +48,9 @@ class ServiceGroupResolver(BaseResolver[ServiceGroupIdentity]):
 
     @override
     async def _load(self, context: ResolverContext) -> None:
-        request = GetObjectGroups(type_=ObjectGroupType.PORT_GROUP)
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
+        request = GetObjectGroups(
+            type_=ObjectGroupType.PORT_GROUP, enterprise_id=context.enterprise_id
+        )
 
         groups = await self._client.enterprise.get_object_groups.send(request)
 

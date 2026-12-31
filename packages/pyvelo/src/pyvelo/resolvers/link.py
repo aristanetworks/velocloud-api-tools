@@ -75,11 +75,10 @@ class LinkResolver(BaseResolver[LinkIdentity]):
             return
 
         request = GetEdge(
+            enterprise_id=context.enterprise_id,
             id_=context.edge_id,
             with_=[GetEdgeWith.RECENT_LINKS],
         )
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
 
         edge = await self._client.edge.get_edge.send(request)
 
@@ -118,11 +117,10 @@ class LinkResolver(BaseResolver[LinkIdentity]):
 
     async def _load_enterprise(self, context: ResolverContext) -> None:
         request = GetEnterpriseEdges(
+            enterprise_id=context.enterprise_id,
             with_=[GetEdgesWith.LINKS],
             fields_needed=list(_ENTERPRISE_EDGE_FIELDS),
         )
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
 
         edges = await self._client.enterprise.get_enterprise_edges.where(
             filters=EVERY_EDGE_STATE

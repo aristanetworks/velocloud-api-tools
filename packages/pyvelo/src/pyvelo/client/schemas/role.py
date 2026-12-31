@@ -4,7 +4,13 @@ from typing import Annotated, Any
 
 from pydantic import MISSING, RootModel, model_validator
 
-from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 
 
 class GetUserTypeRoles(VcoRequest):
@@ -23,7 +29,7 @@ class RoleResult(VcoModel):
 
 
 class GetRoleCustomizations(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     role_customization_level: str
     network_id: int | MISSING = MISSING
     user_id: int | MISSING = MISSING

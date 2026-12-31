@@ -43,7 +43,7 @@ from pyvelo.client.enums.monitoring import TunnelState, TunnelType
 from pyvelo.client.schemas.configuration import Configuration
 from pyvelo.core import (
     Alias,
-    NoneIsMissing,
+    OptionalEnterpriseId,
     Tinyint,
     VcoModel,
     VcoRequest,
@@ -165,7 +165,7 @@ class GetEdgeCertificates(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: int | MISSING = Field(
+    enterprise_id: OptionalEnterpriseId = Field(
         MISSING, description="VCO enterprise ID; omit to use the session enterprise"
     )
 
@@ -247,7 +247,7 @@ class EdgeLicense(VcoModel):
 
 
 class CreateEdge(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     configuration_id: Annotated[int, Resolvable(ProfileIdentity, lambda i: i.id)]
     name: str | MISSING = MISSING
     serial_number: str | MISSING = MISSING
@@ -280,7 +280,7 @@ class DeleteEdge(VcoRequest):
     """Request to delete an edge."""
 
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EdgeAttributesUpdate(VcoRequest):
@@ -293,7 +293,7 @@ class UpdateEdgeAttributes(VcoRequest):
     """Request to change an edge's own attributes, such as its name."""
 
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     update: Annotated[EdgeAttributesUpdate, Alias("_update")]
 
 
@@ -301,21 +301,21 @@ class RequestEdgeReactivation(VcoRequest):
     """Request to let another device take an activated edge's place."""
 
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class CancelEdgeReactivation(VcoRequest):
     """Request to withdraw a reactivation that no device has used yet."""
 
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class RenewEdgeActivationKey(VcoRequest):
     """Request to replace an edge's activation key."""
 
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class ActivationKeyResult(VcoModel):
@@ -331,11 +331,11 @@ class RequestEdgeHaFailover(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID of the HA-enabled edge to fail over"
     )
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class GetEdgeConfigurationStack(VcoRequest):
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -348,7 +348,7 @@ class GetEdgeConfigurationModules(VcoRequest):
     edge_logical_id: Annotated[
         uuid.UUID | MISSING, Resolvable(EdgeIdentity, lambda i: i.logical_id)
     ] = MISSING
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     enterprise_logical_id: uuid.UUID | MISSING = MISSING
     modules: list[ConfigurationModuleName] | MISSING = MISSING
     encrypt_keys: bool | MISSING = MISSING
@@ -369,7 +369,7 @@ class GetEdgeSdwanPeers(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     interval: ApiInterval
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
     filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
@@ -424,7 +424,7 @@ class EdgeSdwanPeerEntry(VcoModel):
 
 
 class GetEdge(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     id_: Annotated[
         int | MISSING, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)
     ] = Field(default=MISSING, description="VCO Edge ID")
@@ -490,7 +490,7 @@ class GetEdgeGatewayAssignmentsView(VcoRequest):
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class GatewayAssignmentsEntry(VcoModel):
@@ -546,7 +546,7 @@ class EdgeGatewayAssignmentResult(VcoModel):
 
 
 class GetEdgeNvsTunnelStatus(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
     )
@@ -578,7 +578,7 @@ class EdgeNvsTunnelStatusItem(VcoModel):
 
 
 class GetClientVisibilityMode(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -595,7 +595,7 @@ class ClientVisibilityModeResult(VcoModel):
 
 
 class GetHaInterfaces(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_logical_id: Annotated[
         uuid.UUID, Resolvable(EdgeIdentity, lambda i: i.logical_id)
     ] = Field(description="Edge logical UUID identifier")
@@ -618,7 +618,7 @@ class HaInterfaceItem(VcoModel):
 
 
 class GetInterconnectGateways(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class InterconnectGatewayItem(VcoModel):
@@ -634,7 +634,7 @@ class InterconnectGatewayItem(VcoModel):
 
 
 class GetSecureDeviceSecretsOption(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -648,13 +648,13 @@ class SecureDeviceSecretsOptionResult(VcoModel):
 class SetSecureDeviceSecretsOption(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
     value: bool
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class SetEdgeEnterpriseConfiguration(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
     configuration_id: Annotated[int, Resolvable(ProfileIdentity, lambda i: i.id)]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EdgeSdwanPeersResult(VcoModel):
@@ -680,7 +680,7 @@ class EnableEdgeHub(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnableEdgeToEdgeBridge(VcoRequest):
@@ -692,7 +692,7 @@ class EnableEdgeToEdgeBridge(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class EnableEdgeBackHaul(VcoRequest):
@@ -704,7 +704,7 @@ class EnableEdgeBackHaul(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class DisableEdgeHub(VcoRequest):
@@ -716,7 +716,7 @@ class DisableEdgeHub(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class DisableEdgeToEdgeBridge(VcoRequest):
@@ -728,7 +728,7 @@ class DisableEdgeToEdgeBridge(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class DisableEdgeBackHaul(VcoRequest):
@@ -740,4 +740,4 @@ class DisableEdgeBackHaul(VcoRequest):
     segment_object_id: Annotated[
         int, Resolvable(SegmentIdentity, lambda i: i.object_id)
     ]
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING

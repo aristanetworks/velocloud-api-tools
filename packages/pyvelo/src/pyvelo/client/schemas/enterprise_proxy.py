@@ -18,6 +18,7 @@ from pyvelo.client.enums.enterprise_proxy import (
 )
 from pyvelo.core import (
     Alias,
+    OptionalEnterpriseId,
     Tinyint,
     VcoModel,
     VcoRequest,
@@ -273,7 +274,7 @@ class EnterpriseProxyOperatorProfileItem(VcoModel):
 
 
 class GetEnterpriseProxyProperty(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     name: str
     id_: Annotated[int | MISSING, Alias("id")] = Field(
         default=MISSING,

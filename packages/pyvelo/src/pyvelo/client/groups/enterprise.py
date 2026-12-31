@@ -750,10 +750,9 @@ async def enterprise_identity(
     group: EnterpriseGroup, enterprise_id: int | None
 ) -> EnterpriseIdentity:
     """The identity of the enterprise *enterprise_id*, or of the session's own."""
-    request = GetEnterprise()
-    if enterprise_id is not None:
-        request.enterprise_id = enterprise_id
-    enterprise = await group.get_enterprise.send(request)
+    enterprise = await group.get_enterprise.send(
+        GetEnterprise(enterprise_id=enterprise_id)
+    )
     logical_id = enterprise.logical_id
     if logical_id is None or logical_id is MISSING:
         raise VcoOperationError(

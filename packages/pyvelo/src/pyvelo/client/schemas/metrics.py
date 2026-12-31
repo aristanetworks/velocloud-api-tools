@@ -115,7 +115,14 @@ from pyvelo.client.schemas.monitoring import (
     GetEnterpriseEdgeLinkStatusResultItem,
     MetricSummary,
 )
-from pyvelo.core import Alias, ApiInterval, VcoModel, VcoRequest, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    ApiInterval,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 from pyvelo.core.envelopes import PaginatedVcoModel
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.filters import Scalar, SortKey
@@ -138,7 +145,7 @@ class GetEdgeSdwanPeerPathMetrics(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     peer_logical_id: Annotated[
         uuid.UUID, Resolvable(EdgeIdentity, lambda i: i.logical_id)
     ] = Field(description="SDWAN peer logical ID (UUID)")
@@ -150,7 +157,7 @@ class GetEdgeSdwanPeerPathSeries(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     peer_logical_id: Annotated[
         uuid.UUID, Resolvable(EdgeIdentity, lambda i: i.logical_id)
     ] = Field(description="SDWAN peer logical ID (UUID)")
@@ -288,7 +295,7 @@ class GetEnterpriseFlowMetrics(FilterableRequest):
         ranks=RANKS,
         default_sort=DEFAULT_RANK,
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     interval: ApiInterval
     view_by: BasicMetricViewBy
     metrics: list[DestMetric] | MISSING = MISSING
@@ -374,7 +381,7 @@ class GetEdgeAppMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(
         edge_flow_fields((APP_ID, "applications"))
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -410,7 +417,7 @@ class EdgeAppMetricsItem(VcoModel):
 
 class GetEdgeDeviceMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(edge_flow_fields())
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -477,7 +484,7 @@ class EdgeDeviceMetricsItem(VcoModel):
 
 
 class GetEdgeStatusMetrics(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -513,7 +520,7 @@ class EdgeStatusMetricsResult(VcoModel):
 
 
 class GetEdgeLinkMetrics(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -750,7 +757,7 @@ class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
             ("source_ip", "dest_ip", "dest_fqdn", "dest_domain"), "escape"
         ),
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -769,7 +776,7 @@ class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
 
 
 class GetEdgeLinkSeries(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -861,7 +868,7 @@ class EdgeLinkSeriesItem(VcoModel):
 
 
 class GetEdgeStatusSeries(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -902,7 +909,7 @@ class GetEdgeAppSeries(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(
         edge_flow_fields((APP_ID, "applications"))
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -958,7 +965,7 @@ class GetEdgeCategoryMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(
         edge_flow_fields((APP_CATEGORY_ID, "categories"))
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -992,7 +999,7 @@ class EdgeCategoryMetricsItem(VcoModel):
 
 class GetEdgeDestMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _DEST_FILTERABLE_NONE
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1030,7 +1037,7 @@ class GetEdgeSegmentMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(
         edge_flow_fields((SEGMENT_ID, "segments"))
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1062,7 +1069,7 @@ class EdgeSegmentMetricsItem(VcoModel):
 
 
 class GetEdgeOsMetrics(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1092,7 +1099,7 @@ class EdgeOsMetricsItem(VcoModel):
 
 
 class GetEdgeOsSeries(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1117,7 +1124,7 @@ class EdgeOsSeriesItem(VcoModel):
 
 
 class GetEdgeNetworkInterfaceMetrics(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1154,7 +1161,7 @@ class EdgeNetworkInterfaceMetricsItem(VcoModel):
 
 
 class GetEdgeNetworkInterfaceSeries(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1215,7 +1222,7 @@ class GetEdgeAppLinkMetrics(FilterableRequest):
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     interval: ApiInterval
     metrics: list[AppLinkMetric] | MISSING = MISSING
     filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
@@ -1253,7 +1260,7 @@ class GetEdgeAppLinkSeries(FilterableRequest):
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     interval: ApiInterval
     metrics: list[AppLinkMetric] | MISSING = MISSING
     limit: int | MISSING = MISSING
@@ -1285,7 +1292,7 @@ class GetEdgeCategorySeries(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(
         edge_flow_fields((APP_CATEGORY_ID, "categories"))
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1312,7 +1319,7 @@ class EdgeCategorySeriesItem(VcoModel):
 
 class GetEdgeDestSeries(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _DEST_FILTERABLE_NONE
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1340,7 +1347,7 @@ class EdgeDestSeriesItem(VcoModel):
 
 class GetEdgeDeviceSeries(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(edge_flow_fields())
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1369,7 +1376,7 @@ class GetEdgeSegmentSeries(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(
         edge_flow_fields((SEGMENT_ID, "segments"))
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1549,7 +1556,7 @@ class GatewayStatusMetricsResult(VcoModel):
 
 
 class GetGatewayStatusSeries(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     gateway_id: Annotated[int, Resolvable(GatewayIdentity, lambda i: i.id)] = Field(
         description="VCO gateway ID"
     )
@@ -1582,7 +1589,7 @@ class GatewayStatusSeriesResult(VcoModel):
 
 class GetEdgeFirewallIdpsMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall((), IDPS_RANKS)
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1615,7 +1622,7 @@ class FirewallIdpsMetricsItem(VcoModel):
 
 
 class GetEdgeFirewallIdpsSeries(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1649,7 +1656,7 @@ class GetEdgeFirewallMaliciousIpMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
         (), MALICIOUS_IP_RANKS
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1679,7 +1686,7 @@ class GetEdgeFirewallUrlCategoryMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
         URL_CATEGORY_FIELDS, URL_CATEGORY_RANKS
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1712,7 +1719,7 @@ class GetEdgeFirewallUrlReputationMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
         (), URL_REPUTATION_RANKS
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1748,7 +1755,7 @@ class GetEnterpriseFirewallIdpsMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
         IDPS_FIELDS, IDPS_RANKS
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     view_by: EnterpriseFirewallIdpsViewBy
     interval: ApiInterval
     limit: int | MISSING = MISSING
@@ -1768,7 +1775,7 @@ class GetEnterpriseFirewallIdpsMetrics(FilterableRequest):
 
 
 class GetEnterpriseFirewallEdgeCountMetrics(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     interval: ApiInterval
 
 
@@ -1786,7 +1793,7 @@ class GetEnterpriseFirewallEdgeSummaryMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
         (), EDGE_SUMMARY_RANKS, default_sort=EDGE_SUMMARY_DEFAULT_RANK
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     metrics: list[EnterpriseFirewallEdgeSummaryMetric]
     interval: ApiInterval
     limit: int | MISSING = MISSING
@@ -1843,7 +1850,7 @@ class GetEnterpriseFirewallMaliciousIpMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
         (), MALICIOUS_IP_RANKS
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     view_by: EnterpriseFirewallMaliciousIpViewBy
     metrics: list[FirewallMaliciousIpMetric]
     interval: ApiInterval
@@ -1864,7 +1871,7 @@ class GetEnterpriseFirewallUrlCategoryMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
         ENTERPRISE_URL_CATEGORY_FIELDS, URL_CATEGORY_RANKS
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     view_by: EnterpriseFirewallUrlCategoryViewBy
     interval: ApiInterval
     limit: int | MISSING = MISSING
@@ -1887,7 +1894,7 @@ class GetEnterpriseFirewallUrlReputationMetrics(FilterableRequest):
     filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
         (), URL_REPUTATION_RANKS
     )
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     view_by: EnterpriseFirewallUrlReputationViewBy
     interval: ApiInterval
     limit: int | MISSING = MISSING
@@ -1905,7 +1912,7 @@ class GetEnterpriseFirewallUrlReputationMetrics(FilterableRequest):
 
 
 class GetNsdTunnelStats(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     nsd_logical_id: uuid.UUID = Field(description="NSD tunnel logical ID (UUID)")
     interval: ApiInterval
     metrics: list[NsdTunnelStatsMetric] | MISSING = MISSING
@@ -1933,7 +1940,7 @@ class NsdTunnelStatsResultItem(VcoModel):
 
 
 class GetNsdEdgeTunnelStats(VcoRequest):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     nsd_logical_id: uuid.UUID = Field(description="NSD tunnel logical ID (UUID)")
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"

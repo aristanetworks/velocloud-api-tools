@@ -138,17 +138,15 @@ class HubResolver(BaseResolver[HubIdentity]):
 
         It reads the Edges, the clusters and their members.
         """
-        edge_request = GetEnterpriseEdgeList()
+        edge_request = GetEnterpriseEdgeList(enterprise_id=context.enterprise_id)
         cluster_request = GetEnterpriseServices(
-            type_=EnterpriseServiceType.EDGE_HUB_CLUSTER
+            enterprise_id=context.enterprise_id,
+            type_=EnterpriseServiceType.EDGE_HUB_CLUSTER,
         )
         member_request = GetEnterpriseServices(
-            type_=EnterpriseServiceType.EDGE_HUB_CLUSTER_MEMBER
+            enterprise_id=context.enterprise_id,
+            type_=EnterpriseServiceType.EDGE_HUB_CLUSTER_MEMBER,
         )
-        if context.enterprise_id is not None:
-            edge_request.enterprise_id = context.enterprise_id
-            cluster_request.enterprise_id = context.enterprise_id
-            member_request.enterprise_id = context.enterprise_id
 
         edges = await self._client.enterprise.get_enterprise_edge_list.send(
             edge_request

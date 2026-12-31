@@ -3,16 +3,23 @@ from collections.abc import Mapping
 from uuid import UUID
 
 import pytest
-from pydantic import ValidationError
+from pydantic import MISSING, ValidationError
 from pyvelo import VcoRequest
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.models.enterprise import NetworkSegmentData, NewNetworkSegmentData
-from pyvelo.client.schemas.edge import CreateEdge, GetEdge, NewSite, Site
+from pyvelo.client.schemas.edge import (
+    CreateEdge,
+    GetEdge,
+    GetEdgeConfigurationModules,
+    NewSite,
+    Site,
+)
 from pyvelo.client.schemas.enterprise import InsertEnterpriseNetworkSegment
+from pyvelo.client.schemas.firewall import GetEnterpriseFirewallRules
 from pyvelo.client.schemas.generic import GenericRequest
 from pyvelo.core import Tinyint
 
-from .support.operation_models import operation_models
+from .support.operation_models import operation_models, pyvelo_subclasses
 
 _EDGE: Mapping[str, object] = {
     "configurationId": 3,
@@ -25,6 +32,10 @@ _SEGMENT_DATA: Mapping[str, object] = {
     "delegateToEnterprise": True,
     "delegateToEnterpriseProxy": False,
     "serviceVlan": None,
+}
+_ALSO_NEEDED: Mapping[type[VcoRequest], Mapping[str, object]] = {
+    GetEdgeConfigurationModules: {"edge_id": 7},
+    GetEnterpriseFirewallRules: {"rule_names": ["web"]},
 }
 _NOT_NEW_SITES = [
     Site(name="Main"),
@@ -45,6 +56,21 @@ def test_every_request_refuses_a_field_it_does_not_have() -> None:
         or model.model_config.get("extra") != "forbid"
     }
     assert lenient == {GenericRequest}
+
+
+def test_every_request_takes_none_for_its_enterprise() -> None:
+    _ = operation_models()
+    requests = [
+        r for r in pyvelo_subclasses(VcoRequest) if "enterprise_id" in r.model_fields
+    ]
+    assert len(requests) > 150
+    for model in requests:
+        for given, held in ((None, MISSING), (7, 7)):
+            request = model.model_construct(None, **_ALSO_NEEDED.get(model, {}))
+            _ = model.__pydantic_validator__.validate_assignment(
+                request, "enterprise_id", given
+            )
+            assert vars(request)["enterprise_id"] is held, model.__name__
 
 
 def test_no_model_is_both_sent_and_answered() -> None:

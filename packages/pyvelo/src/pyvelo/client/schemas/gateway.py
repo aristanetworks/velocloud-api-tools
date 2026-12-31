@@ -7,7 +7,12 @@ from typing import Annotated
 
 from pydantic import MISSING
 
-from pyvelo.core import Alias, VcoModel, VcoRequest
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+)
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, GatewayIdentity, SegmentIdentity
 
@@ -40,7 +45,7 @@ class GwRouteTableEntry(VcoModel):
 class GetGatewayEdgeAssignments(VcoRequest):
     gateway_id: Annotated[int, Resolvable(GatewayIdentity, lambda i: i.id)]
     enterprise_proxy_id: int | MISSING = MISSING
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class GetGatewayEdgeAssignmentsResultItem(VcoModel):

@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import MISSING, SecretStr
 
 from pyvelo.core import (
+    OptionalEnterpriseId,
     VcoModel,
     VcoRequest,
     VcoTimestamp,
@@ -26,7 +27,7 @@ __all__ = [
 
 class GetExportMetadata(VcoRequest):
     job_id: int
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class ExportMetadataResult(VcoModel):

@@ -54,6 +54,7 @@ from .fields import (
     CoerceInt,
     NoneIsMissing,
     NoneIsZero,
+    OptionalEnterpriseId,
     Resolvable,
     get_resolvable,
 )
@@ -199,6 +200,7 @@ __all__ = [
     "NoneIsMissing",
     "NoneIsZero",
     "Op",
+    "OptionalEnterpriseId",
     "Origin",
     "PaginatedResult",
     "PaginatedVcoModel",

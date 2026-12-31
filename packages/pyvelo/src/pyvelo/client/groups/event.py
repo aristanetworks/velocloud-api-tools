@@ -273,7 +273,7 @@ class EventGroup(Group):
         item=ProxyEventItem,
         attributes=read("events"),
     )
-    """Read a partner's events across its enterprises, newest first.
+    """Read a partner's events, newest first; *enterprise_id* keeps one enterprise's.
 
     The VCO applies *filters* and *sort*; one it cannot apply is refused.
     *quick_search* is matched literally and recorded in the ``filter_report``."""

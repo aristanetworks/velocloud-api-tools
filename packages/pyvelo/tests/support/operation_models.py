@@ -25,7 +25,7 @@ def _models_in(annotation: object) -> Iterator[type[BaseModel]]:
         yield from _models_in(argument)
 
 
-def _pyvelo_subclasses[T](cls: type[T]) -> list[type[T]]:
+def pyvelo_subclasses[T](cls: type[T]) -> list[type[T]]:
     return [sub for sub in subclasses(cls) if sub.__module__.startswith("pyvelo.")]
 
 
@@ -56,7 +56,7 @@ def operation_models() -> OperationModels:
     _ = import_all(client)
     operations = [
         value
-        for group in _pyvelo_subclasses(Group)
+        for group in pyvelo_subclasses(Group)
         for value in vars(group).values()
         if isinstance(value, Declared)
     ]
@@ -64,7 +64,7 @@ def operation_models() -> OperationModels:
         requests=_with_nested(
             model
             for operation in operations
-            for model in (operation.model, *_pyvelo_subclasses(operation.model))
+            for model in (operation.model, *pyvelo_subclasses(operation.model))
         ),
         results=_with_nested(
             model for operation in operations for model in _result_models(operation)
