@@ -213,7 +213,7 @@ def _way_out(files: Documents, key: ResourceKey, path: FieldPath) -> str:
         return ""
     return (
         f"; put {vlan_label(int(vlan_id))} back in the files, settle it with adopt or"
-        " rollback, then change the ID"
+        " rollback, then remove it or change its ID"
     )
 
 

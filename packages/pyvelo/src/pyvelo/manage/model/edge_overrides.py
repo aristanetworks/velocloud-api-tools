@@ -25,6 +25,7 @@ from pyvelo.manage.model.profile import (
     RoutedWan,
     Trunk,
 )
+from pyvelo.manage.model.vlan import VLANS_FIELD
 from pyvelo.manage.ownership import KeysOf, Tagged, TakesOver
 
 _MODE: Final = "mode"
@@ -33,10 +34,8 @@ OWN_PORTS: Final[FieldPath] = ("interfaces",)
 PORT_OVERRIDES: Final[FieldPath] = ("overrides", "interfaces")
 LAGS: Final[FieldPath] = ("lags",)
 VLAN_OVERRIDES: Final[FieldPath] = ("overrides", "vlans")
-VLAN_ADDRESSES: Final[FieldPath] = ("vlans",)
-"""An Edge's addresses for its profile's VLANs."""
 LOCAL_VLANS: Final[FieldPath] = ("local_vlans",)
-VLAN_MAPS: Final = (VLAN_ADDRESSES, VLAN_OVERRIDES, LOCAL_VLANS)
+VLAN_MAPS: Final = (VLANS_FIELD, VLAN_OVERRIDES, LOCAL_VLANS)
 """Each map of VLANs in an Edge's file, by its path; a Profile has only the first."""
 PORTS_TAKEN_OVER: Final = (PORT_OVERRIDES, LAGS)
 """Each map of the ports an Edge takes over, by its path."""
@@ -150,8 +149,8 @@ class EdgeOverrides(UserModel):
     """Ports taken over from the profile, by port name; each left out of interfaces."""
     vlans: Annotated[
         dict[VlanId, VlanOverride],
-        KeysOf("profile", ("vlans",), cascade=True),
-        TakesOver(("vlans",)),
+        KeysOf("profile", VLANS_FIELD, cascade=True),
+        TakesOver(VLANS_FIELD),
     ] = Field(default_factory=dict[VlanId, VlanOverride])
     """Profile VLANs taken over, by VLAN ID; each left out of vlans."""
 

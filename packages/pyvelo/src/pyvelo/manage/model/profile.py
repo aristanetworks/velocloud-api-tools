@@ -44,6 +44,7 @@ from pyvelo.manage.model.policy import (
 )
 from pyvelo.manage.model.rule_match import Endpoint, GroupRef, RuleMatch
 from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
     Vlan,
     names_by_id,
     numbered_vlan,
@@ -314,7 +315,7 @@ class Profile(UserModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        problems = same_name_problems(("vlans",), self.vlans)
+        problems = same_name_problems(VLANS_FIELD, self.vlans)
         ports = frozenset[str]().union(*map(steering_ports, self.models))
         for family, settings in self.models.items():
             problems += self._interface_problems(family, settings)

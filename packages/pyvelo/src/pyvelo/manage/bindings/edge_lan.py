@@ -37,6 +37,7 @@ from pyvelo.manage.model.edge_overrides import (
 )
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan
 from pyvelo.manage.model.profile import Interface
+from pyvelo.manage.model.vlan import VLANS_FIELD
 from pyvelo.manage.snapshot import EdgeWire
 
 
@@ -107,7 +108,7 @@ class EdgeLan:
             ),
             {
                 **{("interfaces", k): v for k, v in interfaces.held.items()},
-                **{("vlans", k): v for k, v in networks.held.items()},
+                **{(*VLANS_FIELD, k): v for k, v in networks.held.items()},
             },
         )
 

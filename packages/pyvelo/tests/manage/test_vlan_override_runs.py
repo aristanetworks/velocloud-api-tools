@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Final
@@ -11,6 +11,7 @@ from execute_helpers import (
     converged,
     device_settings_row,
     edge_configuration,
+    make_cloud_security_unreadable,
     make_segments_unreadable,
     make_vlan_unreadable,
     run,
@@ -20,6 +21,7 @@ from execute_helpers import (
 from fake_vco import FakeVco, held
 from fake_vco_seed import Row
 from fill_helpers import row_named
+from held_vlan_helpers import SPOKE_3_FILE, add_spoke_3
 from hub_role_ways import own_rule
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import parse_path, render_path
@@ -199,8 +201,8 @@ def name_refused(vlan_id: int, name: str, local: str = "cams") -> str:
     return (
         f"refused: profiles/ut1-spoke.yaml:vlans.{vlan_id}.name: the name {name} is"
         f" refused while edge ut1-spoke-2 has local VLAN 40 ({local}), because the VCO"
-        " would then refuse every write of the edge's settings; give the local VLAN"
-        " another name in the edge's file"
+        " would then refuse every write of the edge's settings; roll the edge back"
+        " or rename the local VLAN in the VCO first"
     )
 
 
@@ -229,6 +231,144 @@ async def test_a_name_that_a_local_vlan_already_shares_does_not_refuse_another_c
     assert (await run(fake, load(folder), state)).refused is None
     guest = row_named(spoke_networks(fake), "guest")
     assert guest["dhcp"]["leaseTimeSeconds"] == 43200
+
+
+def in_the_vco(fake: FakeVco, state: Path, change: Callable[[list[Row]], None]) -> None:
+    for networks in (
+        spoke_networks(fake),
+        *(
+            edge_device_settings(fake, state, edge)["lan"]["networks"]
+            for edge in (SPOKE_1, SPOKE_2)
+        ),
+    ):
+        change(networks)
+
+
+def rename_guest_to_cams(networks: list[Row]) -> None:
+    row_named(networks, "guest")["name"] = "cams"
+
+
+def add_beside_voice(vlan_id: int, name: str) -> Callable[[list[Row]], None]:
+    def add(networks: list[Row]) -> None:
+        own = {"vlanId": vlan_id, "name": name, "cidrIp": "172.16.77.1"}
+        networks.append(deepcopy(row_named(networks, "voice")) | own)
+
+    return add
+
+
+def name_in_the_vco(vlan_id: int, file: str = "ut1-spoke-2") -> str:
+    return (
+        f"refused: edges/{file}.yaml:local_vlans.40: profile ut1-spoke has VLAN"
+        f" {vlan_id} (cams) in the VCO, which refuses every write of the edge's"
+        " settings while local VLAN 40 (cams) has the same name; "
+    )
+
+
+def settle(vlan_id: int) -> str:
+    return f"settle VLAN {vlan_id} of the profile with adopt or rollback first"
+
+
+ID_IN_THE_VCO: Final = (
+    "refused: edges/ut1-spoke-2.yaml:local_vlans.40: profile ut1-spoke has VLAN 40 (x)"
+    " in the VCO, so the edge cannot have local VLAN 40 (cams); "
+)
+
+
+@pytest.mark.parametrize(
+    ("outside", "refused"),
+    [
+        (rename_guest_to_cams, name_in_the_vco(20) + settle(20)),
+        (add_beside_voice(77, "cams"), name_in_the_vco(77) + settle(77)),
+        (add_beside_voice(40, "x"), ID_IN_THE_VCO + settle(40)),
+    ],
+    ids=["renamed", "added name", "added ID"],
+)
+@pytest.mark.parametrize("profile", ["changed", "unchanged", "held"])
+async def test_a_local_vlan_is_not_added_beside_one_the_profile_got_in_the_vco(
+    tmp_path: Path, outside: Callable[[list[Row]], None], refused: str, profile: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    in_the_vco(fake, state, outside)
+    folder = copy_hub_and_spokes(tmp_path)
+    append(folder, CAMS)
+    if profile != "unchanged":
+        edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    if profile == "held":
+        _ = make_cloud_security_unreadable(fake, SPOKE.name)
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).refused == refused
+    assert writes(fake, since) == []
+
+
+@pytest.mark.parametrize("edge", ["written", "not written"])
+async def test_an_edge_is_not_written_beside_a_name_the_profile_got_in_the_vco(
+    tmp_path: Path, edge: str
+) -> None:
+    fake, state, folder = await with_cams(tmp_path)
+    in_the_vco(fake, state, rename_guest_to_cams)
+    edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    if edge == "written":
+        edit(folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.2/24")
+    since = len(fake.calls)
+    report = await run(fake, load(folder), state)
+    if edge == "written":
+        assert report.refused == name_in_the_vco(20) + settle(20)
+        assert writes(fake, since) == []
+    else:
+        assert report.refused is None
+        assert sent_modules(fake, since) == [spoke_settings(fake)["id"]]
+
+
+async def test_a_local_vlan_leaves_a_name_that_the_profile_got_in_the_vco(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_cams(tmp_path)
+    in_the_vco(fake, state, rename_guest_to_cams)
+    edit(folder, SPOKE_2_FILE, "name: cams", "name: doors")
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    assert report.executed is not None
+    assert report.executed.stop is None
+    assert spoke_2_vlan(fake, state, 40)["name"] == "doors"
+
+
+async def test_a_local_vlan_made_in_the_vco_with_a_name_of_the_files_stops_edge_writes(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    name_profile_vlan(folder, 20, "cams")
+    assert (await run(fake, load(folder), state)).ok
+    ui_add_edge_only(fake, state, name="cams", vlan_id=40)
+    edit(folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.2/24")
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).refused == (
+        f"{name_in_the_vco(20)}roll the edge back or rename the local VLAN in the VCO"
+        " first"
+    )
+    assert writes(fake, since) == []
+    whole = Named(SPOKE_2, ("local_vlans", "40"))
+    docs = load(folder)
+    assert (await rolled(fake, docs, state, whole)).refused is None
+    assert (await run(fake, docs, state)).ok
+
+
+@pytest.mark.parametrize("held", [False, True])
+async def test_a_new_edge_is_not_made_beside_a_name_the_profile_got_in_the_vco(
+    tmp_path: Path, *, held: bool
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    in_the_vco(fake, state, rename_guest_to_cams)
+    folder = copy_hub_and_spokes(tmp_path)
+    add_spoke_3(folder)
+    with (folder / SPOKE_3_FILE).open("a") as file:
+        _ = file.write(CAMS)
+    if held:
+        _ = make_cloud_security_unreadable(fake, SPOKE.name)
+    since = len(fake.calls)
+    refused = (await run(fake, load(folder), state)).refused
+    assert refused == name_in_the_vco(20, "ut1-spoke-3") + settle(20)
+    assert writes(fake, since) == []
 
 
 @pytest.mark.parametrize("vlan_id", [20, 50])
@@ -338,7 +478,7 @@ async def test_a_vlan_with_a_setting_changed_outside_does_not_leave_the_files(
     assert (await run(fake, load(folder), state)).refused == (
         "refused: Edge ut1-spoke-2 vlans.20.address: last applied, files and VCO all"
         " differ; put VLAN 20 back in the files, settle it with adopt or rollback, then"
-        " change the ID"
+        " remove it or change its ID"
     )
     assert writes(fake, since) == []
 

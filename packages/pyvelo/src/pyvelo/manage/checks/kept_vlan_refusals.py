@@ -9,20 +9,15 @@ from collections.abc import Iterator
 from pyvelo.manage.bindings.switched_rows import profile_vlan_ports
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import entry_of, render_path
-from pyvelo.manage.local_vlan_waits import (
-    by_name,
-    kept_vlans,
-    local_vlans_waiting,
-)
+from pyvelo.manage.local_vlan_waits import by_name, local_vlans_waiting
 from pyvelo.manage.markers import map_keys
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.model.edge import stays_on
 from pyvelo.manage.model.edge_overrides import (
     LOCAL_VLANS,
-    VLAN_ADDRESSES,
     VLAN_OVERRIDES,
 )
-from pyvelo.manage.model.vlan import PerEdge, vlan_label
+from pyvelo.manage.model.vlan import VLANS_FIELD, PerEdge, vlan_label
 from pyvelo.manage.problems import Problem
 
 
@@ -38,7 +33,7 @@ def _addressed(run: ProposedRun, edge: ResourceKey, profile: str) -> set[int]:
         or not stays_on(profile, seen.value, seen.held)
     ):
         return set()
-    maps = (VLAN_ADDRESSES, VLAN_OVERRIDES)
+    maps = (VLANS_FIELD, VLAN_OVERRIDES)
     held = (entry_of(at, path) for path in maps for at in seen.held)
     return {
         *(int(vlan) for path in maps for vlan in map_keys(seen.value, path)),
@@ -48,14 +43,11 @@ def _addressed(run: ProposedRun, edge: ResourceKey, profile: str) -> set[int]:
 
 def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
     """Each kept VLAN that an edge has no address for or that a new edge needs."""
-    comparisons = {found.key: found for found in run.plan.resources}
-    wanted = dict(run.documents.resources())
     for name, edge in run.documents.edges.items():
         key, on = ResourceKey("Edge", name), ResourceKey("Profile", edge.profile)
-        profile, stored = comparisons.get(on), run.seen.get(on)
-        if profile is None or stored is None or not isinstance(stored.value, Profile):
+        stored, kept = run.seen.get(on), run.kept_vlans(edge.profile)
+        if stored is None or not isinstance(stored.value, Profile):
             continue
-        kept = kept_vlans(profile, wanted, run.seen)
         if key not in run.seen:
             for vlan, why in local_vlans_waiting(edge, kept, by_name(kept)):
                 yield Problem(
@@ -78,7 +70,7 @@ def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
             ):
                 yield Problem(
                     run.documents.files.get(key),
-                    render_path((*VLAN_ADDRESSES, str(vlan))),
+                    render_path((*VLANS_FIELD, str(vlan))),
                     f"profile {edge.profile} keeps {vlan_label(vlan, settings.name)},"
                     " whose removal is held, and this edge has no address for it;"
                     " make the profile readable first",

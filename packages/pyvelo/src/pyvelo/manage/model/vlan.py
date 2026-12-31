@@ -21,6 +21,7 @@ from pyvelo.manage.model.common import (
 from pyvelo.manage.model.dhcp_option import DhcpOptions
 
 __all__ = [
+    "VLANS_FIELD",
     "Dhcp",
     "DhcpOff",
     "DhcpRelay",
@@ -39,6 +40,10 @@ __all__ = [
     "same_name_problems",
     "vlan_label",
 ]
+
+
+VLANS_FIELD: Final[FieldPath] = ("vlans",)
+"""The map of a Profile's VLANs, and of an Edge's addresses for them, by its path."""
 
 
 def numbered_vlan(vlan_id: int, name: str | None = None) -> str:

@@ -18,11 +18,8 @@ from pyvelo.manage.bindings.vlans_get import networks, vlan_id_of
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import Leaves, entry_of, render_path
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.model.edge_overrides import (
-    LOCAL_VLANS,
-    VLAN_ADDRESSES,
-    VLAN_OVERRIDES,
-)
+from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_OVERRIDES
+from pyvelo.manage.model.vlan import VLANS_FIELD
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in
 from pyvelo.manage.snapshot import vco_name
@@ -66,7 +63,7 @@ def _networks(
     """Each VLAN of *edge* with its segment and network, from its profile's *vlans*."""
     segments = {vlan.name: vlan.segment for vlan in vlans.values()}
     for path, address in edge.items():
-        for at in (VLAN_ADDRESSES, VLAN_OVERRIDES, LOCAL_VLANS):
+        for at in (VLANS_FIELD, VLAN_OVERRIDES, LOCAL_VLANS):
             name = entry_of(path, at)
             if name is not None and path == (*at, name, "address"):
                 segment = edge.get((*at, name, "segment"), segments.get(name))
@@ -134,7 +131,7 @@ def shared_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
         key, wire = ResourceKey("Edge", name), run.snapshot.edges.get(name)
         if wire is None or wire.profile is None:
             continue
-        if VLAN_ADDRESSES in held_in(run.seen, key):
+        if VLANS_FIELD in held_in(run.seen, key):
             continue
         stays_on = vco_name(wire.profile.record)
         profile = edge.profile if run.after.moves(name) else stays_on

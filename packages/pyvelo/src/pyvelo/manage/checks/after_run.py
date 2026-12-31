@@ -6,7 +6,7 @@ place stays. A module that the run cannot write stays as stored.
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final, NamedTuple, Self, final
+from typing import NamedTuple, Self, final
 
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings.base import Source
@@ -27,7 +27,7 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import LAGS, PORTS_TAKEN_OVER, members_at
 from pyvelo.manage.model.profile import ROUTED_MODES, SWITCHED_MODES
-from pyvelo.manage.model.vlan import VlanName
+from pyvelo.manage.model.vlan import VLANS_FIELD, VlanName
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen, held_in, observed_flat
 from pyvelo.manage.schedule_cascade import kept_with_others
@@ -41,8 +41,6 @@ from pyvelo.manage.steps import (
     written_changes,
 )
 from pyvelo.wire.families import ports
-
-_VLANS: Final[FieldPath] = ("vlans",)
 
 
 def members_in(paths: Iterable[FieldPath]) -> dict[str, FieldPath]:
@@ -146,13 +144,13 @@ class ProfileAfter:
 
     def stored_vlans(self) -> dict[int, VlanName]:
         """Each VLAN's name and segment by ID before the run, as far as it is read."""
-        return vlan_names_at(_VLANS, self.before)
+        return vlan_names_at(VLANS_FIELD, self.before)
 
     def vlans(self) -> dict[int, VlanName] | None:
         """Each VLAN's name and segment by ID after the run; None if left as stored."""
         if self.device_settings_held:
             return None
-        return vlan_names_at(_VLANS, self.after)
+        return vlan_names_at(VLANS_FIELD, self.after)
 
     def _written_mode(self, family: str, port: str) -> Json:
         """The mode the run's settings give *port*, or None without the port."""

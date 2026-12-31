@@ -22,6 +22,7 @@ from pyvelo.manage.model.edge_overrides import (
 from pyvelo.manage.model.edge_vlans import LocalVlan
 from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
 from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
     PerEdge,
     Shared,
     names_by_id,
@@ -48,7 +49,7 @@ def unsupported(documents: Documents) -> Iterator[Problem]:
             if length not in SUPPORTED_VLAN_PREFIXES:
                 yield Problem(
                     file,
-                    render_path(("vlans", str(vlan_id), "addressing", field)),
+                    render_path((*VLANS_FIELD, str(vlan_id), "addressing", field)),
                     f"{vlan_label(vlan_id, vlan.name)}: a /{length} prefix is not"
                     " supported yet",
                 )

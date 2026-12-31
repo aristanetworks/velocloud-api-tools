@@ -22,7 +22,6 @@ from pyvelo.manage.model.edge_overrides import (
     LOCAL_VLANS,
     OWN_PORTS,
     PORT_OVERRIDES,
-    VLAN_ADDRESSES,
     Lag,
     PortOverride,
     effective_routed,
@@ -45,6 +44,7 @@ from pyvelo.manage.model.profile import (
     vlans_carried,
 )
 from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
     DhcpServer,
     name_key,
     names_by_id,
@@ -130,7 +130,7 @@ def _vlan_problems(
         if vlan_id in edge.vlan_overrides:
             continue
         own = edge.vlans.get(vlan_id)
-        at = (*VLAN_ADDRESSES, str(vlan_id))
+        at = (*VLANS_FIELD, str(vlan_id))
         label = vlan_label(vlan_id, vlan.name)
         mode = vlan.addressing.mode
         if mode == "per_edge" and own is None:
@@ -402,7 +402,11 @@ def _segments_used(
         for segment in profile.segments:
             yield segment, file, render_path(("segments", segment))
         for vlan_id, vlan in profile.vlans.items():
-            yield vlan.segment, file, render_path(("vlans", str(vlan_id), "segment"))
+            yield (
+                vlan.segment,
+                file,
+                render_path((*VLANS_FIELD, str(vlan_id), "segment")),
+            )
         for model, section in profile.models.items():
             path = ("models", model, "interfaces")
             for segment, at in _routed_segments(path, section.interfaces):

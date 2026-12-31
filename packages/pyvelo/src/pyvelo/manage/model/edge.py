@@ -28,7 +28,6 @@ from pyvelo.manage.model.edge_overrides import (
     LOCAL_VLANS,
     OWN_PORTS,
     PORT_OVERRIDES,
-    VLAN_ADDRESSES,
     VLAN_OVERRIDES,
     EdgeInterface,
     EdgeOverrides,
@@ -42,7 +41,7 @@ from pyvelo.manage.model.edge_overrides import (
 )
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.manage.model.high_availability import NO_PAIR, HighAvailability
-from pyvelo.manage.model.vlan import same_name_problems
+from pyvelo.manage.model.vlan import VLANS_FIELD, same_name_problems
 from pyvelo.manage.model.wan_link import WanLink, wan_link_problems
 from pyvelo.manage.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
 
@@ -152,7 +151,7 @@ class Edge(UserModel):
     licence: str | None = None
     """The Edge's licence, by name; a new Edge without one gets the target's, if any."""
     vlans: Annotated[
-        dict[VlanId, EdgeVlan], KeysOf("profile", ("vlans",), cascade=True)
+        dict[VlanId, EdgeVlan], KeysOf("profile", VLANS_FIELD, cascade=True)
     ] = Field(default_factory=dict[VlanId, EdgeVlan])
     """Addresses for the profile's per_edge VLANs, by VLAN ID."""
     local_vlans: dict[VlanId, LocalVlan] = Field(
@@ -207,7 +206,7 @@ class Edge(UserModel):
     def vlan_maps(self) -> tuple[VlanMap, ...]:
         """The Edge's addresses, overrides and local VLANs, each map with its path."""
         return (
-            VlanMap(VLAN_ADDRESSES, self.vlans),
+            VlanMap(VLANS_FIELD, self.vlans),
             VlanMap(VLAN_OVERRIDES, self.vlan_overrides),
             VlanMap(LOCAL_VLANS, self.local_vlans),
         )
@@ -256,7 +255,7 @@ class Edge(UserModel):
 
     def _vlan_problems(self) -> list[FieldProblem]:
         advice = "in vlans to inherit the profile's VLAN or here to take it over"
-        inherited = _Place(VLAN_ADDRESSES, [*map(str, self.vlans)])
+        inherited = _Place(VLANS_FIELD, [*map(str, self.vlans)])
         overridden = [*map(str, self.vlan_overrides)]
         taken = _Place(VLAN_OVERRIDES, overridden, advice, noun="VLAN ")
         return [

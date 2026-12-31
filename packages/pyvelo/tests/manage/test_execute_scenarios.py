@@ -178,7 +178,7 @@ async def test_a_vlan_id_change_is_refused_while_an_edge_address_is_drifted_in_t
     assert report.refused == (
         "refused: Edge ut1-spoke-1 vlans.10.address: last applied, files and VCO all"
         " differ; put VLAN 10 back in the files, settle it with adopt or rollback, then"
-        " change the ID"
+        " remove it or change its ID"
     )
     assert len(writes(fake)) == sent
     assert edge_addresses(fake, configuration)[10] == "10.1.10.5"
