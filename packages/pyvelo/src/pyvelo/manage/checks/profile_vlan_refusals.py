@@ -15,7 +15,7 @@ from pyvelo.core.json import Json, whole
 from pyvelo.manage.bindings.helpers import as_list, module_data, segment_ids
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.bindings.vlans_get import override_networks, row_name, vlan_id_of
-from pyvelo.manage.checks.after_run import AfterRun, vlan_names_at
+from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import FieldPath, entry_of, render_path
 from pyvelo.manage.local_vlan_waits import by_name, local_vlans_waiting
@@ -29,6 +29,7 @@ from pyvelo.manage.model.vlan import (
     name_key,
     same_vlan,
     vlan_label,
+    vlan_names_at,
 )
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, vco_name

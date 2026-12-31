@@ -14,6 +14,7 @@ from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
 from pyvelo.manage.checks.hubs_in_use import HubInUse, LostHub, hubs_in_use
+from pyvelo.manage.checks.ports_between_writes import check_ports_between_writes
 from pyvelo.manage.checks.profile_refusals import lost_hubs
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.checks.run_checks import check_run
@@ -114,10 +115,18 @@ def unix_ms() -> str:
     return str(time.time_ns() // 1_000_000)
 
 
-def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedule:
+def _unblocked(
+    scheduled: Schedule,
+    blocked: Collection[ResourceKey],
+    documents: Documents,
+    seen: Seen,
+) -> Schedule:
+    """*scheduled* without the *blocked* resources, once no port is moved away."""
+    steps = tuple(s for s in scheduled.steps if s.resource not in blocked)
+    check_ports_between_writes(steps, documents, seen)
     return replace(
         scheduled,
-        steps=tuple(s for s in scheduled.steps if s.resource not in blocked),
+        steps=steps,
         held=tuple(h for h in scheduled.held if h.resource not in blocked),
     )
 
@@ -434,6 +443,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
                 takes_roles=takes_roles,
             ),
             found.keys(Life.GUARDED, Life.WAITING),
+            desired,
+            seen,
         )
         in_use = await hubs_in_use(
             client,

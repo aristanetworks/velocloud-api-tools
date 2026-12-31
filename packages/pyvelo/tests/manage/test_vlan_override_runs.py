@@ -57,6 +57,7 @@ from vlan_override_helpers import (
     append,
     edge_device_settings,
     in_the_vco,
+    own_port,
     spoke_2_lan,
     spoke_2_networks,
     spoke_2_vlan,
@@ -809,10 +810,6 @@ async def test_a_vlan_gets_another_id_once_the_edges_own_port_is_off_it(
     assert spoke_2_port_vlans(fake, state) == [21]
 
 
-def own_port(port: str) -> str:
-    return f"overrides:\n  interfaces:\n    GE1: {port}\n"
-
-
 ON_GUEST: Final = own_port("{mode: access, vlan: 20}")
 GUEST_UNTAGGED: Final = "{mode: trunk, vlans: [10, 20], untagged: 20}"
 CORP_OVERRIDE: Final = (
@@ -834,6 +831,7 @@ async def with_disabled_port(
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
     edit(folder, SPOKE_FILE, "{mode: access, vlan: 10}", on_profile)
+    assert (await run(fake, load(folder), state)).ok
     edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
     docs = stated(folder, add=own_port("{mode: disabled}"))
     assert (await run(fake, docs, state)).ok

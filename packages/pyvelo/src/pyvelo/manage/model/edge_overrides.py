@@ -1,12 +1,12 @@
 """An Edge's own port values, and the ports and VLANs it takes over."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Annotated, Final, Self
 
 from pydantic import Field, model_validator
 
-from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.flatten import FieldPath, entry_of
 from pyvelo.manage.model.common import (
     FieldProblem,
     SortedSet,
@@ -168,6 +168,15 @@ def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[int, VlanOverri
 def members_at(lag: str) -> FieldPath:
     """Where the members of LAG *lag* lie."""
     return (*LAGS, lag, "members")
+
+
+def members_in(paths: Iterable[FieldPath]) -> dict[str, FieldPath]:
+    """The ports that *paths* state as members of a LAG, each with its path."""
+    return {
+        path[-1]: path
+        for path in paths
+        if (lag := entry_of(path, LAGS)) and path[:-1] == members_at(lag)
+    }
 
 
 def effective_routed(

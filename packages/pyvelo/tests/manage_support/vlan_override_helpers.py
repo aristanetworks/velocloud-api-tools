@@ -96,3 +96,7 @@ def ui_add_edge_only(
     last = json.loads(_UI_ROWS.read_text().splitlines()[-1])
     row = next(row for row in last["edge"] if row["name"] == "edgeonly")
     spoke_2_networks(fake, state).append(row | {"name": name, "vlanId": vlan_id})
+
+
+def own_port(port: str) -> str:
+    return f"overrides:\n  interfaces:\n    GE1: {port}\n"

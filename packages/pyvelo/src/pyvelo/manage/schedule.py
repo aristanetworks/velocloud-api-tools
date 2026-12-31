@@ -16,6 +16,7 @@ from pyvelo.manage.compliance import (
     completing_steps,
     stateless_decisions,
 )
+from pyvelo.manage.edges_first import edges_first
 from pyvelo.manage.flatten import FieldPath, entry_of, render_path
 from pyvelo.manage.freed_vlans import freed_first
 from pyvelo.manage.load import Documents
@@ -269,13 +270,15 @@ def schedule(
             found[key] = _without_role_calls(found[key])
     rewritten = add_rewrites(found, comparisons, wanted, observed)
     found = freed_first(found, inputs, observed)
+    found = edges_first(found, wanted, observed)
     for key, own in found.items():
         seen = observed.get(key)
         if key.kind == "Profile" and seen is not None:
             found[key] = in_valid_order(key, own, seen)
     _refuse_steps(found)
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
-    ordered = (*_build(found, created, wanted), *_remove(found, observed))
+    first = [s for k in sorted(found, key=resource_order) for s in found[k].first]
+    ordered = (*first, *_build(found, created, wanted), *_remove(found, observed))
     reported = check_steps(ordered, inputs, observed, foreign or {})
     held = [h for k in sorted(found, key=resource_order) for h in found[k].held]
     return Schedule(ordered, (*held, *rewritten), reported)

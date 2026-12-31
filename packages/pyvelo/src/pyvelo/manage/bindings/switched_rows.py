@@ -1,16 +1,17 @@
 """An edge's switched rows that take over a profile port, and the ports of its VLANs.
 
 Take-over row: the profile's switched row for the port, `override: true`, with the
-    override's mode, VLAN IDs and untagged VLAN; a disabled override keeps the
-    profile's VLANs and sets `disabled: true`. Only take-over rows are stored, and
-    the VCO lays each over the profile's row of its name whatever its `override`.
+    override's mode, VLAN IDs and untagged VLAN; a disabled override sets
+    `disabled: true` and keeps the VLANs that the profile's row had when it was made.
+    Only take-over rows are stored, and the VCO lays each over the profile's row of
+    its name whatever its `override`.
 Effective ports: the edge's switched rows, then the profile's rows it does not
     take over as switched or routed, or join to a LAG; a VLAN row lists the enabled
     ones that carry its VLAN ID.
 """
 
 from collections.abc import Mapping, Sequence
-from typing import Literal
+from typing import Final, Literal
 
 from pyvelo.core.json import Json, copy_json, dig, is_dict
 from pyvelo.manage.bindings.base import Read, Unrepresentable
@@ -46,6 +47,9 @@ from pyvelo.manage.model.common import lag_ports
 from pyvelo.manage.model.edge_overrides import Lag, PortOverride, SwitchedOverride
 from pyvelo.manage.model.profile import Disabled, Routed
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
+
+_VLAN_KEYS: Final = ("portMode", "vlanIds", "untaggedVlan")
+"""What a disabled port keeps from before, whatever the profile's row then gets."""
 
 
 def _profile_switched_rows(wire: EdgeWire, family: str) -> list[dict[str, Json]]:
@@ -129,6 +133,12 @@ def port_vlan_names(wire: EdgeWire) -> dict[int, str]:
     return found
 
 
+def _is_disabled_override(row: Mapping[str, Json] | None) -> bool:
+    return (
+        row is not None and row.get("override") is True and row.get("disabled") is True
+    )
+
+
 def put_switched_override(
     wire: EdgeWire,
     module: dict[str, Json],
@@ -140,6 +150,9 @@ def put_switched_override(
     made = profile_switched_row(wire, family, port)
     if made is None:
         raise PutError(f"the profile has no switched row for port {port}")
+    stored = named_row(edge_switched_rows(as_object(module.get("data"))), port)
+    if isinstance(mode, Disabled) and _is_disabled_override(stored):
+        return
     row = switched_override_row(made, mode)
 
     _ = given_back_routed(module, port)
@@ -213,7 +226,8 @@ def read_switched_override(
     if isinstance(mode, Unrepresentable):
         return mode
     expected = switched_override_row(made, mode)
-    return override_change(label, row, expected, ()) or mode
+    hidden = _VLAN_KEYS if isinstance(mode, Disabled) else ()
+    return override_change(label, row, expected, (), ignored=hidden) or mode
 
 
 def names_taken_over(data: dict[str, Json]) -> frozenset[str]:
