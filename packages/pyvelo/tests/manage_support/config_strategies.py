@@ -1,6 +1,6 @@
 import functools
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -83,7 +83,7 @@ from pyvelo.wire.dhcp_options import (
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 from pyvelo.wire.routed_rows import WanOverlay
 
-VLAN_NAMES = ("a.b", "x y", "Voice & Data: [1]")
+VLAN_NAMES = ("a.b", "x y", "Voice & Data: [1]", "100")
 RULE_NAMES = ("r1", "r.2", " #r 3 ", "r/4 (é): '&'")
 GROUP_NAMES = ("g1", "g.2", "g 3")
 SERVICE_GROUP_NAMES = ("s1", "s.2")
@@ -519,15 +519,23 @@ def _vlan_ids(count: int) -> st.SearchStrategy[list[int]]:
     return st.lists(VLAN_IDS, min_size=count, max_size=count, unique=True)
 
 
+def _vlan_names(
+    ids: Collection[int], taken: Mapping[int, Vlan]
+) -> st.SearchStrategy[list[str]]:
+    digits = map(str, (*ids, *taken))
+    used = {vlan.name for vlan in taken.values()}
+    free = [n for n in dict.fromkeys((*VLAN_NAMES, *digits)) if n not in used]
+    return st.lists(
+        st.sampled_from(free), min_size=len(ids), max_size=len(ids), unique=True
+    )
+
+
 @st.composite
 def vlans(
-    draw: st.DrawFn,
-    *,
-    vlan_names: Sequence[str] = VLAN_NAMES,
-    segments: Sequence[str] = (GLOBAL_SEGMENT,),
+    draw: st.DrawFn, *, segments: Sequence[str] = (GLOBAL_SEGMENT,)
 ) -> dict[int, Vlan]:
-    names = draw(_subsets(tuple(vlan_names), max_size=3))
-    ids = draw(_vlan_ids(len(names)))
+    ids = draw(st.integers(0, 3).flatmap(_vlan_ids))
+    names = draw(_vlan_names(ids, {}))
     segment = _one_of(tuple(segments))
     found: dict[int, Vlan] = {}
     for name, vlan_id in zip(names, ids, strict=True):
@@ -914,17 +922,10 @@ def local_vlans(
     *,
     taken: Mapping[int, Vlan],
 ) -> dict[int, LocalVlan]:
-    taken_names = {vlan.name for vlan in taken.values()}
-    free = tuple(n for n in VLAN_NAMES if n not in taken_names)
-    names = draw(_subsets(free, max_size=2))
     ids = draw(
-        st.lists(
-            VLAN_IDS.filter(lambda i: i not in taken),
-            min_size=len(names),
-            max_size=len(names),
-            unique=True,
-        )
+        st.lists(VLAN_IDS.filter(lambda i: i not in taken), max_size=2, unique=True)
     )
+    names = draw(_vlan_names(ids, taken))
     return {
         vlan_id: LocalVlan.model_validate(
             {**dict(draw(vlan_override(segments))), "name": name}
