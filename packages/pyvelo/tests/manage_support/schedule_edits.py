@@ -123,3 +123,11 @@ def renumber(folder: Path, *, corp: int, guest: int) -> None:
         text = (folder / file).read_text()
         text = re.sub(r"(?<![\w./])(10|20)(?![\w./])", lambda m: ids[m[0]], text)
         _ = (folder / file).write_text(text)
+
+
+def trade_vlans(folder: Path, one: int, two: int, *files: str) -> None:
+    ids = {str(one): str(two), str(two): str(one)}
+    for file in files:
+        text = (folder / file).read_text()
+        text = re.sub(r"(?m)^  (\d+):", lambda m: f"  {ids.get(m[1], m[1])}:", text)
+        _ = (folder / file).write_text(text)

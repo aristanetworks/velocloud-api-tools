@@ -8,18 +8,19 @@ two of the edge's networks overlap.
 
 from collections.abc import Iterator, Mapping
 from ipaddress import IPv4Interface, IPv4Network
-from typing import NamedTuple
+from typing import NamedTuple, Self
 
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.bindings.vlan_override_rows import fixed_ips
 from pyvelo.manage.bindings.vlans_get import networks, vlan_id_of
+from pyvelo.manage.checks.after_run import vlan_names_at
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import Leaves, entry_of, render_path
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_OVERRIDES
-from pyvelo.manage.model.vlan import VLANS_FIELD
+from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_MAPS
+from pyvelo.manage.model.vlan import VLANS_FIELD, VlanName, vlan_label
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in
 from pyvelo.manage.snapshot import vco_name
@@ -28,49 +29,63 @@ from pyvelo.manage.snapshot import vco_name
 class _Vlan(NamedTuple):
     """A profile VLAN as its settings state it."""
 
+    vlan_id: int
     name: str
-    segment: Json
+    segment: str
     shared: IPv4Network | None
     """The network every edge has on it; None for a VLAN addressed per edge."""
     serves: bool
     """Whether its DHCP server is on, without which no file shows its fixed IPs."""
 
+    @property
+    def label(self) -> str:
+        """The VLAN as a message names it."""
+        return vlan_label(self.vlan_id, self.name)
 
-def _vlans(profile: Leaves) -> dict[Json, _Vlan]:
+    def is_renamed_at_most(self, before: Self | None) -> bool:
+        """Whether *before* is this VLAN, apart from its name."""
+        return before is not None and self == before._replace(name=self.name)
+
+
+def _vlans(profile: Leaves) -> dict[int, _Vlan]:
     """The VLANs of *profile* by VLAN ID."""
-    found: dict[Json, _Vlan] = {}
-    for path, vlan_id in profile.items():
-        match path:
-            case ("vlans", name, "vlan_id"):
-                at = path[:-1]
-                address = as_object(profile.get((*at, "addressing"))).get("address")
-                shared = IPv4Interface(address) if isinstance(address, str) else None
-                dhcp = as_object(profile.get((*at, "dhcp")))
-                found[vlan_id] = _Vlan(
-                    name,
-                    profile.get((*at, "segment")),
-                    None if shared is None else shared.network,
-                    dhcp.get("mode") == "server",
-                )
-            case _:
-                pass
+    found: dict[int, _Vlan] = {}
+    for vlan_id, (name, segment) in vlan_names_at(VLANS_FIELD, profile).items():
+        at = (*VLANS_FIELD, str(vlan_id))
+        address = as_object(profile.get((*at, "addressing"))).get("address")
+        shared = IPv4Interface(address).network if isinstance(address, str) else None
+        serves = as_object(profile.get((*at, "dhcp"))).get("mode") == "server"
+        found[vlan_id] = _Vlan(vlan_id, name, segment, shared, serves)
     return found
 
 
-def _networks(
-    edge: Leaves, vlans: Mapping[Json, _Vlan]
-) -> Iterator[tuple[str, Json, IPv4Network]]:
-    """Each VLAN of *edge* with its segment and network, from its profile's *vlans*."""
-    segments = {vlan.name: vlan.segment for vlan in vlans.values()}
+class _Network(NamedTuple):
+    """The network of a VLAN on an edge."""
+
+    vlan_id: int
+    name: str | None
+    segment: Json
+    network: IPv4Network
+
+
+def _networks(edge: Leaves, vlans: Mapping[int, _Vlan]) -> Iterator[_Network]:
+    """The network of each VLAN of *edge*, from its profile's *vlans*."""
+    named = {v.vlan_id: VlanName(v.name, v.segment) for v in vlans.values()}
+    named |= vlan_names_at(LOCAL_VLANS, edge)
     for path, address in edge.items():
-        for at in (VLANS_FIELD, VLAN_OVERRIDES, LOCAL_VLANS):
-            name = entry_of(path, at)
-            if name is not None and path == (*at, name, "address"):
-                segment = edge.get((*at, name, "segment"), segments.get(name))
-                yield name, segment, IPv4Interface(str(address)).network
+        for at in VLAN_MAPS:
+            entry = entry_of(path, at)
+            if entry is not None and path == (*at, entry, "address"):
+                name, segment = named.get(int(entry), (None, None))
+                yield _Network(
+                    int(entry),
+                    name,
+                    edge.get((*at, entry, "segment"), segment),
+                    IPv4Interface(str(address)).network,
+                )
     for vlan in vlans.values():
         if vlan.shared is not None:
-            yield vlan.name, vlan.segment, vlan.shared
+            yield _Network(vlan.vlan_id, vlan.name, vlan.segment, vlan.shared)
 
 
 def _fixed_ip_reason(
@@ -92,41 +107,42 @@ def _fixed_ip_reason(
 
 
 def _edge_reasons(
-    run: ProposedRun, edge: ResourceKey, now: Mapping[Json, _Vlan], was: Leaves
+    run: ProposedRun, edge: ResourceKey, now: Mapping[int, _Vlan], was: Leaves
 ) -> Iterator[tuple[_Vlan, str]]:
     """Each VLAN of *now* that *edge* keeps from being shared, and what it has."""
     before = _vlans(was)
-    changed = {i: vlan for i, vlan in now.items() if vlan != before.get(i)}
-    names = {vlan.name for vlan in before.values()}
+    changed = {
+        vlan_id: vlan
+        for vlan_id, vlan in now.items()
+        if not vlan.is_renamed_at_most(before.get(vlan_id))
+    }
     for row in networks(run.snapshot.edges[edge.name]):
-        vlan_id = vlan_id_of(row)
+        if (vlan_id := vlan_id_of(row)) is None:
+            continue
         vlan, old = changed.get(vlan_id), before.get(vlan_id)
         if vlan is None or vlan.shared is None or old is None:
             continue
-        if row.get("override") is not True:
-            if (why := _fixed_ip_reason(row, old, vlan, vlan.shared)) is not None:
-                yield vlan, why
-        # The check of VLAN IDs refuses a take-over whose ID passes to another VLAN.
-        elif vlan.name == old.name or vlan.name not in names:
+        if row.get("override") is True:
             yield vlan, "takes it over; give it back on the edge in a run before"
+        elif (why := _fixed_ip_reason(row, old, vlan, vlan.shared)) is not None:
+            yield vlan, why
     own = [*_networks(run.after.settings(edge).leaves, now)]
     for vlan in changed.values():
-        for name, segment, network in own:
+        for other in own:
             if (
                 vlan.shared is not None
-                and (name, segment) != (vlan.name, vlan.segment)
-                and segment == vlan.segment
-                and network.overlaps(vlan.shared)
+                and other.vlan_id != vlan.vlan_id
+                and other.segment == vlan.segment
+                and other.network.overlaps(vlan.shared)
             ):
-                yield (
-                    vlan,
-                    f"has VLAN {name} in {network}; use networks that do not overlap",
-                )
+                label = vlan_label(other.vlan_id, other.name)
+                where = f"has {label} in {other.network}"
+                yield vlan, f"{where}; use networks that do not overlap"
 
 
 def shared_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
     """Each VLAN the run would share that a managed edge keeps from being shared."""
-    vlans: dict[str, dict[Json, _Vlan]] = {}
+    vlans: dict[str, dict[int, _Vlan]] = {}
     for name, edge in run.documents.edges.items():
         key, wire = ResourceKey("Edge", name), run.snapshot.edges.get(name)
         if wire is None or wire.profile is None:
@@ -141,7 +157,7 @@ def shared_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
         for vlan, why in _edge_reasons(run, key, vlans[profile], was):
             yield Problem(
                 run.documents.files.get(ResourceKey("Profile", profile)),
-                render_path(("vlans", vlan.name, "addressing")),
-                f"VLAN {vlan.name} cannot be shared in {vlan.shared} while edge"
+                render_path((*VLANS_FIELD, str(vlan.vlan_id), "addressing")),
+                f"{vlan.label} cannot be shared in {vlan.shared} while edge"
                 f" {name} {why}",
             )

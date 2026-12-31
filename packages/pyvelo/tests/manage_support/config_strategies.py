@@ -794,7 +794,7 @@ MAYBE_BGP: Final = st.none() | bgp()
 EDGE_NAME: Final = _one_of(EDGE_NAMES)
 
 
-def _apart(own: Mapping[str, EdgeVlan], shared: Sequence[IPv4Network]) -> bool:
+def _apart(own: Mapping[int, EdgeVlan], shared: Sequence[IPv4Network]) -> bool:
     networks = [vlan.address.network for vlan in own.values()]
     pairs = (*itertools.combinations(networks, 2), *itertools.product(networks, shared))
     return not any(one.overlaps(two) for one, two in pairs)

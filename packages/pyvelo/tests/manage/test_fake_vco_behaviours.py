@@ -483,7 +483,8 @@ def test_an_edge_write_with_an_address_that_does_not_fit_is_refused_as_the_vco_d
 def with_cams(name: str, segment_id: int) -> Callable[[Row], None]:
     def change(data: Row) -> None:
         edge_only_50(data)
-        vlans(data)[50] |= {"name": name, "segmentId": segment_id}
+        own = {"name": name, "segmentId": segment_id, "cidrIp": "10.2.50.1"}
+        vlans(data)[50] |= own
 
     return change
 

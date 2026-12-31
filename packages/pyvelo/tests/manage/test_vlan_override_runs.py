@@ -1,4 +1,3 @@
-import re
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -36,6 +35,7 @@ from schedule_edits import (
     remove_guest_addresses,
     remove_guest_vlan,
     renumber,
+    trade_vlans,
 )
 from schedule_helpers import (
     SPOKE,
@@ -50,8 +50,11 @@ from vlan_override_helpers import (
     GUEST,
     GUEST_OVERRIDE,
     SPOKE_2_FILE,
+    add_beside_voice,
+    add_branch_segment,
     append,
     edge_device_settings,
+    in_the_vco,
     spoke_2_lan,
     spoke_2_networks,
     spoke_2_vlan,
@@ -233,27 +236,8 @@ async def test_a_name_that_a_local_vlan_already_shares_does_not_refuse_another_c
     assert guest["dhcp"]["leaseTimeSeconds"] == 43200
 
 
-def in_the_vco(fake: FakeVco, state: Path, change: Callable[[list[Row]], None]) -> None:
-    for networks in (
-        spoke_networks(fake),
-        *(
-            edge_device_settings(fake, state, edge)["lan"]["networks"]
-            for edge in (SPOKE_1, SPOKE_2)
-        ),
-    ):
-        change(networks)
-
-
 def rename_guest_to_cams(networks: list[Row]) -> None:
     row_named(networks, "guest")["name"] = "cams"
-
-
-def add_beside_voice(vlan_id: int, name: str) -> Callable[[list[Row]], None]:
-    def add(networks: list[Row]) -> None:
-        own = {"vlanId": vlan_id, "name": name, "cidrIp": "172.16.77.1"}
-        networks.append(deepcopy(row_named(networks, "voice")) | own)
-
-    return add
 
 
 def name_in_the_vco(vlan_id: int, file: str = "ut1-spoke-2") -> str:
@@ -378,10 +362,7 @@ async def test_a_profile_vlan_gets_the_name_of_a_local_vlan_in_another_segment(
     fake, state = await u1_applied(tmp_path)
     ui_add_edge_only(fake, state, name="cams", vlan_id=40)
     spoke_2_vlan(fake, state, 40)["segmentId"] = 1
-    for data in (spoke_settings(fake)["data"], edge_device_settings(fake, state)):
-        named = data["segments"][0]["segment"]
-        branch = named | {"segmentId": 1, "name": "Branch", "type": "REGULAR"}
-        data["segments"].append({"segment": branch})
+    add_branch_segment(fake, state)
     folder = copy_hub_and_spokes(tmp_path)
     name_profile_vlan(folder, vlan_id, "cams")
     assert (await run(fake, load(folder), state)).refused is None
@@ -687,13 +668,6 @@ async def test_a_removed_vlan_taken_over_and_on_an_own_port_is_one_problem(
     assert "GE1" not in refused
 
 
-def trade_corp_and_guest(folder: Path) -> None:
-    text = (folder / SPOKE_FILE).read_text()
-    swapped = {"  10:\n": "  20:\n", "  20:\n": "  10:\n"}
-    text = re.sub(r"(?m)^  [12]0:\n", lambda match: swapped[match[0]], text)
-    _ = (folder / SPOKE_FILE).write_text(text)
-
-
 @pytest.mark.parametrize("use", ["take-over", "own port", "untagged", "disabled port"])
 async def test_two_vlans_trade_names_and_settings_under_an_edge_that_uses_one(
     tmp_path: Path, use: str
@@ -714,7 +688,7 @@ async def test_two_vlans_trade_names_and_settings_under_an_edge_that_uses_one(
             fake, state, folder = await with_disabled_port(tmp_path, GUEST_UNTAGGED)
     before = deepcopy(spoke_vlans(fake, state, SPOKE_2))
     ports = deepcopy(spoke_2_lan(fake, state).get("interfaces"))
-    trade_corp_and_guest(folder)
+    trade_vlans(folder, 10, 20, SPOKE_FILE)
     since = len(fake.calls)
     assert (await run(fake, load(folder), state)).ok
     assert sent_modules(fake, since) == [spoke_settings(fake)["id"]]
@@ -769,7 +743,7 @@ async def test_an_edges_own_port_changes_as_two_vlans_trade_names_and_settings(
     tmp_path: Path, before: str, now: str
 ) -> None:
     fake, state, folder = await with_own_port(tmp_path, own_port(before))
-    trade_corp_and_guest(folder)
+    trade_vlans(folder, 10, 20, SPOKE_FILE)
     edit(folder, SPOKE_2_FILE, own_port(before), own_port(now))
     assert (await run(fake, load(folder), state)).ok
     assert await converged(fake, load(folder), state)
