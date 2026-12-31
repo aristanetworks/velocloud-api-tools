@@ -199,19 +199,45 @@ def test_items_of_a_list_under_a_number_key_are_added_and_ordered(
 
 
 @_as_number_or_text
-@pytest.mark.parametrize(
-    ("path", "value"),
-    [(("segments", "200"), {"vpn": {}}), (("segments", "200", "vpn"), {})],
-    ids=["whole", "with its parent"],
-)
-def test_a_new_entry_named_by_digits_is_written_in_quotes_after_a_number_key(
-    tmp_path: Path, text: str, path: FieldPath, value: Json
+def test_a_new_entry_named_by_digits_is_written_last_and_in_quotes(
+    tmp_path: Path, text: str
 ) -> None:
-    edited = _checked(tmp_path, text, {path: value})
+    after = "  # after 100\n# after segments\n"
+    edited = _checked(tmp_path, text, {("segments", "200"): {"vpn": {}}})
+    assert edited == text.replace(after, f"  '200':\n    vpn: {{}}\n{after}")
+
+
+@_as_number_or_text
+def test_a_new_parent_named_by_digits_is_written_in_quotes(
+    tmp_path: Path, text: str
+) -> None:
+    edited = _checked(tmp_path, text, {("segments", "200", "vpn"): {}})
     new = ["  '200':", "    vpn: {}"]
     lines = edited.splitlines()
     assert [line for line in lines if line in new] == new
     assert [line for line in lines if line not in new] == text.splitlines()
+
+
+@pytest.mark.parametrize("keys", [("1_000", "1000"), ("0b11", "3")])
+def test_two_keys_that_ruamel_reads_as_one_number_are_refused(
+    tmp_path: Path, keys: tuple[str, str]
+) -> None:
+    entries = "".join(f"  {key}: {{}}\n" for key in keys)
+    text = f"kind: Profile\nname: p\nsegments:\n{entries}"
+    with pytest.raises(WriteRefused) as caught:
+        _checked(tmp_path, text, {("version",): 1})
+    assert caught.value.reason == (
+        "ruamel.yaml cannot read the file at line 5; if a key there looks like a"
+        " number, such as 1_000, put it in quotes"
+    )
+
+
+def test_a_key_that_is_the_text_itself_comes_before_one_ruamel_reads_as_it(
+    tmp_path: Path,
+) -> None:
+    text = "kind: Profile\nname: p\nsegments:\n  1_000: {}\n  '1000': {}\n"
+    edited = _checked(tmp_path, text, {("segments", "1000"): {"vpn": {}}})
+    assert edited == text.replace("'1000': {}", "'1000':\n    vpn: {}")
 
 
 @_as_number_or_text

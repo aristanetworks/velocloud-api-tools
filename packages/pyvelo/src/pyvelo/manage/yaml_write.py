@@ -13,6 +13,7 @@ from typing import NamedTuple, final, override
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.emitter import RoundTripEmitter
+from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
 from pyvelo.core.json import Json, Value, is_dict
 from pyvelo.manage.flatten import FieldPath, flatten, render_path
@@ -89,6 +90,16 @@ def _root(yaml: YAML, text: str) -> dict[Key, object]:
     return root
 
 
+def _unreadable(error: YAMLError) -> str:
+    """Why ruamel.yaml refused a file that the strict loader reads."""
+    mark = error.problem_mark if isinstance(error, MarkedYAMLError) else None
+    where = "" if mark is None else f" at line {mark.line + 1}"
+    return (
+        f"ruamel.yaml cannot read the file{where}; if a key there looks like a"
+        " number, such as 1_000, put it in quotes"
+    )
+
+
 def _dumped(yaml: YAML, root: dict[Key, object]) -> str:
     stream = StringIO()
     yaml.dump(root, stream)
@@ -124,7 +135,10 @@ def checked_text(
     paths = tuple(edits)
     before = flatten(_validated(file, model, as_written, (), "as written")).leaves
     yaml = _yaml()
-    root = _root(yaml, text)
+    try:
+        root = _root(yaml, text)
+    except YAMLError as error:
+        raise WriteRefused(file, paths, _unreadable(error)) from error
     if _comment_lines(_dumped(yaml, root)) != _comment_lines(text):
         raise WriteRefused(file, paths, _DROPS)
     try:

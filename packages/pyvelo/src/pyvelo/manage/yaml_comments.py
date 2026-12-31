@@ -49,6 +49,8 @@ def set_style(value: object, *, flow: bool) -> None:
 
 def stored_key(mapping: Mapping[Key, object], text: str) -> Key | None:
     """The key of *mapping* that a file reads as *text*, if it has one."""
+    if text in mapping:
+        return text
     return next((key for key in mapping if str(key) == text), None)
 
 

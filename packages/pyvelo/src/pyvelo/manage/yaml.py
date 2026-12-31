@@ -34,7 +34,8 @@ class _Loader(yaml.SafeLoader):
             if not isinstance(key, Hashable):
                 raise _refused("found an unhashable key", key_node)
             if key in seen:
-                raise _refused(f"duplicate key {key}", key_node)
+                named = f"key {key}" if key_node.value else "empty key"
+                raise _refused(f"duplicate {named}", key_node)
             seen.add(key)
         return super().construct_mapping(node, deep=deep)
 
@@ -56,8 +57,9 @@ class _TextKeyLoader(_Loader):
         text = str(node.value)
         number = _int(self, node) if node.tag == _INT_TAG else None
         if number is None or number < 0:
+            named = f"the key {text}" if text else "an empty key"
             raise _refused(
-                f"the key {text} is not text; put it in quotes if it is a name", node
+                f"{named} is not text; put it in quotes if it is a name", node
             )
         if text != str(number):
             raise _refused(

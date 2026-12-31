@@ -63,6 +63,23 @@ def test_a_key_that_is_no_plain_number_or_text_is_refused(
         load_yaml(f"{key}: a\n", PurePosixPath("f.yaml"), text_keys=True)
 
 
+def test_an_empty_key_is_refused_as_empty() -> None:
+    with pytest.raises(DocumentError) as refused:
+        load_yaml("?\n: a\n", FILE, text_keys=True)
+    assert str(refused.value) == f"a.yaml:line 1: an empty key {NOT_TEXT}"
+
+
+@pytest.mark.parametrize(
+    ("text", "text_keys"), [("'': a\n'': b\n", True), ("?\n: a\n?\n: b\n", False)]
+)
+def test_an_empty_key_given_twice_is_refused_as_empty(
+    text: str, *, text_keys: bool
+) -> None:
+    with pytest.raises(DocumentError) as refused:
+        load_yaml(text, FILE, text_keys=text_keys)
+    assert str(refused.value).endswith(": duplicate empty key")
+
+
 def test_number_keys_at_every_depth_are_read_as_text() -> None:
     read = load_yaml("a: {0: [{20: 30}]}\n", FILE, text_keys=True)
     assert read == {"a": {"0": [{"20": 30}]}}
