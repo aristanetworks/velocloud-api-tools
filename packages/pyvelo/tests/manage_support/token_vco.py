@@ -35,10 +35,11 @@ from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from lab_vco import VERSION_READ
 from manage_testing import RpcError, make_error_response, make_jsonrpc_response
-from pyvelo.client import VcoClient
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.json import Json, dig, is_dict
 from pyvelo.manage.needed_rights import EVERY_RIGHT
 from pyvelo.manage.rights import Action, Right, lacking
+from pyvelo.manage.tokens.runs.choice import client_for
 from tls_support import LostAnswerError
 
 type LevelName = Literal["operator", "msp", "enterprise"]
@@ -341,8 +342,10 @@ class TokenVco:
         self.tokens[token.id_] = token
         return token
 
-    def client(self, token: Token, enterprise_id: int | None = None) -> VcoClient:
-        return client_of(self, token.value, enterprise_id=enterprise_id)
+    def client(
+        self, token: Token, enterprise_id: int | None = None
+    ) -> VcoClientProtocol:
+        return client_for(client_of(self, token.value), enterprise_id)
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         with self._one_at_a_time:

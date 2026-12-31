@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 from collections.abc import Callable
 from datetime import timedelta
@@ -10,7 +11,7 @@ from fake_vco_groups import INSERT_GROUP
 from pydantic import SecretStr
 from pyvelo.manage.model import Target
 from pyvelo.manage.rights import Right
-from pyvelo.manage.tokens import access
+from pyvelo.manage.tokens import Access, access
 from saved_token_runs import (
     CREATE_GROUP,
     CUSTOMER,
@@ -230,6 +231,32 @@ def test_what_a_run_gets_has_the_certificate_and_hides_the_token(
         assert chosen.certificate == certificates.self_signed.pem
         assert token.value not in repr(chosen)
         assert chosen.token == SecretStr(token.value)
+
+
+@pytest.mark.parametrize("saved", [False, True])
+@pytest.mark.parametrize(
+    ("level", "expected"), [("msp", ID), ("operator", ID), ("enterprise", None)]
+)
+def test_a_run_with_a_token_from_above_gets_the_client_of_its_enterprise(
+    runs: Runs,
+    in_variables: Callable[[LevelName], Token],
+    level: LevelName,
+    expected: int | None,
+    *,
+    saved: bool,
+) -> None:
+    _ = runs.save(level) if saved else in_variables(level)
+    target = Target(
+        kind="Target", name="lab", vco=runs.commands.host, enterprise=CUSTOMER
+    )
+
+    async def enterprise_of_client(found: Access) -> int | None:
+        async with found.client(read_only=False) as client:
+            assert not client.read_only
+            return client.own_enterprise
+
+    with access(target, trial=None) as found:
+        assert asyncio.run(enterprise_of_client(found)) == expected
 
 
 def test_a_plan_that_grew_beyond_the_token_is_refused_before_the_first_write(

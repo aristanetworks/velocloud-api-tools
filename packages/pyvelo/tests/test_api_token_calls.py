@@ -113,7 +113,7 @@ CALLS: Final[Mapping[Scope, Callable[[VcoClient], TokenCalls]]] = {
 @pytest.mark.parametrize("scope", CALLS)
 async def test_the_token_calls_send_what_the_vco_takes(scope: Scope) -> None:
     vco = Vco()
-    calls = CALLS[scope](make_client(vco, enterprise_id=1))
+    calls = CALLS[scope](make_client(vco))
     assert (await calls.create()).id_ == 5
     assert (await calls.download()).token.get_secret_value() == SECRET
     assert (await calls.revoke()).rows == 1

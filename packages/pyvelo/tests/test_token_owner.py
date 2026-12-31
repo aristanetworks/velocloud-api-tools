@@ -152,22 +152,22 @@ def _owner(
     ],
 )
 @pytest.mark.parametrize(
-    ("default_enterprise", "read_only"), [(None, False), (5, False), (5, True)]
+    ("of_one_enterprise", "read_only"),
+    [(False, False), (True, False), (True, True)],
 )
-async def test_the_owner_is_read_by_scope_never_with_the_default_enterprise(  # noqa: PLR0913 (one argument per case value)
+async def test_the_owner_is_read_by_scope_never_with_the_clients_enterprise(  # noqa: PLR0913 (one argument per case value)
     scope: str,
     row: JsonObject,
     read: str,
     expected: TokenOwner,
-    default_enterprise: int | None,
     *,
+    of_one_enterprise: bool,
     read_only: bool,
 ) -> None:
     fake = _ScriptedVco(_answers({scope: [{**row, "tokenUuid": OTHER_UUID}, row]}))
     fake.answers[read] = _user(expected.user_id)
-    client = make_client(
-        fake, token=TOKEN, enterprise_id=default_enterprise, read_only=read_only
-    )
+    whole = make_client(fake, token=TOKEN, read_only=read_only)
+    client = whole.for_enterprise(1) if of_one_enterprise else whole
     assert await token_owner(client) == expected
     expected_scopes = SCOPES[: SCOPES.index(scope) + 1]
     assert fake.calls == [

@@ -53,7 +53,6 @@ class VcoClient(VcoClientProtocol):
         vco_fqdn: str,
         token: str,
         *,
-        enterprise_id: int | None = None,
         verify_ssl: bool | ssl.SSLContext = True,
         timeout: float = 60.0,
         max_retries: int = _DEFAULT_MAX_RETRIES,
@@ -66,7 +65,6 @@ class VcoClient(VcoClientProtocol):
     ) -> None:
         """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
 
-        *enterprise_id* is sent with every request that takes one and leaves it unset.
         *max_concurrent_requests* caps the requests in flight, and
         *max_requests_per_window* the requests sent in each 5-second window; ``None``
         sets no cap. A request answered 429 is sent again up to *max_retries* times,
@@ -76,7 +74,7 @@ class VcoClient(VcoClientProtocol):
         raises ``VcoReadOnlyError`` before it sends a method that can change state.
         """
         for name, group in group_types():
-            setattr(self, name, group(self, enterprise_id=enterprise_id))
+            setattr(self, name, group(self))
         self._vco_fqdn: str = vco_fqdn
         self._token: SecretStr = SecretStr(clean_token(token))
         self._verify_ssl: bool | ssl.SSLContext = verify_ssl
