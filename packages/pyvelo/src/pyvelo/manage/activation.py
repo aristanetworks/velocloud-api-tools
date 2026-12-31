@@ -1,4 +1,4 @@
-"""The activation of the edges a state holds: told and changed.
+"""The activation of the edges a state holds: shown and changed.
 
 waiting = a device can still be activated as the edge, with the edge's key.
 """
@@ -115,10 +115,10 @@ async def read_activations(
     *edges* = the recorded ID of each edge, by its name in *state*.
     """
     enterprise_id = await checked_enterprise(target, client, Store(state))
-    return await _read(client, enterprise_id, state, edges, now)
+    return await _read_edges(client, enterprise_id, state, edges, now)
 
 
-async def _read(
+async def _read_edges(
     client: VcoClientProtocol,
     enterprise_id: int,
     state: State,
@@ -136,10 +136,13 @@ async def _read(
         client.enterprise.get_enterprise_edges.where(EVERY_EDGE_STATE).send(request),
     )
     by_id = {row.id_: row for row in rows}
-    return [_activation(name, by_id.get(edges[name]), now) for name in sorted(edges)]
+    return [
+        _activation_from_row(name, by_id.get(edges[name]), now)
+        for name in sorted(edges)
+    ]
 
 
-def _activation(
+def _activation_from_row(
     name: str, row: GetEnterpriseEdgesItem | None, now: datetime
 ) -> EdgeActivation:
     if row is None:
@@ -166,7 +169,7 @@ _UPDATE_EDGE: Final = Right("UPDATE", "EDGE")
 class _Action(NamedTuple):
     """What a verb does with an edge in one state."""
 
-    does: Literal["send", "tell", "refuse"]
+    does: Literal["send", "skip", "refuse"]
     why: str = ""
     """Why nothing is sent."""
     why_expired: str | None = None
@@ -177,7 +180,7 @@ class _Action(NamedTuple):
         return self.why_expired if expired and self.why_expired else self.why
 
 
-class _Change(NamedTuple):
+class _VerbRules(NamedTuple):
     """The call of a verb, and the edges it is for."""
 
     send: Callable[[VcoClientProtocol, int, int], Awaitable[object]]
@@ -190,7 +193,7 @@ class _Change(NamedTuple):
     """By the edge's state; None for an edge that is not in the VCO."""
 
 
-def _request(
+def _send_reactivation_request(
     client: VcoClientProtocol, edge_id: int, enterprise_id: int
 ) -> Awaitable[object]:
     return client.edge.request_edge_reactivation.send(
@@ -198,7 +201,7 @@ def _request(
     )
 
 
-def _cancel(
+def _send_cancellation(
     client: VcoClientProtocol, edge_id: int, enterprise_id: int
 ) -> Awaitable[object]:
     return client.edge.cancel_edge_reactivation.send(
@@ -206,7 +209,7 @@ def _cancel(
     )
 
 
-def _renew(
+def _send_renewal(
     client: VcoClientProtocol, edge_id: int, enterprise_id: int
 ) -> Awaitable[object]:
     return client.edge.renew_edge_activation_key.send(
@@ -214,7 +217,7 @@ def _renew(
     )
 
 
-def _device_came(before: EdgeActivation, after: EdgeActivation) -> bool:
+def _device_activated_first(before: EdgeActivation, after: EdgeActivation) -> bool:
     # A cancel gives an edge its first key back; an activation leaves the key it used.
     return (
         before.state in _WAITING
@@ -228,7 +231,9 @@ def _waits_with_a_key(_: EdgeActivation, after: EdgeActivation) -> bool:
 
 
 def _has_its_first_key(before: EdgeActivation, after: EdgeActivation) -> bool:
-    return after.state is ActivationState.ACTIVATED and not _device_came(before, after)
+    return after.state is ActivationState.ACTIVATED and not _device_activated_first(
+        before, after
+    )
 
 
 def _has_a_new_key(before: EdgeActivation, after: EdgeActivation) -> bool:
@@ -236,24 +241,24 @@ def _has_a_new_key(before: EdgeActivation, after: EdgeActivation) -> bool:
 
 
 _NO_EFFECT: Final = "the VCO took the call, but the edge does not show it"
-_DEVICE_CAME: Final = (
+_DEVICE_ACTIVATED_FIRST: Final = (
     "a device was activated with the key first, and the edge has that device now"
 )
-_SEND: Final = _Action("send")
-_GONE: Final = _Action("refuse", "it is not in the VCO")
+_SEND_CALL: Final = _Action("send")
+_NOT_IN_VCO: Final = _Action("refuse", "it is not in the VCO")
 _RENEW_HINT: Final = "activation renew makes a new one"
 _NEVER_ACTIVATED: Final = "it was never activated"
 _NO_DEVICE: Final = "it is not waiting for a device"
-_NOT_WAITING: Final = _Action("tell", "it was not waiting for a reactivation")
-_CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
-    "reactivate": _Change(
-        _request,
+_NOT_WAITING: Final = _Action("skip", "it was not waiting for a reactivation")
+_VERB_RULES: Final[Mapping[ActivationVerb, _VerbRules]] = {
+    "reactivate": _VerbRules(
+        _send_reactivation_request,
         _CREATE_EDGE,
         _waits_with_a_key,
         {
-            ActivationState.ACTIVATED: _SEND,
+            ActivationState.ACTIVATED: _SEND_CALL,
             ActivationState.REACTIVATION_PENDING: _Action(
-                "tell", "it was waiting for a reactivation already"
+                "skip", "it was waiting for a reactivation already"
             ),
             ActivationState.PENDING: _Action(
                 "refuse",
@@ -261,23 +266,23 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
                 f"{_NEVER_ACTIVATED}, and its key has expired; {_RENEW_HINT}",
             ),
             ActivationState.UNASSIGNED: _Action("refuse", _NEVER_ACTIVATED),
-            None: _GONE,
+            None: _NOT_IN_VCO,
         },
     ),
-    "cancel": _Change(
-        _cancel,
+    "cancel": _VerbRules(
+        _send_cancellation,
         _CREATE_EDGE,
         _has_its_first_key,
         {
             ActivationState.ACTIVATED: _NOT_WAITING,
-            ActivationState.REACTIVATION_PENDING: _SEND,
+            ActivationState.REACTIVATION_PENDING: _SEND_CALL,
             ActivationState.PENDING: _NOT_WAITING,
             ActivationState.UNASSIGNED: _NOT_WAITING,
-            None: _GONE,
+            None: _NOT_IN_VCO,
         },
     ),
-    "renew": _Change(
-        _renew,
+    "renew": _VerbRules(
+        _send_renewal,
         _UPDATE_EDGE,
         _has_a_new_key,
         {
@@ -286,10 +291,10 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
                 f"{_NO_DEVICE}; activation reactivate lets another device take its"
                 " place",
             ),
-            ActivationState.REACTIVATION_PENDING: _SEND,
-            ActivationState.PENDING: _SEND,
+            ActivationState.REACTIVATION_PENDING: _SEND_CALL,
+            ActivationState.PENDING: _SEND_CALL,
             ActivationState.UNASSIGNED: _Action("refuse", _NO_DEVICE),
-            None: _GONE,
+            None: _NOT_IN_VCO,
         },
     ),
 }
@@ -297,7 +302,7 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
 
 def right_for(verb: ActivationVerb) -> Right:
     """What a token needs for *verb*."""
-    return _CHANGES[verb].right
+    return _VERB_RULES[verb].right
 
 
 class ActivationsChanged(NamedTuple):
@@ -327,10 +332,10 @@ async def change_activations(  # noqa: PLR0913 (what is read, and what is done t
     *edges* is as for `read_activations`. Raises ObserveError if a read fails; it names
     the edges that a call was sent for by then.
     """
-    change = _CHANGES[verb]
+    rules = _VERB_RULES[verb]
     enterprise_id = await checked_enterprise(target, client, Store(state))
-    before = await _read(client, enterprise_id, state, edges, now)
-    actions = [(one, change.actions[one.state]) for one in before]
+    before = await _read_edges(client, enterprise_id, state, edges, now)
+    actions = [(one, rules.actions[one.state]) for one in before]
     refused = tuple(
         f"{_label(one.name)}: {action.reason(one)}"
         for one, action in actions
@@ -339,7 +344,7 @@ async def change_activations(  # noqa: PLR0913 (what is read, and what is done t
     if refused:
         return ActivationsChanged(tuple(before), {}, refused, {})
     unsent = {
-        one.name: action.reason(one) for one, action in actions if action.does == "tell"
+        one.name: action.reason(one) for one, action in actions if action.does == "skip"
     }
     sent = [one.name for one in before if one.name not in unsent]
     if not sent:
@@ -347,32 +352,32 @@ async def change_activations(  # noqa: PLR0913 (what is read, and what is done t
     failed: dict[str, str] = {}
     for name in sent:
         try:
-            _ = await change.send(client, edges[name], enterprise_id)
+            _ = await rules.send(client, edges[name], enterprise_id)
         except CALL_FAILURES as error:
-            failed[name] = _failure_told(error)
+            failed[name] = _failure_text(error)
     try:
-        after = await _read(client, enterprise_id, state, edges, now)
+        after = await _read_edges(client, enterprise_id, state, edges, now)
     except ObserveError as error:
-        told_sent = (
+        sent_edges_text = (
             f"activation {verb} was sent for {', '.join(map(_label, sent))}; run"
             " activation show for their state"
         )
         raise ObserveError(
-            "\n".join([str(error), *failure_lines(failed), told_sent])
+            "\n".join([str(error), *failure_lines(failed), sent_edges_text])
         ) from error
     failures = {
-        one.name: _DEVICE_CAME
-        if _device_came(earlier, one)
+        one.name: _DEVICE_ACTIVATED_FIRST
+        if _device_activated_first(earlier, one)
         else failed.get(one.name, _NO_EFFECT)
         for earlier, one in zip(before, after, strict=True)
         if one.name not in unsent
-        and not change.has_effect(earlier, one)
+        and not rules.has_effect(earlier, one)
         and (one.name in failed or one.state is not None)
     }
     return ActivationsChanged(tuple(after), failures, (), unsent)
 
 
-def _failure_told(error: Exception) -> str:
+def _failure_text(error: Exception) -> str:
     if isinstance(error, httpx2.RequestError):
         return told(connection_error(host_of(error.request.url), error))
     return told(error)
@@ -395,23 +400,23 @@ def activations_text(found: Sequence[EdgeActivation], unsent: Mapping[str, str])
     rows = [
         (
             _label(one.name),
-            _state_told(one.state),
-            "  ".join(filter(None, (_key_told(one), _unsent_told(one, unsent)))),
+            _state_text(one.state),
+            "  ".join(filter(None, (_key_text(one), _unsent_text(one, unsent)))),
         )
         for one in found
     ]
     return f"{aligned(rows)}\n"
 
 
-def _state_told(state: ActivationState | None) -> str:
+def _state_text(state: ActivationState | None) -> str:
     return "not in the VCO" if state is None else state.lower().replace("_", " ")
 
 
-def _unsent_told(one: EdgeActivation, unsent: Mapping[str, str]) -> str:
+def _unsent_text(one: EdgeActivation, unsent: Mapping[str, str]) -> str:
     return f"nothing sent: {unsent[one.name]}" if one.name in unsent else ""
 
 
-def _key_told(one: EdgeActivation) -> str:
+def _key_text(one: EdgeActivation) -> str:
     day = None if one.expires is None else one.expires.astimezone(UTC).date()
     if one.key is None:
         return "" if day is None else f"key expired on {day}; {_RENEW_HINT}"
