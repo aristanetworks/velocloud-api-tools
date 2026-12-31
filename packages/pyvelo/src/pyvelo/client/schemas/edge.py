@@ -286,6 +286,34 @@ class UpdateEdgeAttributes(VcoModel):
     update: Annotated[EdgeAttributesUpdate, Alias("_update")]
 
 
+class RequestEdgeReactivation(VcoModel):
+    """Request to let another device take an activated edge's place."""
+
+    edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
+    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+
+
+class CancelEdgeReactivation(VcoModel):
+    """Request to withdraw a reactivation that no device has used yet."""
+
+    id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
+    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+
+
+class RenewEdgeActivationKey(VcoModel):
+    """Request to replace an edge's activation key."""
+
+    id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
+    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+
+
+class ActivationKeyResult(VcoModel):
+    """An edge's new activation key and when it stops working."""
+
+    activation_key: str
+    activation_key_expires: VcoTimestamp
+
+
 class RequestEdgeHaFailover(VcoModel):
     """Request to trigger HA failover on an edge."""
 

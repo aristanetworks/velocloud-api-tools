@@ -56,6 +56,11 @@ _RENAMED_WHILE_BUILT: Final[Mapping[Verb, str]] = {
 }
 
 
+def refusals_text(problems: Iterable[str]) -> str:
+    """A line for each of *problems*, why a command is refused; no last break."""
+    return "\n".join(f"refused: {problem}" for problem in problems)
+
+
 class SelectionRefused(Exception):  # noqa: N818 (a refusal, not a failure)
     """A selection a verb cannot act on, with each part it refuses."""
 
@@ -69,7 +74,7 @@ class SelectionRefused(Exception):  # noqa: N818 (a refusal, not a failure)
     @override
     def __str__(self) -> str:
         """One line per problem."""
-        return "\n".join(f"refused: {problem}" for problem in self.problems)
+        return refusals_text(self.problems)
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ import httpx2
 from anyio import CancelScope
 from pydantic import BaseModel, SecretStr, ValidationError
 
-from pyvelo.client.connection_errors import connection_error
+from pyvelo.client.connection_errors import connection_error, host_of
 from pyvelo.client.endpoints import Call
 from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.client.protocol import check_rpc_result, guard_tls_handshake
@@ -186,7 +186,7 @@ async def _post(client: httpx2.AsyncClient, path: str, body: str) -> httpx2.Resp
     try:
         response = await client.post(path, content=body)
     except httpx2.RequestError as error:
-        failure = connection_error(client.base_url.netloc.decode("ascii"), error)
+        failure = connection_error(host_of(client.base_url), error)
     else:
         if response.is_success:
             return response

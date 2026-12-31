@@ -4,7 +4,7 @@ from pyvelo.manage.tokens.commands.arguments import (
     add_token_commands,
     run_token_command,
 )
-from pyvelo.manage.tokens.messages import CommandEndedError
+from pyvelo.manage.tokens.messages import CommandEndedError, told
 from pyvelo.manage.tokens.runs.access import Access, access
 from pyvelo.manage.tokens.runs.choice import Trial
 
@@ -15,4 +15,5 @@ __all__ = [
     "access",
     "add_token_commands",
     "run_token_command",
+    "told",
 ]

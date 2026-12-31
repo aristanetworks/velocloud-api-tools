@@ -13,6 +13,11 @@ def no_answer(host: str) -> TimeoutError:
     return TimeoutError(f"{host} did not answer in time")
 
 
+def host_of(url: httpx2.URL) -> str:
+    """The host in *url*, with its port if it states one."""
+    return url.netloc.decode("ascii")
+
+
 def connection_error(host: str, error: httpx2.RequestError) -> OSError:
     """*error* of a request to *host*, without the request that it holds."""
     if isinstance(error, httpx2.TimeoutException):

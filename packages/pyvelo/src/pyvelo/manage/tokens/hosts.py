@@ -5,6 +5,7 @@ from typing import Final
 
 import httpx2
 
+from pyvelo.client.connection_errors import host_of
 from pyvelo.manage.tokens.messages import CommandEndedError, refusal
 
 _HOST: Final = re.compile(r"([a-z0-9._-]+|\[[0-9a-f:.]+\])(:[0-9]+)?")
@@ -48,7 +49,7 @@ def _name_in(text: str, what: str) -> str:
         url = httpx2.URL(text if "://" in text else f"https://{text}")
     except (httpx2.InvalidURL, UnicodeError):
         url = httpx2.URL()
-    name = url.netloc.decode("ascii")
+    name = host_of(url)
     port = _DEFAULT_PORT if url.port is None else url.port
     if (
         not _HOST.fullmatch(name)

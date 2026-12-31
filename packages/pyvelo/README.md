@@ -72,6 +72,53 @@ not wait for an answer: to look first, run `plan --state`.
 Every command that contacts the VCO needs an API token: see
 [Which token a run uses](#which-token-a-run-uses).
 
+### Activating edges
+
+A device becomes an edge with the edge's activation key. These commands work on the
+edges that `STATE` knows, so apply the files first.
+
+```bash
+# Show the edges' activation, and the keys of those that wait for a device.
+python -m pyvelo.manage activation show DIR --state STATE --all
+
+# Let another device take the place of an activated edge, and print its key.
+python -m pyvelo.manage activation reactivate DIR --state STATE edge hub-1
+python -m pyvelo.manage activation reactivate DIR --state STATE edge hub-1 edge hub-2
+
+# Take that back. The edge keeps the device it has, unless another
+# was activated with the new key first.
+python -m pyvelo.manage activation cancel DIR --state STATE edge hub-1
+
+# Give an edge that waits for a device a new key, for example because its key has
+# expired. The key from before stops working.
+python -m pyvelo.manage activation renew DIR --state STATE edge store-1
+```
+
+```
+Edge hub-1    reactivation pending  key 1111-1111-1111-1111  until 2027-01-28
+Edge store-1  pending               key 0000-0000-0000-0000  until 2027-01-28
+Edge store-2  activated
+```
+
+`show` also takes the names of edges, and `--json`. It prints a key only while a device
+can use it: of an expired key it tells the date. The other three take names only.
+If one of the edges named cannot be changed, nothing is sent for any of them. What
+they print is read from the VCO after the change.
+
+Activation is not configuration: it is not in the files, and `plan`, `apply` and
+`drift` leave it alone. Run `drift` after a device of another model took an edge's
+place.
+
+`reactivate` and `cancel` need a token that may create edges, `renew` one that may
+update them. The exit status is 0; 1 when the VCO cannot be read or no change worked; 3
+when the command is refused and nothing was sent, for example because an edge named has
+no ID in the state, or is not in the VCO and would be changed; 5 when only some changes
+worked, or `show` leaves an edge out because it is not in the VCO or, with `--all`, has
+no ID yet.
+
+Keys are written to standard output only. In the VCO, everyone who may read an edge can
+read its key, and the VCO's events of an activation hold it too.
+
 ## API tokens
 
 `python -m pyvelo.manage token` makes, saves, renews and revokes API tokens of a
