@@ -12,10 +12,14 @@ from lab_stages import (
     stage_json,
 )
 from manage_testing import ModuleStore
+from manage_testing.object_store import generated_logical_id
 from pyvelo.core.json import Json, copy_json, is_dict, is_list
 from pyvelo.manage.bindings.helpers import as_object, rows_at
 
 type Row = dict[str, Any]
+
+PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
+"""What an edge's own configuration has in common with its profile."""
 
 TEMPLATE: Final[Stage] = (WRITE_CHECKS, "07-firewall-on-create.0-setup")
 UNSAVED_SETTINGS: Final = RUN / "modules" / "4235bb936188aacf.json"
@@ -68,9 +72,16 @@ def _profile(store: ModuleStore, entry: Row) -> None:
 
 def _edge(store: ModuleStore, entry: Row, profiles: dict[str, Row]) -> None:
     record: Row = entry["record"]
+    profile: Row = profiles[entry["profile"]]["record"]
     (config_id,) = {m["configurationId"] for m in _modules(entry)}
     store.add_configuration(
-        {"id": config_id, "name": EDGE_SPECIFIC, "modules": _modules(entry)}
+        {
+            **{k: profile[k] for k in PROFILE_KEPT},
+            "id": config_id,
+            "logicalId": generated_logical_id(config_id),
+            "name": EDGE_SPECIFIC,
+            "modules": _modules(entry),
+        }
     )
     store.add_edge(
         record["id"],
@@ -82,8 +93,7 @@ def _edge(store: ModuleStore, entry: Row, profiles: dict[str, Row]) -> None:
     store.edges[record["id"]]["licenses"] = licences
     if licences:
         store.edges[record["id"]]["edgeLicenseId"] = licences[0]["id"]
-    profile = profiles[entry["profile"]]["record"]["id"]
-    store.add_stack(config_id, profile, edge_id=record["id"])
+    store.add_stack(config_id, profile["id"], edge_id=record["id"])
     for module in _modules(entry):
         for row in _rows(module.get("refs")):
             _hold(store, row)

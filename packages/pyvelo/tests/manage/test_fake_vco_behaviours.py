@@ -6,7 +6,7 @@ from typing import Any, Final, NamedTuple, cast
 
 import pytest
 from execute_helpers import configuration_named, edge_configuration_named
-from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
+from fake_vco import EDGE_LIST, ENABLE_HUB, MOVE, STACK, UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import NotModelled, Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
 from fake_vco_hubs import DELETE_PROFILE
@@ -504,7 +504,10 @@ def test_an_edge_write_with_two_vlans_of_one_name_in_a_segment_is_refused(
     answer = save(fake, edge, data, edge["refs"])
     assert ("result" in answer) is accepted
     if not accepted:
-        assert "SEN00000005" in answer["error"]["message"]
+        assert [e["message"] for e in answer["error"]["data"]["error"]] == [
+            f'VLAN name must be unique vlanId={n}. Segment: "Global Segment"'
+            for n in (50, 20)
+        ]
         assert held(fake, edge["configurationId"])["data"] == before
 
 
@@ -980,3 +983,81 @@ def test_deleting_a_profile_that_lists_a_hub_drops_its_listing_service() -> None
     answer = rpc(fake, DELETE_PROFILE, {"id": spoke["id"], "enterpriseId": 1})
     assert "result" in answer
     assert all(o["id"] not in fake.store.objects for o in listings)
+
+
+def test_a_profile_write_with_two_vlans_of_one_name_in_a_segment_is_refused() -> None:
+    def another_guest(data: Row) -> None:
+        rows = data["lan"]["networks"]
+        rows.append(vlans(data)[20] | {"vlanId": 60, "name": "GUEST"})
+
+    before, after, answer = spoke_profile_write(
+        "ut1-spoke-2", lambda _: None, another_guest
+    )
+    assert {(e["code"], e["path"]) for e in answer["error"]["data"]["error"]} == {
+        ("SEN00000005", "segment.0.network.name")
+    }
+    assert after == before
+
+
+@pytest.mark.parametrize("sent", [None, {"enabled": False}])
+def test_a_profile_write_without_fips_stores_it_as_off(sent: Json) -> None:
+    fake = FakeVco("34-cbh-off")
+    row = held(fake, configuration_named(fake, "ut1-spoke"))
+    data = {k: v for k, v in row["data"].items() if k != "fips"}
+    assert "result" in save(fake, row, data, row["refs"])
+    assert held(fake, row["configurationId"])["data"]["fips"] == {"enabled": False}
+    assert "result" in save(fake, row, data | {"fips": sent}, row["refs"])
+    assert held(fake, row["configurationId"])["data"]["fips"] == sent
+
+
+@pytest.mark.parametrize(
+    ("update", "kept"), [({}, True), ({"name": "deviceSettings"}, False)]
+)
+def test_an_edge_write_that_names_its_module_drops_the_hub_interconnect(
+    update: Row, *, kept: bool
+) -> None:
+    fake = FakeVco("34-cbh-off")
+    row = held(fake, edge_configuration_named(fake, "ut1-spoke-2"))
+    data = copy.deepcopy(row["data"])
+    data["segments"][0]["hubInterconnect"] = {"enabled": True}
+    sent = {"id": row["id"], "_update": {"data": data} | update}
+    assert "result" in rpc(fake, UPDATE, sent)
+    stored = held(fake, row["configurationId"])["data"]["segments"][0]
+    assert ("hubInterconnect" in stored) is kept
+
+
+def test_an_edges_own_configuration_says_what_kind_it_is() -> None:
+    fake = FakeVco("34-cbh-off")
+    for edge in fake.store.edges:
+        own, profile = rpc(fake, STACK, {"edgeId": edge})["result"]
+        assert own["logicalId"]
+        assert own["configurationType"] == profile["configurationType"]
+        assert own["schemaVersion"] == profile["schemaVersion"]
+
+
+@pytest.mark.parametrize("params", [{}, {"with": ["licenses"]}])
+def test_the_edge_list_is_a_page_only_with_a_limit(params: Row) -> None:
+    fake = FakeVco("34-cbh-off")
+    rows = rpc(fake, EDGE_LIST, params)["result"]
+    assert len(rows) == len(fake.store.edges)
+    assert rpc(fake, EDGE_LIST, params | {"limit": 500})["result"]["data"] == rows
+
+
+def test_a_hub_call_names_its_edge_by_id_or_edge_id() -> None:
+    fake, start = FakeVco("17-spoke-edges"), found("17-spoke-edges")
+    spoke = module(start, "profiles", "ut1-spoke")
+    hub, other = (
+        start["edges"][n]["record"]["id"] for n in ("ut1-hub-1", "ut1-spoke-1")
+    )
+    at = {
+        "configurationId": spoke["configurationId"],
+        "moduleId": spoke["id"],
+        "segmentObjectId": spoke["refs"][HUB_REF]["segmentObjectId"],
+    }
+    made = [
+        rpc(fake, ENABLE_HUB, at | named)["result"]["id"]
+        for named in ({"edgeId": hub}, {"id": hub}, {"id": hub, "edgeId": other})
+    ]
+    assert len(set(made)) == 1
+    (refused,) = rpc(fake, ENABLE_HUB, at)["error"]["data"]["error"]
+    assert refused["code"] == "ENABLE_EDGE_FOR_EDGE_HUB_0001"

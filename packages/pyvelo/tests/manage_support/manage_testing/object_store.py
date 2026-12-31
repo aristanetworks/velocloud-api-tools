@@ -53,7 +53,7 @@ _NEW_KEY_EXPIRES: Final = "2099-02-27T00:00:00.000Z"
 _DELEGATED: Final = {"delegateToEnterprise": True, "delegateToEnterpriseProxy": True}
 
 
-def _logical_id(number: int) -> str:
+def generated_logical_id(number: int) -> str:
     return str(uuid.UUID(int=(0x0B1E << 112) | number))
 
 
@@ -236,7 +236,7 @@ class ObjectStore:
         object_id = self._new_id()
         row: dict[str, Any] = {
             "id": object_id,
-            "logicalId": _logical_id(object_id),
+            "logicalId": generated_logical_id(object_id),
             "name": name,
             "type": type_,
             "object": kind,
@@ -620,7 +620,7 @@ class ObjectStore:
             **copy_json(template),
             "id": config_id,
             "name": name,
-            "logicalId": _logical_id(config_id),
+            "logicalId": generated_logical_id(config_id),
             "description": params.get("description"),
             **self._enterprise(),
         }
@@ -681,7 +681,7 @@ class ObjectStore:
         key = f"KEY-{edge_id}"
         self.store.edges[edge_id] = {
             "id": edge_id,
-            "logicalId": _logical_id(edge_id),
+            "logicalId": generated_logical_id(edge_id),
             "name": name,
             "cluster": None,
             "modelNumber": model,
@@ -692,7 +692,7 @@ class ObjectStore:
             "activationKeyExpires": _KEY_EXPIRES,
             "site": {
                 "id": edge_id,
-                "logicalId": _logical_id(edge_id),
+                "logicalId": generated_logical_id(edge_id),
                 **(copy_json(site) if isinstance(site, dict) else {}),
             },
         }
@@ -700,13 +700,13 @@ class ObjectStore:
         self.store.configurations[config_id] = {
             "id": config_id,
             "name": _EDGE_CONFIGURATION,
-            "logicalId": _logical_id(config_id),
+            "logicalId": generated_logical_id(config_id),
             **self._enterprise(),
         }
         self.store.stacks[edge_id] = ConfigurationStack(config_id, profile)
         return {
             "id": edge_id,
-            "logicalId": _logical_id(edge_id),
+            "logicalId": generated_logical_id(edge_id),
             "activationKey": key,
         }
 
@@ -825,10 +825,10 @@ class ObjectStore:
 
     def _list_edges(self, params: dict[str, Any]) -> object:
         with_ = params.get("with") or []
-        return {
-            "metaData": {"more": False, "limit": params.get("limit")},
-            "data": [self._edge_row(e, with_) for e in self.store.edges.values()],
-        }
+        rows = [self._edge_row(e, with_) for e in self.store.edges.values()]
+        if params.get("limit") is None:
+            return rows
+        return {"metaData": {"more": False, "limit": params["limit"]}, "data": rows}
 
     def _delete_edge(self, params: dict[str, Any]) -> object:
         edge_id = self._required(params, "id", "edge/deleteEdge")

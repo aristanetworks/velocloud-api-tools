@@ -2,10 +2,11 @@ import functools
 import uuid
 from collections.abc import Callable, Mapping
 from ipaddress import IPv4Network, ip_address
-from itertools import combinations
+from itertools import combinations, permutations
 from typing import Any, Final, NamedTuple, Protocol, Self, cast
 
 from fake_vco_ha import on_ha_write
+from fake_vco_seed import PROFILE_KEPT
 from fill_helpers import completed_settings, rows_by_name
 from lab_stages import FIXTURES, entries, stage_json
 from manage_testing import ModuleStore
@@ -47,7 +48,6 @@ SHARED_KEPT: Final = ("fixedIp",)
 BOUND: Final = "bindEdgeAddress"
 MOVE_KEPT_FLAGS: Final = ("dhcp", "ospf")
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
-PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 NSD_ROUTES: Final = ("nsd", "nsdV6")
 RULE_MODULES: Final = frozenset({"firewall", QOS})
 RULE_GROUP_KEYS: Final = frozenset(
@@ -334,11 +334,41 @@ def _in_use(
     return RpcError(found["code"], found["message"], found["data"])
 
 
+def _refuse_equal_names(data: Row) -> None:
+    clashes = [
+        (one.get("segmentId"), other["vlanId"])
+        for one, other in permutations(_networks(data), 2)
+        if one.get("segmentId") == other.get("segmentId")
+        and str(one.get("name")).casefold() == str(other.get("name")).casefold()
+    ]
+    if not clashes:
+        return
+    entries: list[Row] = rows_at(data, "segments")
+    segments = {
+        _segment_id(entry): (n, entry["segment"]["name"])
+        for n, entry in enumerate(entries)
+    }
+    if unknown := {segment for segment, _ in clashes} - segments.keys():
+        raise NotModelled(f"equal VLAN names in segments {unknown}, which are not sent")
+    errors = [
+        {
+            "path": f"segment.{segments[segment][0]}.network.name",
+            "message": f"VLAN name must be unique vlanId={vlan}."
+            f' Segment: "{segments[segment][1]}"',
+            "code": "SEN00000005",
+        }
+        for segment, vlan in clashes
+    ]
+    raise RpcError(-32003, "validationError", {"valid": False, "error": errors})
+
+
 def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     config_id = new.get("configurationId")
     edge_configs = _edge_configurations(store)
     if old is None or new.get("name") != SETTINGS or config_id in edge_configs:
         return
+    _refuse_equal_names(new["data"])
+    new["data"].setdefault("fips", {"enabled": False})
     before, after = _networks(old["data"]), _networks(new["data"])
     removed = {r["vlanId"] for r in before} - {r["vlanId"] for r in after}
     for edge_config, edge_id in edge_configs.items():
@@ -440,20 +470,11 @@ def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
     return {"affectedRows": 1, "rows": 1}
 
 
-def _refuse_equal_names(rows: list[Row]) -> None:
-    named: dict[tuple[object, str], object] = {}
-    for row in rows:
-        key = (row.get("segmentId"), str(row.get("name")).casefold())
-        other = named.setdefault(key, row["vlanId"])
-        if other != row["vlanId"]:
-            raise RpcError(-32603, f"SEN00000005 {other} {row['vlanId']} {key}", None)
-
-
 def _on_edge_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     edge_write = new.get("configurationId") in _edge_configurations(store)
     if old is None or new.get("name") != SETTINGS or not edge_write:
         return
-    _refuse_equal_names(_networks(new["data"]))
+    _refuse_equal_names(new["data"])
     unaddressed = [
         row["vlanId"]
         for row in _networks(new["data"])
