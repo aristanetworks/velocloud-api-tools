@@ -12,10 +12,10 @@ never the client's portal methods.
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Never, Self, TypeIs, cast, overload, override
+from typing import Final, Never, Self, TypeIs, cast, overload, override
 from uuid import UUID
 
-from pydantic import MISSING, BaseModel, RootModel
+from pydantic import MISSING, BaseModel, RootModel, ValidationError
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.attributes import OperationAttributes
@@ -24,7 +24,9 @@ from pyvelo.client.exceptions import (
     NotForOneEnterpriseError,
     OtherEnterpriseNamedError,
     VcoEmptyResultError,
+    VcoNothingChangedError,
     VcoOperationError,
+    VcoUnconfirmedError,
 )
 from pyvelo.client.filters.report import (
     FilterReport,
@@ -357,6 +359,93 @@ class _BoundHandledCall[**P, Req: VcoModel, Res: BaseModel, Out]:
             self.group, request, self.endpoint.result, empty=self.endpoint.empty
         )
         return self.endpoint.handle(result)
+
+
+class RowsModified(VcoModel):
+    """The VCO's answer to a write: the count of rows it changed, or an error."""
+
+    error: str | None = None
+    rows: int | None = None
+
+
+_NOT_CONFIRMED: Final = "the VCO did not confirm it"
+
+
+@dataclass(frozen=True, kw_only=True)
+class WriteCall[**P, Req: VcoModel](_Portal[P, Req, "_BoundWriteCall[P, Req]"]):
+    """A write that returns nothing and raises unless the VCO confirms it."""
+
+    count_known: bool = True
+    """False where the count of a good answer is not known: only its error is read."""
+    null_is_done: bool = False
+    """True where the VCO answers null to a write that it has done."""
+
+    @property
+    def counted(self) -> Call[P, Req, RowsModified]:
+        """The same call giving the VCO's answer unchecked, for ``confirm``."""
+        return Call(
+            method=self.method,
+            request=self.request,
+            result=RowsModified,
+            attributes=self.attributes,
+            enterprise_selectors=self.enterprise_selectors,
+            adjust=self.adjust,
+            availability=self.availability,
+            refuse=self.refuse,
+        )
+
+    def confirm(self, answer: RowsModified) -> None:
+        """Raise ``VcoUnconfirmedError`` unless *answer* says the write was done."""
+        if answer.error:
+            raise self._unconfirmed(answer.error)
+        if not self.count_known:
+            return
+        if answer.rows is None:
+            raise self._unconfirmed(_NOT_CONFIRMED)
+        if answer.rows == 0:
+            raise VcoNothingChangedError(self._operation, "it changed nothing")
+
+    async def sent(self, group: Group, request: Req) -> None:
+        """Send *request* and raise unless the VCO confirms it."""
+        counted = self.counted
+        # Prepared outside the try: its own ValidationError is not about the answer.
+        prepared = counted.prepared(group, request)
+        try:
+            answer = await counted._answer(group.client, prepared, counted.result)
+        except VcoEmptyResultError as error:
+            if self.null_is_done:
+                return
+            raise self._unconfirmed(_NOT_CONFIRMED) from error
+        except ValidationError as error:
+            raise self._unconfirmed(
+                f"the answer to {self.method} cannot be read"
+            ) from error
+        self.confirm(answer)
+
+    def _unconfirmed(self, error: str) -> VcoUnconfirmedError:
+        """The error for this write, with *error* saying what was wrong."""
+        return VcoUnconfirmedError(self._operation, error)
+
+    @property
+    def _operation(self) -> str:
+        return self.name.replace("_", " ")
+
+    @override
+    def _bind(self, group: Group) -> "_BoundWriteCall[P, Req]":
+        return _BoundWriteCall(self, group)
+
+
+class _BoundWriteCall[**P, Req: VcoModel]:
+    def __init__(self, endpoint: WriteCall[P, Req], group: Group) -> None:
+        self.endpoint: WriteCall[P, Req] = endpoint
+        self.group: Group = group
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[None]:
+        return self.send(self.endpoint.request(*args, **kwargs))
+
+    async def send(self, request: Req) -> None:
+        """Send a request already built, and check the VCO's answer."""
+        await self.endpoint.sent(self.group, request)
 
 
 @dataclass(frozen=True, kw_only=True)

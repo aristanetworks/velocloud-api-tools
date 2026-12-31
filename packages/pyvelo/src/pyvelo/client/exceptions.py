@@ -187,6 +187,19 @@ class VcoOperationError(VcoError):
         super().__init__(detail)
 
 
+class VcoUnconfirmedError(VcoOperationError):
+    """Raised when the VCO answered a write but did not confirm that it was done."""
+
+
+class VcoNothingChangedError(VcoUnconfirmedError):
+    """Raised when the VCO answered a write with zero changed rows.
+
+    For most kinds of object the VCO refuses a write to a missing one with a JSON-RPC
+    error, a plain ``VcoOperationError``. So this covers deleting an object group or a
+    configuration module, and updating a diagnostic bundle.
+    """
+
+
 def _format_validation_data(data: dict[str, Json]) -> str:
     """The errors and warnings in *data* a line each, after all of it if one is odd."""
     errors, warnings = _listed(data, "error"), _listed(data, "warning")
