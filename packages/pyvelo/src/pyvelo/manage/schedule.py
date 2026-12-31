@@ -17,11 +17,13 @@ from pyvelo.manage.compliance import (
     stateless_decisions,
 )
 from pyvelo.manage.defaults import with_defaults
-from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.flatten import FieldPath, entry_of, render_path
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
-from pyvelo.manage.markers import references
-from pyvelo.manage.model import ResourceKey, Wanted
+from pyvelo.manage.markers import map_keys, references
+from pyvelo.manage.model import Edge, Resource, ResourceKey, Wanted
+from pyvelo.manage.model.edge_overrides import VLAN_MAPS
+from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.operations import needs
 from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.plan import (
@@ -197,7 +199,25 @@ def _without_role_calls(steps: ResourceSteps) -> ResourceSteps:
     )
 
 
-def _plan_problems(plan: Plan) -> Iterator[str]:
+def _states_vlan(files: Documents, value: Resource, vlan_id: str) -> bool:
+    """Whether *value*, or the profile of an edge, has VLAN *vlan_id* in the files."""
+    profile = files.profiles.get(value.profile) if isinstance(value, Edge) else None
+    return any(vlan_id in map_keys(v, at) for v in (value, profile) for at in VLAN_MAPS)
+
+
+def _way_out(files: Documents, key: ResourceKey, path: FieldPath) -> str:
+    """How to settle a conflict in a VLAN that the files no longer have, or nothing."""
+    vlan_id = next((v for at in VLAN_MAPS if (v := entry_of(path, at))), None)
+    value = files.get(key)
+    if vlan_id is None or value is None or _states_vlan(files, value, vlan_id):
+        return ""
+    return (
+        f"; put {vlan_label(int(vlan_id))} back in the files, settle it with adopt or"
+        " rollback, then change the ID"
+    )
+
+
+def _plan_problems(plan: Plan, files: Documents) -> Iterator[str]:
     for comparison in plan.resources:
         if refuses_whole(comparison):
             yield f"{comparison.key.label}: {comparison.reason}"
@@ -205,7 +225,8 @@ def _plan_problems(plan: Plan) -> Iterator[str]:
         for change in comparison.changes:
             if change.outcome is FieldOutcome.CONFLICT:
                 where = f"{comparison.key.label} {render_path(change.path)}"
-                yield f"{where}: last applied, files and VCO all differ"
+                way_out = _way_out(files, comparison.key, change.path)
+                yield f"{where}: last applied, files and VCO all differ{way_out}"
 
 
 def _refuse_steps(found: Found) -> None:
@@ -227,7 +248,7 @@ def schedule(
     Hub role calls are only for the profiles in *takes_roles*; None is every profile.
     """
     if holds_refusals(plan):
-        _refuse(_plan_problems(plan))
+        _refuse(_plan_problems(plan, desired))
     defaulted = with_defaults(desired, observed_flats(observed))
     inputs = schedule_inputs(plan, defaulted)
     comparisons, wanted = inputs.comparisons, inputs.wanted

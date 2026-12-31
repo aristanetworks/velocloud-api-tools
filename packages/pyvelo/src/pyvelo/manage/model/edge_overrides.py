@@ -36,6 +36,8 @@ VLAN_OVERRIDES: Final[FieldPath] = ("overrides", "vlans")
 VLAN_ADDRESSES: Final[FieldPath] = ("vlans",)
 """An Edge's addresses for its profile's VLANs."""
 LOCAL_VLANS: Final[FieldPath] = ("local_vlans",)
+VLAN_MAPS: Final = (VLAN_ADDRESSES, VLAN_OVERRIDES, LOCAL_VLANS)
+"""Each map of VLANs in an Edge's file, by its path; a Profile has only the first."""
 PORTS_TAKEN_OVER: Final = (PORT_OVERRIDES, LAGS)
 """Each map of the ports an Edge takes over, by its path."""
 PORTS_STATED: Final[tuple[FieldPath, ...]] = (*PORTS_TAKEN_OVER, OWN_PORTS)

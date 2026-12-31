@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Interface
-from typing import Annotated, Final, Literal, Protocol
+from typing import Annotated, Final, Literal, NamedTuple, Protocol
 
 from pydantic import AfterValidator, Field
 
@@ -25,10 +25,12 @@ __all__ = [
     "DhcpOff",
     "DhcpRelay",
     "DhcpServer",
+    "NameKey",
     "NamedVlan",
     "PerEdge",
     "Shared",
     "Vlan",
+    "VlanName",
     "VlanSettings",
     "name_key",
     "names_by_id",
@@ -170,12 +172,22 @@ class NamedVlan(Protocol):
         ...
 
 
+class VlanName(NamedTuple):
+    """A VLAN's name and the segment it is named in."""
+
+    name: str
+    segment: str
+
+
 def names_by_id(vlans: Mapping[int, NamedVlan]) -> dict[int, str]:
     """The name of each of *vlans*, by VLAN ID."""
     return {vlan_id: vlan.name for vlan_id, vlan in vlans.items()}
 
 
-def name_key(vlan: NamedVlan) -> tuple[str, str]:
+type NameKey = tuple[str, str]
+
+
+def name_key(vlan: NamedVlan) -> NameKey:
     """What the VCO keeps apart: the segment, and the name without regard to case."""
     return vlan.segment, vlan.name.casefold()
 
@@ -184,7 +196,7 @@ def same_name_problems(
     at: FieldPath, vlans: Mapping[int, NamedVlan], *, what: str = "VLAN"
 ) -> list[FieldProblem]:
     """A problem for each of *vlans*, a map at *at*, named as an earlier one is."""
-    first: dict[tuple[str, str], int] = {}
+    first: dict[NameKey, int] = {}
     problems: list[FieldProblem] = []
     for vlan_id, vlan in sorted(vlans.items()):
         other = first.setdefault(name_key(vlan), vlan_id)

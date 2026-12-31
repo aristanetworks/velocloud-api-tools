@@ -160,6 +160,11 @@ async def test_an_edge_address_set_in_the_vco_after_a_lost_vlan_id_write_stays_d
     assert network_named(fake, configuration, "corp")["cidrIp"] == "10.1.10.5"
 
 
+def edge_addresses(fake: FakeVco, configuration: int) -> dict[int, str | None]:
+    rows = device_settings_row(fake, configuration)["data"]["lan"]["networks"]
+    return {row["vlanId"]: row["cidrIp"] for row in rows}
+
+
 async def test_a_vlan_id_change_is_refused_while_an_edge_address_is_drifted_in_the_vco(
     tmp_path: Path,
 ) -> None:
@@ -170,17 +175,16 @@ async def test_a_vlan_id_change_is_refused_while_an_edge_address_is_drifted_in_t
     change_corp_vlan_id(files)
     sent = len(writes(fake))
     report = await run(fake, load(files), state)
-    assert report.refused is not None
-    assert (
-        "Edge ut1-spoke-1 vlans.10.address: last applied, files and VCO all differ"
-        in report.refused
+    assert report.refused == (
+        "refused: Edge ut1-spoke-1 vlans.10.address: last applied, files and VCO all"
+        " differ; put VLAN 10 back in the files, settle it with adopt or rollback, then"
+        " change the ID"
     )
     assert len(writes(fake)) == sent
-    rows = device_settings_row(fake, configuration)["data"]["lan"]["networks"]
-    assert {row["vlanId"]: row["cidrIp"] for row in rows}[10] == "10.1.10.5"
+    assert edge_addresses(fake, configuration)[10] == "10.1.10.5"
 
 
-async def test_a_drifted_address_stays_drift_after_a_stopped_vlan_id_change(
+async def test_a_drifted_address_stays_drift_as_a_stopped_vlan_id_change_resumes(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -190,9 +194,19 @@ async def test_a_drifted_address_stays_drift_after_a_stopped_vlan_id_change(
     change_corp_vlan_id(files)
     docs = load(files)
     assert (await run(fake, docs, state, limit=1)).executed is not None
+    assert edge_addresses(fake, configuration) == {
+        11: None,
+        20: "10.1.20.9",
+        30: "172.16.30.1",
+    }
     again = await run(fake, docs, state)
+    assert again.refused is None
     assert not again.ok
-    assert network_named(fake, configuration, "guest")["cidrIp"] == "10.1.20.9"
+    assert edge_addresses(fake, configuration) == {
+        11: "10.1.10.1",
+        20: "10.1.20.9",
+        30: "172.16.30.1",
+    }
 
 
 async def test_an_edge_renamed_in_a_stopped_vlan_id_change_resumes(

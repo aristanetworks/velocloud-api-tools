@@ -61,7 +61,7 @@ def kept_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
                 yield Problem(
                     run.documents.files.get(key),
                     render_path((*LOCAL_VLANS, str(vlan))),
-                    f"profile {edge.profile} keeps VLAN {why.vlan}, whose"
+                    f"profile {edge.profile} keeps {why.vlan}, whose"
                     f" {why.vlan.change} is held, and this edge is new; make the"
                     " profile readable first",
                 )

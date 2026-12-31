@@ -31,8 +31,8 @@ def _why(hold: Hold) -> str:
     match hold.cause, hold.after or hold.kept_with:
         case HoldCause.KEPT_WITH_OTHER, KeptWith(other, _, WaitedVlan() as vlan):
             return (
-                f"waits while {other.label} keeps VLAN {vlan}, whose {vlan.change} is"
-                f" held with {field}: {reason}"
+                f"waits while {other.label} keeps {vlan}, whose {vlan.change} is held"
+                f" with {field}: {reason}"
             )
         case HoldCause.KEPT_WITH_OTHER, KeptWith(other, entry):
             return (

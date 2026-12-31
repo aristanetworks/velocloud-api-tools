@@ -2,7 +2,6 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-import pytest
 from execute_helpers import device_settings_row, edge_configuration, ids_of
 from fake_vco import FakeVco
 from fake_vco_seed import Row
@@ -15,9 +14,6 @@ GUEST_OVERRIDE: Final = (
     "overrides:\n  vlans:\n    20:\n      address: 10.2.20.1/25\n"
     "      advertise: true\n"
     "      dhcp: {mode: server, lease: 4h}\n"
-)
-AWAITS_NEW_REFUSALS: Final = pytest.mark.xfail(
-    strict=True, reason="rewritten with the profile VLAN refusals"
 )
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
 _UI_ROWS: Final = (
@@ -52,12 +48,18 @@ def spoke_2_vlan(fake: FakeVco, state: Path, vlan_id: int) -> Row:
 def stated(folder: Path, *, remove: str = "", add: str = "") -> Documents:
     if remove:
         edit(folder, SPOKE_2_FILE, remove, "")
-    with (folder / SPOKE_2_FILE).open("a") as file:
-        _ = file.write(add)
+    append(folder, add)
     return load(folder)
 
 
-def ui_add_edge_only(fake: FakeVco, state: Path) -> None:
+def append(folder: Path, text: str) -> None:
+    with (folder / SPOKE_2_FILE).open("a") as file:
+        _ = file.write(text)
+
+
+def ui_add_edge_only(
+    fake: FakeVco, state: Path, *, name: str = "edgeonly", vlan_id: int = 50
+) -> None:
     last = json.loads(_UI_ROWS.read_text().splitlines()[-1])
     row = next(row for row in last["edge"] if row["name"] == "edgeonly")
-    spoke_2_networks(fake, state).append(row)
+    spoke_2_networks(fake, state).append(row | {"name": name, "vlanId": vlan_id})

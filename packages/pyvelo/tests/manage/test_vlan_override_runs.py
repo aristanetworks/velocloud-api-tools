@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -10,6 +11,7 @@ from execute_helpers import (
     converged,
     device_settings_row,
     edge_configuration,
+    make_segments_unreadable,
     make_vlan_unreadable,
     run,
     u1_applied,
@@ -43,11 +45,12 @@ from schedule_helpers import (
     spoke_renamed,
 )
 from vlan_override_helpers import (
-    AWAITS_NEW_REFUSALS,
     GUEST,
     GUEST_OVERRIDE,
     SPOKE_2_FILE,
+    append,
     edge_device_settings,
+    spoke_2_lan,
     spoke_2_networks,
     spoke_2_vlan,
     spoke_profile_family,
@@ -162,42 +165,142 @@ async def test_changing_a_vlan_id_an_edge_takes_over_is_refused_before_any_call(
     assert len(writes(fake)) == sent
 
 
-@pytest.mark.parametrize(
-    ("name", "vlan_id", "same", "outcome"),
-    [
-        (
-            "edgeonly",
-            40,
-            "VLAN ID",
-            "which would turn the local VLAN into a take-over of the profile's",
-        ),
-        (
-            "lab",
-            50,
-            "name",
-            (
-                "which would leave the edge two VLANs named lab, which its file"
-                " cannot state"
-            ),
-        ),
-    ],
-)
-async def test_adding_a_profile_vlan_an_edge_has_locally_is_refused_before_any_call(
-    tmp_path: Path, name: str, vlan_id: int, same: str, outcome: str
+async def test_adding_a_profile_vlan_with_the_id_of_a_local_one_is_refused(
+    tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    ui_add_edge_only(fake, state)
-    spoke_2_vlan(fake, state, 50).update(name=name, vlanId=vlan_id)
+    ui_add_edge_only(fake, state, vlan_id=40)
     folder = copy_hub_and_spokes(tmp_path)
     add_lab_vlan(folder)
-    sent = len(writes(fake))
-    report = await run(fake, load(folder), state)
-    assert report.refused == (
-        f"refused: profiles/ut1-spoke.yaml:vlans.40: adding VLAN 40 (lab) is"
-        f" refused while edge ut1-spoke-2 has local VLAN {vlan_id} ({name})"
-        f" with the same {same} in the VCO, {outcome}; remove it from the edge first"
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).refused == (
+        "refused: profiles/ut1-spoke.yaml:vlans.40: adding VLAN 40 (lab) is refused"
+        " while edge ut1-spoke-2 has local VLAN 40 (edgeonly) with the same VLAN ID in"
+        " the VCO, which would turn the local VLAN into a take-over of the profile's;"
+        " remove it from the edge first"
     )
-    assert len(writes(fake)) == sent
+    assert writes(fake, since) == []
+
+
+NEW_VLAN: Final = (
+    "  50:\n    name: {}\n    segment: Global Segment\n"
+    "    addressing: {{mode: shared, address: 172.16.50.1/24}}\n    advertise: false\n"
+)
+
+
+def name_profile_vlan(folder: Path, vlan_id: int, name: str) -> None:
+    if vlan_id == 50:
+        edit(folder, SPOKE_FILE, "models:\n", f"{NEW_VLAN.format(name)}models:\n")
+    else:
+        edit(folder, SPOKE_FILE, "name: guest", f"name: {name}")
+
+
+def name_refused(vlan_id: int, name: str, local: str = "cams") -> str:
+    return (
+        f"refused: profiles/ut1-spoke.yaml:vlans.{vlan_id}.name: the name {name} is"
+        f" refused while edge ut1-spoke-2 has local VLAN 40 ({local}), because the VCO"
+        " would then refuse every write of the edge's settings; give the local VLAN"
+        " another name in the edge's file"
+    )
+
+
+@pytest.mark.parametrize("name", ["cams", "CAMS"])
+@pytest.mark.parametrize("vlan_id", [20, 50])
+async def test_a_profile_vlan_does_not_get_the_name_of_an_edges_local_vlan(
+    tmp_path: Path, vlan_id: int, name: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    ui_add_edge_only(fake, state, name="cams", vlan_id=40)
+    folder = copy_hub_and_spokes(tmp_path)
+    name_profile_vlan(folder, vlan_id, name)
+    since = len(fake.calls)
+    refused = (await run(fake, load(folder), state)).refused
+    assert refused == name_refused(vlan_id, name)
+    assert writes(fake, since) == []
+
+
+async def test_a_name_that_a_local_vlan_already_shares_does_not_refuse_another_change(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    ui_add_edge_only(fake, state, name="Guest", vlan_id=40)
+    folder = copy_hub_and_spokes(tmp_path)
+    edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    assert (await run(fake, load(folder), state)).refused is None
+    guest = row_named(spoke_networks(fake), "guest")
+    assert guest["dhcp"]["leaseTimeSeconds"] == 43200
+
+
+@pytest.mark.parametrize("vlan_id", [20, 50])
+async def test_a_profile_vlan_gets_the_name_of_a_local_vlan_in_another_segment(
+    tmp_path: Path, vlan_id: int
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    ui_add_edge_only(fake, state, name="cams", vlan_id=40)
+    spoke_2_vlan(fake, state, 40)["segmentId"] = 1
+    for data in (spoke_settings(fake)["data"], edge_device_settings(fake, state)):
+        named = data["segments"][0]["segment"]
+        branch = named | {"segmentId": 1, "name": "Branch", "type": "REGULAR"}
+        data["segments"].append({"segment": branch})
+    folder = copy_hub_and_spokes(tmp_path)
+    name_profile_vlan(folder, vlan_id, "cams")
+    assert (await run(fake, load(folder), state)).refused is None
+    assert row_named(spoke_networks(fake), "cams")["vlanId"] == vlan_id
+
+
+async def with_cams(tmp_path: Path) -> tuple[FakeVco, Path, Path]:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    assert (await run(fake, stated(folder, add=CAMS), state)).ok
+    return fake, state, folder
+
+
+@pytest.mark.parametrize("vlan_id", [20, 50])
+@pytest.mark.parametrize("now", ["", CAMS.replace("cams", "doors")])
+async def test_a_profile_vlan_gets_the_name_that_an_edges_local_vlan_gives_up(
+    tmp_path: Path, vlan_id: int, now: str
+) -> None:
+    fake, state, folder = await with_cams(tmp_path)
+    edit(folder, SPOKE_2_FILE, CAMS, now)
+    name_profile_vlan(folder, vlan_id, "Cams")
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).ok
+    edge = edge_configuration(fake, state, SPOKE_2)
+    assert sent_modules(fake, since) == [
+        spoke_settings(fake)["id"],
+        device_settings_row(fake, edge)["id"],
+    ]
+    assert await converged(fake, load(folder), state)
+
+
+@pytest.mark.parametrize("now", ["", CAMS.replace("cams", "doors")])
+@pytest.mark.parametrize("held_by", ["edge", "local VLAN"])
+async def test_a_local_vlan_whose_new_name_is_held_still_has_its_name(
+    tmp_path: Path, now: str, held_by: str
+) -> None:
+    fake, state, folder = await with_cams(tmp_path)
+    if held_by == "edge":
+        make_segments_unreadable(fake, SPOKE_2.name)
+    else:
+        spoke_2_vlan(fake, state, 40)["dhcp"]["leaseTimeSeconds"] = "soon"
+    edit(folder, SPOKE_2_FILE, CAMS, now)
+    name_profile_vlan(folder, 20, "cams")
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).refused == name_refused(20, "cams")
+    assert writes(fake, since) == []
+
+
+async def test_a_local_vlan_named_in_the_vco_keeps_that_name_as_its_address_is_written(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_cams(tmp_path)
+    spoke_2_vlan(fake, state, 40)["name"] = "doors"
+    edit(folder, SPOKE_2_FILE, "10.2.40.1/26", "10.2.40.2/26")
+    name_profile_vlan(folder, 20, "doors")
+    since = len(fake.calls)
+    refused = (await run(fake, load(folder), state)).refused
+    assert refused == name_refused(20, "doors", local="doors")
+    assert writes(fake, since) == []
 
 
 async def test_a_held_vlan_id_change_does_not_refuse_the_run(tmp_path: Path) -> None:
@@ -217,6 +320,48 @@ async def test_a_held_vlan_id_change_does_not_refuse_the_run(tmp_path: Path) -> 
     rule = row_named(policy["data"]["segments"][0]["rules"], "critical-app")
     assert rule["action"]["QoS"]["txScheduler"]["priority"] == "low"
     assert row_named(spoke_networks(fake), "guest")["vlanId"] == 20
+
+
+@pytest.mark.parametrize("gone", ["another ID", "removed"])
+async def test_a_vlan_with_a_setting_changed_outside_does_not_leave_the_files(
+    tmp_path: Path, gone: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    spoke_2_vlan(fake, state, 20)["cidrIp"] = "10.2.20.9"
+    folder = copy_hub_and_spokes(tmp_path)
+    if gone == "removed":
+        remove_guest_vlan(folder)
+        remove_guest_addresses(folder, *SPOKE_EDGE_FILES)
+    else:
+        renumber(folder, corp=10, guest=21)
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).refused == (
+        "refused: Edge ut1-spoke-2 vlans.20.address: last applied, files and VCO all"
+        " differ; put VLAN 20 back in the files, settle it with adopt or rollback, then"
+        " change the ID"
+    )
+    assert writes(fake, since) == []
+
+
+@pytest.mark.parametrize("now", ["taken over", "shared"])
+async def test_a_vlan_changed_outside_that_stays_in_the_files_is_a_plain_conflict(
+    tmp_path: Path, now: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    spoke_2_vlan(fake, state, 20)["cidrIp"] = "10.2.20.9"
+    folder = copy_hub_and_spokes(tmp_path)
+    if now == "taken over":
+        docs = stated(folder, remove=GUEST, add=GUEST_OVERRIDE)
+    else:
+        guest = "name: guest\n    segment: Global Segment\n    addressing: "
+        shared = f"{guest}{{mode: shared, address: 172.16.20.1/24}}"
+        edit(folder, SPOKE_FILE, f"{guest}{{mode: per_edge}}", shared)
+        remove_guest_addresses(folder, *SPOKE_EDGE_FILES)
+        docs = load(folder)
+    assert (await run(fake, docs, state)).refused == (
+        "refused: Edge ut1-spoke-2 vlans.20.address: last applied, files and VCO all"
+        " differ"
+    )
 
 
 def add_outside_vlan(fake: FakeVco, state: Path) -> None:
@@ -298,60 +443,33 @@ async def test_rolling_back_one_field_of_a_vlan_deleted_in_the_vco_is_refused(
     assert writes(fake, since) == []
 
 
-PASSES: Final = (
-    "refused while edge ut1-spoke-2 takes it over in the VCO, which would pass the"
-    " take-over to VLAN corp; give it back on the edge first"
-)
-CARRIED: Final = (
-    "refused: profiles/ut1-spoke.yaml:vlans.20.name: changing the VLAN ID of"
-    " VLAN guest from 20 to 10 is refused while port GE1 of edge ut1-spoke-2 carries"
-    " VLAN ID 20 in the VCO, which would then be VLAN corp; take it off GE1 first"
-)
-
-
-@AWAITS_NEW_REFUSALS
-@pytest.mark.parametrize("guest", [10, 21])
-async def test_a_vlan_id_that_an_edge_takes_over_is_not_passed_to_another_vlan(
-    tmp_path: Path, guest: int
-) -> None:
-    fake, state, folder = await guest_taken_over(tmp_path)
-    renumber(folder, corp=20, guest=guest)
-    since = len(fake.calls)
-    assert (await run(fake, load(folder), state)).refused == (
-        "refused: profiles/ut1-spoke.yaml:vlans.20.name: changing the VLAN ID of"
-        f" VLAN guest from 20 to {guest} is {PASSES}"
-    )
-    assert writes(fake, since) == []
-
-
-async def test_two_vlans_swap_their_ids_once_the_edge_gives_its_take_over_back(
+async def test_a_vlan_gets_another_id_once_the_edge_gives_its_take_over_back(
     tmp_path: Path,
 ) -> None:
     fake, state, folder = await guest_taken_over(tmp_path)
     edit(folder, SPOKE_2_FILE, GUEST_OVERRIDE, "")
     edit(folder, SPOKE_2_FILE, "vlans:\n", f"vlans:\n{GUEST}")
     assert (await run(fake, load(folder), state)).ok
-    renumber(folder, corp=20, guest=10)
+    edit(folder, SPOKE_2_FILE, GUEST, "")
+    append(folder, GUEST_OVERRIDE)
+    renumber(folder, corp=10, guest=21)
     assert (await run(fake, load(folder), state)).ok
     assert await converged(fake, load(folder), state)
-    assert spoke_2_vlan(fake, state, 10)["cidrIp"] == "10.2.20.1"
+    assert spoke_2_vlan(fake, state, 21)["override"] is True
+    assert 20 not in spoke_vlans(fake, state, SPOKE_2)
 
 
-@AWAITS_NEW_REFUSALS
-async def test_a_vlan_id_that_an_edge_takes_over_is_not_reused_as_its_vlan_is_removed(
+async def test_a_vlan_gets_another_id_once_the_edges_own_port_is_off_it(
     tmp_path: Path,
 ) -> None:
-    fake, state, folder = await guest_taken_over(tmp_path)
-    edit(folder, SPOKE_2_FILE, GUEST_OVERRIDE, "")
-    remove_guest_vlan(folder)
-    remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
-    renumber(folder, corp=20, guest=20)
-    since = len(fake.calls)
-    assert (await run(fake, load(folder), state)).refused == (
-        "refused: profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest)"
-        f" is {PASSES}"
-    )
-    assert writes(fake, since) == []
+    fake, state, folder = await with_own_port(tmp_path, ON_GUEST)
+    edit(folder, SPOKE_2_FILE, ON_GUEST, own_port("{mode: access, vlan: 30}"))
+    assert (await run(fake, load(folder), state)).ok
+    edit(folder, SPOKE_2_FILE, own_port("{mode: access, vlan: 30}"), ON_GUEST)
+    renumber(folder, corp=10, guest=21)
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
+    assert spoke_2_port_vlans(fake, state) == [21]
 
 
 def own_port(port: str) -> str:
@@ -360,6 +478,9 @@ def own_port(port: str) -> str:
 
 ON_GUEST: Final = own_port("{mode: access, vlan: 20}")
 GUEST_UNTAGGED: Final = "{mode: trunk, vlans: [10, 20], untagged: 20}"
+CORP_OVERRIDE: Final = (
+    "overrides:\n  vlans:\n    10: {address: 10.2.10.1/25, advertise: true}\n"
+)
 
 
 async def with_own_port(tmp_path: Path, port: str) -> tuple[FakeVco, Path, Path]:
@@ -367,38 +488,151 @@ async def with_own_port(tmp_path: Path, port: str) -> tuple[FakeVco, Path, Path]
     folder = copy_hub_and_spokes(tmp_path)
     edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
     assert (await run(fake, stated(folder, add=port), state)).ok
-    renumber(folder, corp=20, guest=10)
     return fake, state, folder
 
 
-@AWAITS_NEW_REFUSALS
-async def test_a_vlan_id_that_an_edges_own_port_carries_is_not_passed_to_another_vlan(
+async def with_disabled_port(
+    tmp_path: Path, on_profile: str
+) -> tuple[FakeVco, Path, Path]:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    edit(folder, SPOKE_FILE, "{mode: access, vlan: 10}", on_profile)
+    edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
+    docs = stated(folder, add=own_port("{mode: disabled}"))
+    assert (await run(fake, docs, state)).ok
+    return fake, state, folder
+
+
+def spoke_2_port_vlans(fake: FakeVco, state: Path) -> Json:
+    return row_named(spoke_2_lan(fake, state)["interfaces"], "GE1")["vlanIds"]
+
+
+@pytest.mark.parametrize("change", ["removed", "another ID"])
+@pytest.mark.parametrize("disabled", [False, True])
+async def test_a_vlan_that_an_edges_own_port_carries_is_not_taken_away(
+    tmp_path: Path, change: str, *, disabled: bool
+) -> None:
+    if disabled:
+        on_guest = "{mode: access, vlan: 20}"
+        fake, state, folder = await with_disabled_port(tmp_path, on_guest)
+        edit(folder, SPOKE_FILE, on_guest, "{mode: access, vlan: 10}")
+    else:
+        fake, state, folder = await with_own_port(tmp_path, ON_GUEST)
+    if change == "removed":
+        remove_guest_vlan(folder)
+        remove_guest_addresses(folder, *SPOKE_EDGE_FILES)
+        if not disabled:
+            edit(folder, SPOKE_2_FILE, "vlan: 20", "vlan: 10")
+    else:
+        renumber(folder, corp=10, guest=21)
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).refused == (
+        "refused: profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
+        " refused while port GE1 of edge ut1-spoke-2 carries it in the VCO, which"
+        " refuses the change; take it off GE1 on the edge first"
+    )
+    assert writes(fake, since) == []
+
+
+async def test_a_removed_vlan_taken_over_and_on_an_own_port_is_one_problem(
     tmp_path: Path,
 ) -> None:
-    fake, state, folder = await with_own_port(tmp_path, ON_GUEST)
-    since = len(fake.calls)
-    assert (await run(fake, load(folder), state)).refused == CARRIED
-    assert writes(fake, since) == []
+    fake, state, folder = await guest_taken_over(tmp_path)
+    edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
+    docs = stated(folder, add="  interfaces:\n    GE1: {mode: access, vlan: 20}\n")
+    assert (await run(fake, docs, state)).ok
+    renumber(folder, corp=10, guest=21)
+    refused = (await run(fake, load(folder), state)).refused or ""
+    assert "edge ut1-spoke-2 takes it over in the VCO" in refused
+    assert "GE1" not in refused
 
 
-@AWAITS_NEW_REFUSALS
-@pytest.mark.parametrize(
-    ("before", "after"),
-    [("[20]", None), ("[20, 30]", "[10]"), ("[20]", "[20, 10]")],
-)
-async def test_a_trunk_edit_does_not_let_a_vlan_id_pass_under_an_edges_own_port(
-    tmp_path: Path, before: str, after: str | None
+def trade_corp_and_guest(folder: Path) -> None:
+    text = (folder / SPOKE_FILE).read_text()
+    swapped = {"  10:\n": "  20:\n", "  20:\n": "  10:\n"}
+    text = re.sub(r"(?m)^  [12]0:\n", lambda match: swapped[match[0]], text)
+    _ = (folder / SPOKE_FILE).write_text(text)
+
+
+@pytest.mark.parametrize("use", ["take-over", "own port", "untagged", "disabled port"])
+async def test_two_vlans_trade_names_and_settings_under_an_edge_that_uses_one(
+    tmp_path: Path, use: str
 ) -> None:
-    trunk = own_port(f"{{mode: trunk, vlans: {before}}}")
-    fake, state, folder = await with_own_port(tmp_path, trunk)
-    if after is None:
-        edit(folder, SPOKE_2_FILE, trunk.replace("20", "10"), "")
-        edit(folder, SPOKE_2_FILE, "  GE2: {}\n", "  GE1: {}\n  GE2: {}\n")
-    else:
-        edit(folder, SPOKE_2_FILE, before.replace("20", "10"), after)
+    match use:
+        case "take-over":
+            fake, state = await u1_applied(tmp_path)
+            folder = copy_hub_and_spokes(tmp_path)
+            corp = "  10: {address: 10.2.10.1/24}\n"
+            docs = stated(folder, remove=corp, add=CORP_OVERRIDE)
+            assert (await run(fake, docs, state)).ok
+        case "own port":
+            fake, state, folder = await with_own_port(tmp_path, ON_GUEST)
+        case "untagged":
+            trunk = own_port("{mode: trunk, vlans: [10, 20], untagged: 10}")
+            fake, state, folder = await with_own_port(tmp_path, trunk)
+        case _:
+            fake, state, folder = await with_disabled_port(tmp_path, GUEST_UNTAGGED)
+    before = deepcopy(spoke_vlans(fake, state, SPOKE_2))
+    ports = deepcopy(spoke_2_lan(fake, state).get("interfaces"))
+    trade_corp_and_guest(folder)
     since = len(fake.calls)
-    assert (await run(fake, load(folder), state)).refused == CARRIED
-    assert writes(fake, since) == []
+    assert (await run(fake, load(folder), state)).ok
+    assert sent_modules(fake, since) == [spoke_settings(fake)["id"]]
+    after = spoke_vlans(fake, state, SPOKE_2)
+    assert (after[10]["name"], after[20]["name"]) == ("guest", "corp")
+    for vlan_id, row in before.items():
+        kept = ("vlanId", "cidrIp", "cidrPrefix", "override")
+        assert [after[vlan_id][key] for key in kept] == [row[key] for key in kept]
+    assert spoke_2_lan(fake, state).get("interfaces") == ports
+    assert await converged(fake, load(folder), state)
+
+
+@pytest.mark.parametrize("guest", [10, 21])
+async def test_a_take_over_follows_its_vlan_to_another_id_as_the_old_one_stays(
+    tmp_path: Path, guest: int
+) -> None:
+    fake, state, folder = await guest_taken_over(tmp_path)
+    renumber(folder, corp=20, guest=guest)
+    assert (await run(fake, load(folder), state)).ok
+    rows = spoke_vlans(fake, state, SPOKE_2)
+    assert {n: row["name"] for n, row in rows.items() if row["override"]} == {
+        guest: "guest"
+    }
+    assert await converged(fake, load(folder), state)
+
+
+async def test_a_vlan_takes_the_id_of_a_removed_one_that_an_edge_gives_back(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await guest_taken_over(tmp_path)
+    edit(folder, SPOKE_2_FILE, GUEST_OVERRIDE, "")
+    remove_guest_vlan(folder)
+    remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
+    renumber(folder, corp=20, guest=20)
+    assert (await run(fake, load(folder), state)).ok
+    row = spoke_2_vlan(fake, state, 20)
+    assert (row["name"], row["override"]) == ("corp", False)
+    assert await converged(fake, load(folder), state)
+
+
+@pytest.mark.parametrize(
+    ("before", "now"),
+    [
+        ("{mode: access, vlan: 20}", "{mode: access, vlan: 10}"),
+        ("{mode: access, vlan: 20}", "{mode: access, vlan: 30}"),
+        ("{mode: trunk, vlans: [20, 30]}", "{mode: trunk, vlans: [10]}"),
+        (GUEST_UNTAGGED, "{mode: trunk, vlans: [10, 20], untagged: 10}"),
+        (GUEST_UNTAGGED, "{mode: trunk, vlans: [10, 20], untagged: drop}"),
+    ],
+)
+async def test_an_edges_own_port_changes_as_two_vlans_trade_names_and_settings(
+    tmp_path: Path, before: str, now: str
+) -> None:
+    fake, state, folder = await with_own_port(tmp_path, own_port(before))
+    trade_corp_and_guest(folder)
+    edit(folder, SPOKE_2_FILE, own_port(before), own_port(now))
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
 
 
 @pytest.mark.parametrize("own", ["take-over", "port"])
@@ -407,7 +641,6 @@ async def test_a_vlan_that_an_edge_takes_over_or_carries_is_renamed(
 ) -> None:
     if own == "port":
         fake, state, folder = await with_own_port(tmp_path, ON_GUEST)
-        renumber(folder, corp=20, guest=10)
     else:
         fake, state, folder = await guest_taken_over(tmp_path)
     edit(folder, SPOKE_FILE, "name: guest", "name: visitors")
@@ -426,129 +659,6 @@ async def test_rolling_back_part_of_an_entry_not_yet_applied_finds_no_drift(
     part = Named(SPOKE_2, ("local_vlans", "40", "address"))
     with pytest.raises(SelectionRefused, match="no drift or conflict to rollback"):
         _ = await rolled(fake, docs, state, part)
-
-
-@pytest.mark.parametrize("after", ["[20, 10]", "[10]"])
-async def test_two_vlans_swap_their_ids_where_an_edges_own_port_carries_both(
-    tmp_path: Path, after: str
-) -> None:
-    both = own_port("{mode: trunk, vlans: [10, 20], untagged: drop}")
-    fake, state, folder = await with_own_port(tmp_path, both)
-    edit(folder, SPOKE_2_FILE, "[20, 10]", after)
-    assert (await run(fake, load(folder), state)).ok
-    assert await converged(fake, load(folder), state)
-
-
-UNTAGGED: Final = (
-    "refused: profiles/ut1-spoke.yaml:vlans.20.name: changing the VLAN ID of"
-    " VLAN guest from 20 to 10 is refused while port GE1 of edge ut1-spoke-2 carries"
-    " VLAN ID 20 untagged in the VCO, which would then be VLAN corp; "
-)
-DROP_FIRST: Final = (
-    "have GE1 drop untagged traffic on the edge first, or name corp as its untagged"
-    " VLAN"
-)
-
-
-@AWAITS_NEW_REFUSALS
-@pytest.mark.parametrize("after", ["10", "drop"])
-async def test_the_vlan_id_that_an_edges_own_trunk_carries_untagged_is_not_passed(
-    tmp_path: Path, after: str
-) -> None:
-    fake, state, folder = await with_own_port(tmp_path, own_port(GUEST_UNTAGGED))
-    edit(folder, SPOKE_2_FILE, "untagged: 10", f"untagged: {after}")
-    since = len(fake.calls)
-    assert (await run(fake, load(folder), state)).refused == UNTAGGED + DROP_FIRST
-    assert writes(fake, since) == []
-
-
-async def test_an_edges_own_trunk_names_the_vlan_its_untagged_id_passes_to(
-    tmp_path: Path,
-) -> None:
-    fake, state, folder = await with_own_port(tmp_path, own_port(GUEST_UNTAGGED))
-    edit(folder, SPOKE_2_FILE, "untagged: 10", "untagged: 20")
-    assert (await run(fake, load(folder), state)).ok
-    assert await converged(fake, load(folder), state)
-
-
-async def with_disabled_port(
-    tmp_path: Path, on_profile: str
-) -> tuple[FakeVco, Path, Path]:
-    fake, state = await u1_applied(tmp_path)
-    folder = copy_hub_and_spokes(tmp_path)
-    edit(folder, SPOKE_FILE, "{mode: access, vlan: 10}", on_profile)
-    edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
-    docs = stated(folder, add=own_port("{mode: disabled}"))
-    assert (await run(fake, docs, state)).ok
-    renumber(folder, corp=20, guest=10)
-    return fake, state, folder
-
-
-@pytest.mark.parametrize(
-    "after",
-    [
-        "{mode: disabled}",
-        "{mode: trunk, vlans: [10, 20], untagged: 20}",
-        "{mode: access, vlan: 20}",
-        "{mode: access, vlan: 30}",
-    ],
-)
-@pytest.mark.parametrize(
-    "untagged", [pytest.param(True, marks=AWAITS_NEW_REFUSALS), False]
-)
-async def test_a_vlan_id_is_not_passed_under_a_port_that_an_edge_has_disabled(
-    tmp_path: Path, after: str, *, untagged: bool
-) -> None:
-    on_profile = GUEST_UNTAGGED if untagged else "{mode: access, vlan: 20}"
-    fake, state, folder = await with_disabled_port(tmp_path, on_profile)
-    edit(folder, SPOKE_2_FILE, "{mode: disabled}", after)
-    since = len(fake.calls)
-    refused = (await run(fake, load(folder), state)).refused or ""
-    if untagged:
-        assert refused.startswith(UNTAGGED)
-    assert refused.endswith("give GE1 back on the edge first, which enables it")
-    assert writes(fake, since) == []
-
-
-@pytest.mark.parametrize("after", ["{mode: disabled}", "{mode: access, vlan: 30}"])
-async def test_a_profiles_trunk_names_the_vlan_its_untagged_id_passes_to(
-    tmp_path: Path, after: str
-) -> None:
-    fake, state, folder = await with_disabled_port(tmp_path, GUEST_UNTAGGED)
-    edit(folder, SPOKE_FILE, "untagged: 10", "untagged: 20")
-    edit(folder, SPOKE_2_FILE, "{mode: disabled}", after)
-    assert (await run(fake, load(folder), state)).ok
-    assert await converged(fake, load(folder), state)
-
-
-async def test_two_vlans_swap_their_ids_once_the_edge_gives_its_disabled_port_back(
-    tmp_path: Path,
-) -> None:
-    fake, state, folder = await with_disabled_port(tmp_path, GUEST_UNTAGGED)
-    renumber(folder, corp=20, guest=10)
-    edit(folder, SPOKE_2_FILE, own_port("{mode: disabled}"), "")
-    edit(folder, SPOKE_2_FILE, "  GE2: {}\n", "  GE1: {}\n  GE2: {}\n")
-    assert (await run(fake, load(folder), state)).ok
-    renumber(folder, corp=20, guest=10)
-    assert (await run(fake, load(folder), state)).ok
-    assert await converged(fake, load(folder), state)
-
-
-@pytest.mark.parametrize("other", [pytest.param(20, marks=AWAITS_NEW_REFUSALS), 30])
-@pytest.mark.parametrize(
-    ("before", "now"),
-    [
-        ("{mode: access, vlan: 20}", "{mode: access, vlan: 10}"),
-        (GUEST_UNTAGGED, "{mode: trunk, vlans: [20, 10], untagged: 10}"),
-    ],
-)
-async def test_two_vlans_swap_their_ids_as_an_edges_own_port_leaves_one(
-    tmp_path: Path, before: str, now: str, other: int
-) -> None:
-    fake, state, folder = await with_own_port(tmp_path, own_port(before))
-    edit(folder, SPOKE_2_FILE, now, f"{{mode: access, vlan: {other}}}")
-    assert (await run(fake, load(folder), state)).ok
-    assert await converged(fake, load(folder), state)
 
 
 @pytest.mark.parametrize(

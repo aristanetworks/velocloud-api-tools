@@ -21,13 +21,24 @@ from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.compare import FieldChange, FieldOutcome
 from pyvelo.manage.draft.planning import draft_plan
 from pyvelo.manage.flatten import Flat
+from pyvelo.manage.local_vlan_waits import (
+    KeptVlan,
+    by_name,
+    local_vlans_waiting,
+)
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.steps import Hold, HoldCause, KeptWith, WaitedVlan
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import SPOKE, SPOKE_2, copy_hub_and_spokes, edit, load
-from vlan_override_helpers import SPOKE_2_FILE, spoke_2_lan, spoke_2_networks
+from vlan_override_helpers import (
+    SPOKE_2_FILE,
+    append,
+    spoke_2_lan,
+    spoke_2_networks,
+)
 
 OWN_GE2: Final = "overrides:\n  interfaces:\n    GE2: {{mode: access, vlan: {}}}\n"
 
@@ -41,19 +52,14 @@ def local(**vlans: int) -> str:
     return f"local_vlans:\n{''.join(rows)}"
 
 
-def append(files: Path, text: str) -> None:
-    with (files / SPOKE_2_FILE).open("a") as file:
-        _ = file.write(text)
-
-
 def rows(fake: FakeVco, state: Path) -> dict[int, str]:
     return {row["vlanId"]: row["name"] for row in spoke_2_networks(fake, state)}
 
 
-def waits(setting: str, vlan: str = "guest (VLAN ID 20)") -> str:
+def waits(setting: str, vlan: str = "VLAN 20 (guest)", change: str = "removal") -> str:
     return (
-        f"? Edge ut1-spoke-2 {setting}: waits while Profile ut1-spoke keeps VLAN"
-        f" {vlan}, whose removal is held with {HELD_WITH}\n"
+        f"? Edge ut1-spoke-2 {setting}: waits while Profile ut1-spoke keeps {vlan},"
+        f" whose {change} is held with {HELD_WITH}\n"
     )
 
 
@@ -86,7 +92,7 @@ async def finishes(fake: FakeVco, files: Path, state: Path, provider: Json) -> N
 
 
 @pytest.mark.parametrize(
-    ("name", "vlan_id"), [("cams", 20), ("guest", 20), ("guest", 50)]
+    ("name", "vlan_id"), [("cams", 20), ("guest", 20), ("guest", 50), ("Guest", 50)]
 )
 async def test_a_local_vlan_waits_for_the_name_and_id_of_a_vlan_the_profile_keeps(
     tmp_path: Path, name: str, vlan_id: int
@@ -138,7 +144,39 @@ async def test_a_local_vlan_waits_for_the_id_of_a_vlan_that_gets_another_id(
     report, _ = await held_run(fake, files, state)
     assert rows(fake, state) == {10: "corp", 20: "guest", 30: "voice"}
     text = render_report(report)
-    assert waits("local_vlans.30.name", "voice (VLAN ID 30)") in text
+    assert waits("local_vlans.30.name", "VLAN 30 (voice)") in text
+
+
+async def test_a_local_vlan_waits_for_the_name_that_a_profile_vlan_gives_up(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, "name: guest", "name: visitors")
+    append(files, local(Guest=40))
+    since = len(fake.calls)
+    report, provider = await held_run(fake, files, state)
+    assert writes(fake, since) == []
+    text = render_report(report)
+    assert waits("local_vlans.40.name", change="new name") in text
+    assert stuck("local_vlans.40") in text
+    await finishes(fake, files, state, provider)
+    assert rows(fake, state) == {10: "corp", 20: "visitors", 30: "voice", 40: "Guest"}
+
+
+@pytest.mark.parametrize(
+    ("segment", "waiting"), [("Branch", []), (GLOBAL_SEGMENT, [40])]
+)
+def test_a_local_vlan_waits_only_for_a_name_in_its_own_segment(
+    tmp_path: Path, segment: str, waiting: list[int]
+) -> None:
+    files = copy_hub_and_spokes(tmp_path)
+    append(files, local(guests=40))
+    edge = load(files).edges[SPOKE_2.name]
+    vlan = WaitedVlan(20, "Guests", segment, "new name")
+    kept = {20: KeptVlan(vlan, ("vlans", "20", "name"))}
+    found = local_vlans_waiting(edge, kept, by_name(kept))
+    assert [vlan_id for vlan_id, _ in found] == waiting
 
 
 async def test_only_the_port_that_carries_a_waiting_local_vlan_waits_with_it(
@@ -163,15 +201,16 @@ async def test_only_the_port_that_carries_a_waiting_local_vlan_waits_with_it(
     await finishes(fake, files, state, provider)
 
 
+@pytest.mark.parametrize("new", ["cams", "Cams"])
 async def test_a_local_vlan_waits_for_the_name_that_a_waiting_one_still_has(
-    tmp_path: Path,
+    tmp_path: Path, new: str
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     append(files, local(cams=40))
     assert (await run(fake, load(files), state)).ok
     remove_guest(files)
-    edit(files, SPOKE_2_FILE, local(cams=40), local(guest=40, cams=41))
+    edit(files, SPOKE_2_FILE, local(cams=40), local(guest=40, **{new: 41}))
     report, provider = await held_run(fake, files, state)
     assert rows(fake, state) == {10: "corp", 20: "guest", 30: "voice", 40: "cams"}
     text = render_report(report)
@@ -214,6 +253,25 @@ async def test_a_local_vlan_stays_while_the_port_that_leaves_it_waits(
     await finishes(fake, files, state, provider)
 
 
+async def test_a_new_edge_whose_local_vlan_needs_a_name_not_yet_given_up_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, "name: guest", "name: visitors")
+    add_spoke_3(files)
+    with (files / SPOKE_3_FILE).open("a") as file:
+        _ = file.write(local(Guest=40))
+    _ = make_cloud_security_unreadable(fake, SPOKE.name)
+    since = len(fake.calls)
+    assert (await run(fake, load(files), state)).refused == (
+        f"refused: {SPOKE_3_FILE}:local_vlans.40: profile ut1-spoke keeps VLAN 20"
+        " (guest), whose new name is held, and this edge is new; make the profile"
+        " readable first"
+    )
+    assert writes(fake, since) == []
+
+
 async def test_a_new_edge_with_a_local_vlan_that_would_wait_is_refused(
     tmp_path: Path,
 ) -> None:
@@ -226,9 +284,9 @@ async def test_a_new_edge_with_a_local_vlan_that_would_wait_is_refused(
     _ = make_cloud_security_unreadable(fake, SPOKE.name)
     since = len(fake.calls)
     assert (await run(fake, load(files), state)).refused == (
-        f"refused: {SPOKE_3_FILE}:local_vlans.30: profile ut1-spoke keeps VLAN voice"
-        " (VLAN ID 30), whose removal is held, and this edge is new; make the"
-        " profile readable first"
+        f"refused: {SPOKE_3_FILE}:local_vlans.30: profile ut1-spoke keeps VLAN 30"
+        " (voice), whose removal is held, and this edge is new; make the profile"
+        " readable first"
     )
     assert writes(fake, since) == []
 
@@ -236,7 +294,7 @@ async def test_a_new_edge_with_a_local_vlan_that_would_wait_is_refused(
 def test_a_draft_names_the_profile_that_a_local_vlan_waits_for() -> None:
     path, held_field = ("local_vlans", "20", "name"), ("segments", "a", "firewall")
     change = FieldChange(path, FieldOutcome.HELD, ABSENT, "cams", ABSENT, "no rule")
-    vlan = WaitedVlan("guest", 20, "removal")
+    vlan = WaitedVlan(20, "guest", GLOBAL_SEGMENT, "removal")
     kept_with = KeptWith(SPOKE, path[:2], waits_for=vlan)
     hold = Hold(
         SPOKE_2, change, HoldCause.KEPT_WITH_OTHER, held_field, kept_with=kept_with
@@ -245,6 +303,6 @@ def test_a_draft_names_the_profile_that_a_local_vlan_waits_for() -> None:
     (refused,) = draft_plan(Plan(()), Schedule((), (hold,), ()), edited).refused
     assert refused == (
         "edge ut1-spoke-2: local_vlans[20].name cannot be changed while profile"
-        ' ut1-spoke keeps VLAN guest (VLAN ID 20): its segments["a"].firewall cannot'
+        ' ut1-spoke keeps VLAN 20 (guest): its segments["a"].firewall cannot'
         " be read: no rule"
     )

@@ -1,272 +1,173 @@
-"""Profile VLAN changes the VCO would carry into a managed edge's override rows.
+"""Profile VLAN changes that would harm a managed edge's own VLANs and ports.
 
 override row = an edge VLAN row with `override` true: a take-over of a profile VLAN,
     or a local VLAN when the profile has no row with its VLAN ID.
-port row = an edge switched port row, which takes over a profile port and names
-    the VLANs it carries by VLAN ID.
+own port = an edge's switched port row, which names the VLANs it carries by VLAN ID.
 """
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from functools import cached_property
 from pathlib import PurePosixPath
-from typing import NamedTuple
+from typing import NamedTuple, Self
 
 from pyvelo.core.json import Json, whole
-from pyvelo.manage.bindings.helpers import as_list, module_data
+from pyvelo.manage.bindings.helpers import as_list, module_data, segment_ids
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
-from pyvelo.manage.bindings.vlans_get import (
-    override_networks,
-    vlan_id_of,
-    vlan_names,
-)
-from pyvelo.manage.checks.after_run import AfterRun
-from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.bindings.vlans_get import override_networks, vlan_id_of
+from pyvelo.manage.checks.after_run import AfterRun, ProfileAfter, vlan_names_at
+from pyvelo.manage.flatten import FieldPath, entry_of, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.model.edge_overrides import PORT_OVERRIDES
-from pyvelo.manage.model.vlan import vlan_label
+from pyvelo.manage.model.edge_overrides import LOCAL_VLANS
+from pyvelo.manage.model.vlan import VlanName, name_key, vlan_label
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.snapshot import (
-    EdgeWire,
-    Snapshot,
-    edge_record_family,
-    vco_name,
-)
+from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_name
+
+type _Rows = Mapping[int, Mapping[str, Json]]
 
 
 def profile_vlan_problems(
     documents: Documents, snapshot: Snapshot, after: AfterRun
 ) -> Iterator[Problem]:
-    """Each profile VLAN removed, renumbered or added over a managed edge's row.
+    """Each profile VLAN removed, added or named against a managed edge's settings.
 
     An edge whose move to another profile is held counts for the one it stays on.
-    A port that the run makes an access port on another VLAN is left to that write,
-    and so is a trunk for which the files name the VLAN its untagged ID passes to.
     """
-    vlans_after = {name: after.profile(name).vlans() for name in documents.profiles}
+    changes = {
+        name: change
+        for name in documents.profiles
+        if (
+            change := _VlanChange.of(
+                documents.files.get(ResourceKey("Profile", name)), after.profile(name)
+            )
+        )
+    }
     for name in documents.edges:
         wire = snapshot.edges.get(name)
         if wire is None or wire.profile is None or after.moves(name):
             continue
-        profile = vco_name(wire.profile.record)
-        if (vlans := vlans_after.get(profile)) is None:
+        if (change := changes.get(vco_name(wire.profile.record))) is None:
             continue
-        file = documents.files.get(ResourceKey("Profile", profile))
-        change = _VlanChange(file, vlan_names(wire.profile), vlans)
-        taken_over: set[int] = set()
-        for row in override_networks(wire):
-            vlan_id = vlan_id_of(row)
-            if vlan_id is None:
-                continue
-            if vlan_id not in change.had:
-                local = row.get("name")
-                named = local if isinstance(local, str) else None
-                yield from _added(file, change.new, name, named, vlan_id)
-            elif problems := change.taken_away(
-                vlan_id, _TakenOver(name, change.passes_to(vlan_id))
-            ):
-                taken_over.add(vlan_id)
-                yield from problems
-        for port in _own_ports(wire, after, ResourceKey("Edge", name), profile):
-            # The VCO accepts the change for a port whose VLAN the edge also takes over.
-            for vlan_id in sorted((port.ids & change.had.keys()) - taken_over):
-                held = _Carried(name, port, _passes_under(change, port, vlan_id))
-                yield from change.taken_away(vlan_id, held)
-
-
-class _TakenOver(NamedTuple):
-    edge: str
-    passes_to: str | None
-    """The other profile VLAN that gets its VLAN ID."""
-
-    def why(self, kept: str) -> str:
-        if self.passes_to is not None:
-            return (
-                f"edge {self.edge} takes it over in the VCO, which would pass the"
-                f" take-over to VLAN {self.passes_to}; give it back on the edge first"
-            )
-        return (
-            f"edge {self.edge} takes it over in the VCO, which would keep {kept} as"
-            " a local VLAN of the edge; give it back on the edge first"
-        )
-
-
-class _OwnPort(NamedTuple):
-    """An edge's switched port row, and what the files state for it after the run."""
-
-    name: str
-    ids: frozenset[int]
-    untagged: int | None
-    disabled: bool
-    access_after: Json
-    """The VLAN of the edge's own access port; None for another port."""
-    untagged_after: Json
-    """A trunk's untagged VLAN: the profile's for a disabled row, which copies it."""
-
-
-class _Passed(NamedTuple):
-    to: str
-    """The other profile VLAN that gets the VLAN ID."""
-    only_untagged: bool
-    """Whether the port keeps its VLANs, but not the one it carries untagged."""
-
-
-class _Carried(NamedTuple):
-    edge: str
-    port: _OwnPort
-    passed: _Passed | None
-
-    @property
-    def passes_to(self) -> str | None:
-        """The other profile VLAN that gets its VLAN ID."""
-        return None if self.passed is None else self.passed.to
-
-    def why(self, kept: str) -> str:
-        port = self.port.name
-        if self.passed is None:
-            return (
-                f"port {port} of edge {self.edge} carries {kept} in the VCO, which"
-                f" refuses the change; take it off {port} on the edge first"
-            )
-        to, only_untagged = self.passed
-        carries = f"{kept} untagged" if only_untagged else kept
-        if self.port.disabled:
-            remedy = f"give {port} back on the edge first, which enables it"
-        elif only_untagged:
-            remedy = (
-                f"have {port} drop untagged traffic on the edge first, or name {to} as"
-                " its untagged VLAN"
-            )
-        else:
-            remedy = f"take it off {port} first"
-        return (
-            f"port {port} of edge {self.edge} carries {carries} in the VCO, which would"
-            f" then be VLAN {to}; {remedy}"
-        )
+        overrides = {
+            vlan_id: row
+            for row in override_networks(wire)
+            if (vlan_id := vlan_id_of(row)) is not None
+        }
+        yield from _removed(change, name, wire, overrides)
+        yield from _added(change, name, overrides)
+        local = {n: row for n, row in overrides.items() if n not in change.had}
+        named = _local_names(local, segment_ids(wire.profile), after, name)
+        yield from _named(change, name, named)
 
 
 @dataclass(frozen=True)
 class _VlanChange:
-    """A profile's VLANs before and after a run."""
+    """A profile's VLANs before and after a run that writes them."""
 
     file: PurePosixPath | None
-    had: Mapping[int, str]
-    """Each VLAN's name by VLAN ID before."""
-    vlans: Mapping[int, str]
-    """Each VLAN's name by VLAN ID after."""
+    had: Mapping[int, VlanName]
+    has: Mapping[int, VlanName]
 
-    @cached_property
-    def new(self) -> dict[int, str]:
-        """The VLANs whose VLAN ID the profile did not have."""
-        return {n: name for n, name in self.vlans.items() if n not in self.had}
+    @classmethod
+    def of(cls, file: PurePosixPath | None, profile: ProfileAfter) -> Self | None:
+        """The change of *profile*'s VLANs; None if the run leaves them as stored."""
+        has = profile.vlans()
+        return None if has is None else cls(file, profile.stored_vlans(), has)
 
-    def keeps(self, ids: frozenset[int]) -> bool:
-        """Whether *ids* are the same VLANs before and after."""
-        before = {self.had[vlan_id] for vlan_id in ids if vlan_id in self.had}
-        return before == {
-            self.vlans[vlan_id] for vlan_id in ids if vlan_id in self.vlans
-        }
-
-    def passes_to(self, vlan_id: int, *, only_if_own_stays: bool = False) -> str | None:
-        """The other VLAN that *vlan_id* passes to; None if it stays or is renamed.
-
-        With *only_if_own_stays*, also None if the run removes its own VLAN.
-        """
-        own, now = self.had[vlan_id], self.vlans.get(vlan_id)
-        if now is None or now == own:
-            return None
-        if own not in self.vlans.values() and (
-            only_if_own_stays or now not in self.had.values()
-        ):
-            return None
-        return now
-
-    def taken_away(self, vlan_id: int, held: _TakenOver | _Carried) -> list[Problem]:
-        """What is wrong with *vlan_id* leaving its VLAN while *held* has it."""
-        if held.passes_to is None and vlan_id in self.vlans:
-            return []
-        label = vlan_label(vlan_id, self.had[vlan_id])
-        at: FieldPath = ("vlans", str(vlan_id))
-        if vlan_id in self.vlans:
-            return [
-                Problem(
-                    self.file,
-                    render_path((*at, "name")),
-                    f"naming {label} {self.vlans[vlan_id]} is refused while"
-                    f" {held.why(f'VLAN ID {vlan_id}')}",
-                )
-            ]
-        return [
-            Problem(
-                self.file,
-                render_path(at),
-                f"removing {label} is refused while {held.why('it')}",
-            )
-        ]
+    def problem(self, vlan_id: int, message: str, *field: str) -> Problem:
+        """What is wrong with the profile's VLAN *vlan_id*, or with *field* of it."""
+        at: FieldPath = ("vlans", str(vlan_id), *field)
+        return Problem(self.file, render_path(at), message)
 
 
-def _own_ports(
-    wire: EdgeWire, after: AfterRun, edge: ResourceKey, profile: str
-) -> Iterator[_OwnPort]:
-    on_edge = after.settings(edge).leaves
-    family = edge_record_family(wire.record)
+class _OwnPort(NamedTuple):
+    name: str
+    ids: frozenset[int]
+
+
+def _own_ports(wire: EdgeWire) -> Iterator[_OwnPort]:
     for row in edge_switched_rows(module_data(wire, "deviceSettings")):
-        name = row.get("name")
-        if not isinstance(name, str):
-            continue
-        untagged = whole(row.get("untaggedVlan"))
-        named = [*map(whole, as_list(row.get("vlanIds"))), untagged]
-        ids = frozenset(vlan_id for vlan_id in named if vlan_id is not None)
-        disabled = row.get("disabled") is True
-        if disabled:
-            access, untagged_after = None, after.profile(profile).untagged(family, name)
-        else:
-            path = (*PORT_OVERRIDES, name)
-            is_access = on_edge.get((*path, "mode")) == "access"
-            access = on_edge.get((*path, "vlan")) if is_access else None
-            untagged_after = on_edge.get((*path, "untagged"))
-        yield _OwnPort(name, ids, untagged, disabled, access, untagged_after)
+        if isinstance(name := row.get("name"), str):
+            carried = (*as_list(row.get("vlanIds")), row.get("untaggedVlan"))
+            ids = (whole(vlan_id) for vlan_id in carried)
+            yield _OwnPort(name, frozenset(n for n in ids if n is not None))
 
 
-def _passes_under(change: _VlanChange, port: _OwnPort, vlan_id: int) -> _Passed | None:
-    """The VLAN that *vlan_id* passes to while *port* carries it, if that is refused."""
-    stays = change.keeps(port.ids)
-    if stays and vlan_id != port.untagged:
-        return None
-    if port.access_after not in {None, vlan_id}:
-        return None
-    to = change.passes_to(vlan_id, only_if_own_stays=True)
-    if to is None or (stays and vlan_id == port.untagged_after):
-        return None
-    return _Passed(to, only_untagged=stays)
-
-
-def _added(
-    file: PurePosixPath | None,
-    new: Mapping[int, str],
-    edge: str,
-    local: str | None,
-    vlan_id: int,
+def _removed(
+    change: _VlanChange, edge: str, wire: EdgeWire, overrides: _Rows
 ) -> Iterator[Problem]:
-    for new_id, name in new.items():
-        if new_id == vlan_id:
-            same = "VLAN ID"
-            outcome = (
-                "which would turn the local VLAN into a take-over of the profile's"
-            )
-        elif name == local:
-            same = "name"
-            outcome = (
-                f"which would leave the edge two VLANs named {name}, which its file"
-                " cannot state"
-            )
-        else:
-            continue
-        yield Problem(
-            file,
-            render_path(("vlans", str(new_id))),
-            f"adding {vlan_label(new_id, name)} is refused while edge {edge} has"
-            f" local {vlan_label(vlan_id, local)} with the same {same} in the VCO,"
-            f" {outcome}; remove it from the edge first",
+    removed = change.had.keys() - change.has.keys()
+
+    def refused(vlan_id: int, why: str) -> Problem:
+        label = vlan_label(vlan_id, change.had[vlan_id].name)
+        return change.problem(vlan_id, f"removing {label} is refused while {why}")
+
+    taken_over = removed & overrides.keys()
+    for vlan_id in sorted(taken_over):
+        yield refused(
+            vlan_id,
+            f"edge {edge} takes it over in the VCO, which would keep it as a local"
+            " VLAN of the edge; give it back on the edge first",
         )
+    for port, ids in _own_ports(wire):
+        # The VCO accepts the change for a port whose VLAN the edge also takes over.
+        for vlan_id in sorted((ids & removed) - taken_over):
+            yield refused(
+                vlan_id,
+                f"port {port} of edge {edge} carries it in the VCO, which refuses the"
+                f" change; take it off {port} on the edge first",
+            )
+
+
+def _added(change: _VlanChange, edge: str, overrides: _Rows) -> Iterator[Problem]:
+    added = change.has.keys() - change.had.keys()
+    for vlan_id in sorted(added & overrides.keys()):
+        stored = overrides[vlan_id].get("name")
+        local = vlan_label(vlan_id, stored if isinstance(stored, str) else None)
+        yield change.problem(
+            vlan_id,
+            f"adding {vlan_label(vlan_id, change.has[vlan_id].name)} is refused while"
+            f" edge {edge} has local {local} with the same VLAN ID in the VCO, which"
+            " would turn the local VLAN into a take-over of the profile's; remove it"
+            " from the edge first",
+        )
+
+
+def _named(
+    change: _VlanChange, edge: str, local: Mapping[int, VlanName]
+) -> Iterator[Problem]:
+    """Each name the run gives a VLAN of the profile that one of *local* has."""
+    had = {vlan_id: name_key(vlan) for vlan_id, vlan in change.had.items()}
+    taken = {
+        name_key(vlan): vlan_label(vlan_id, vlan.name)
+        for vlan_id, vlan in local.items()
+        if vlan_id not in change.has
+    }
+    for vlan_id, vlan in sorted(change.has.items()):
+        key = name_key(vlan)
+        if key != had.get(vlan_id) and key in taken:
+            yield change.problem(
+                vlan_id,
+                f"the name {vlan.name} is refused while edge {edge} has local"
+                f" {taken[key]}, because the VCO would then refuse every write of the"
+                " edge's settings; give the local VLAN another name in the edge's file",
+                "name",
+            )
+
+
+def _local_names(
+    stored: _Rows, segments: Mapping[int, str], after: AfterRun, edge: str
+) -> dict[int, VlanName]:
+    """The edge's local VLANs after the run: *stored*, with what the run writes."""
+    key = ResourceKey("Edge", edge)
+    written = {entry_of(change.path, LOCAL_VLANS) for change in after.changes(key)}
+    found: dict[int, VlanName] = {}
+    for vlan_id, row in stored.items():
+        name, segment_id = row.get("name"), whole(row.get("segmentId"))
+        segment = None if segment_id is None else segments.get(segment_id)
+        if str(vlan_id) in written or segment is None:
+            continue
+        if isinstance(name, str):
+            found[vlan_id] = VlanName(name, segment)
+    stated = vlan_names_at(LOCAL_VLANS, after.settings(key).leaves)
+    return found | {n: vlan for n, vlan in stated.items() if str(n) in written}

@@ -16,6 +16,7 @@ from pyvelo.manage.model import Edge, Profile, ResourceKey, Wanted
 from pyvelo.manage.model.edge import stays_on
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, PORT_OVERRIDES
 from pyvelo.manage.model.profile import vlans_carried
+from pyvelo.manage.model.vlan import NameKey, name_key
 from pyvelo.manage.read import Seen, held_in
 from pyvelo.manage.steps import (
     Hold,
@@ -53,7 +54,8 @@ def kept_vlans(
         match change.path:
             case ("vlans", number, "name") if (vlan_id := int(number)) in before.vlans:
                 what = "new name" if vlan_id in after.vlans else "removal"
-                vlan = WaitedVlan(before.vlans[vlan_id].name, vlan_id, what)
+                was = before.vlans[vlan_id]
+                vlan = WaitedVlan(vlan_id, was.name, was.segment, what)
                 found[vlan_id] = KeptVlan(vlan, field)
             case _:
                 pass
@@ -61,17 +63,17 @@ def kept_vlans(
 
 
 def local_vlans_waiting(
-    edge: Edge, kept: Mapping[int, KeptVlan], names: Mapping[str, KeptVlan]
+    edge: Edge, kept: Mapping[int, KeptVlan], names: Mapping[NameKey, KeptVlan]
 ) -> Iterator[tuple[int, KeptVlan]]:
     """Each local VLAN of *edge* that needs a VLAN ID in *kept* or a name in *names*."""
     for vlan_id, local in edge.local_vlans.items():
-        if (why := kept.get(vlan_id) or names.get(local.name)) is not None:
+        if (why := kept.get(vlan_id) or names.get(name_key(local))) is not None:
             yield vlan_id, why
 
 
-def by_name(kept: Mapping[int, KeptVlan]) -> dict[str, KeptVlan]:
-    """*kept* by the name that the VCO still has."""
-    return {each.vlan.name: each for each in kept.values()}
+def by_name(kept: Mapping[int, KeptVlan]) -> dict[NameKey, KeptVlan]:
+    """*kept* by the name that the VCO still has, in its segment."""
+    return {name_key(each.vlan): each for each in kept.values()}
 
 
 def _local(vlan_id: int) -> FieldPath:
@@ -83,7 +85,7 @@ def _more(
 ) -> _Waiting:
     """What waits given that *waiting* does, by its path in the file or the VCO."""
     still = {
-        local.name: why
+        name_key(local): why
         for vlan_id, local in stored.local_vlans.items()
         if (why := waiting.get(_local(vlan_id))) is not None
     }
