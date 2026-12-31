@@ -307,8 +307,7 @@ EDGE_READS: Final = (
     EdgeReadCase(
         "edge fixed IPs",
         {"fixedIp": [PRINTER_ROW | {"lanIp": "10.72.1.20"}]},
-        ': fixed["0"]: 10.72.1.20 is outside 10.71.1.0/24;'
-        " write an address in the network",
+        ADDRESSED,
     ),
     *(
         EdgeReadCase(
@@ -339,16 +338,21 @@ EDGE_READS: Final = (
     ),
     EdgeReadCase(
         "edge fixed IPs",
-        {"fixedIp": [PRINTER_ROW]},
+        {"fixedIp": [PRINTER_ROW, PRINTER_ROW | {"lanIp": "172.16.30.20"}]},
         ": fixed IPs on a shared VLAN are not supported yet",
         SHARED_VLAN_ID,
+    ),
+    EdgeReadCase(
+        "edge fixed IPs", {"fixedIp": [PRINTER_ROW]}, WITH_PRINTER, SHARED_VLAN_ID
+    ),
+    EdgeReadCase(
+        "edge row vs profile", {"bindEdgeAddress": False}, WITH_PRINTER, SHARED_VLAN_ID
     ),
     *(
         EdgeReadCase(
             "edge row vs profile",
             fragment,
-            ": the row differs from the profile's;"
-            " the next profile write will rewrite it",
+            ": the row differs from the profile's",
         )
         for fragment in (
             {"pingResponse": False},
@@ -359,7 +363,7 @@ EDGE_READS: Final = (
     EdgeReadCase(
         "edge row vs profile",
         {"ospf": {"enabled": True, "override": False}},
-        ": the row differs from the profile's; the next profile write will rewrite it",
+        ": the row differs from the profile's",
         profile={"ospf": ABSENT},
     ),
     EdgeReadCase(
@@ -371,7 +375,7 @@ EDGE_READS: Final = (
     EdgeReadCase(
         "edge row vs profile",
         {"ospf": {"enabled": False, "override": True}},
-        ": the row differs from the profile's; the next profile write will rewrite it",
+        ": the row differs from the profile's",
         profile={"ospf": ABSENT},
     ),
     EdgeReadCase(

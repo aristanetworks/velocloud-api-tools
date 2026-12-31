@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping
 from typing import final
 
 from pyvelo.core.json import Absent, Json, copy_json
+from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlan,
@@ -17,6 +18,7 @@ from pyvelo.manage.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.manage.bindings.vlan_override_rows import (
     fixed_ip_rows,
     fixed_ips,
+    fixed_within,
     inherited_vlan_row,
     local_base,
     own_keys,
@@ -36,6 +38,12 @@ def _address(row: _Row, taken: ProfileVlan, address: EdgeVlan | None) -> None:
     if not isinstance(vlan.addressing, PerEdge):
         if address is not None:
             raise PutError(f"VLAN {name!r} is shared: the edge has no own address")
+        stored = fixed_ips("edge row", row)
+        if isinstance(stored, Unrepresentable):
+            return
+        kept = fixed_within(stored, vlan.addressing.address.network)
+        if kept != stored:
+            row["fixedIp"] = fixed_ip_rows(kept)
         return
     length = vlan.addressing.prefix_length
     if address is None:
@@ -94,7 +102,10 @@ class VlanRows:
                 if taken.name not in value:
                     continue
                 self._inherit(row, taken)
+            before = dict(row)
             _address(row, taken, value.get(taken.name))
+            if row != before:
+                row["bindEdgeAddress"] = taken.made.get("bindEdgeAddress")
         self._store()
 
     def _store(self) -> None:

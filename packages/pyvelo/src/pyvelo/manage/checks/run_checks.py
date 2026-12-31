@@ -15,6 +15,7 @@ from pyvelo.manage.checks.ports_in_use import port_use_problems
 from pyvelo.manage.checks.profile_refusals import profile_refusals
 from pyvelo.manage.checks.profile_vlan_refusals import profile_vlan_problems
 from pyvelo.manage.checks.proposed_run import Check, ProposedRun, reads_nothing
+from pyvelo.manage.checks.shared_vlan_refusals import shared_vlan_problems
 from pyvelo.manage.checks.wan_overlay_guard import stranding_problems
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.problems import Problem
@@ -35,6 +36,7 @@ CHECKS: Final[tuple[Check, ...]] = (
     reads_nothing(
         lambda run: profile_vlan_problems(run.documents, run.snapshot, run.after)
     ),
+    reads_nothing(shared_vlan_problems),
     reads_nothing(kept_vlan_problems),
     stranding_problems,
     lambda run: edge_subinterface_problems(

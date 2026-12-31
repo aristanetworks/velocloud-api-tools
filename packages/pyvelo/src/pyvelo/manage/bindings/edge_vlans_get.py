@@ -6,7 +6,12 @@ from typing import NamedTuple, NotRequired, TypedDict
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import as_object, overrides, segment_ids, typed
-from pyvelo.manage.bindings.vlan_override_rows import OWN_KEYS, fixed_ips, read_own
+from pyvelo.manage.bindings.vlan_override_rows import (
+    OWN_KEYS,
+    fixed_ips,
+    fixed_within,
+    read_own,
+)
 from pyvelo.manage.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
 from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
@@ -35,7 +40,8 @@ def _differs(
     own: tuple[str, ...] = ()
     if isinstance(vlan[1].addressing, PerEdge):
         own = OWN_KEYS if raw.get("cidrIp") is not None else ("cidrIp", "cidrPrefix")
-    row = _with(raw, made, *own, "interfaces", "override", "fixedIp")
+    # A profile write leaves the edge's bindEdgeAddress; the VCO goes by the profile's.
+    row = _with(raw, made, *own, "bindEdgeAddress", "interfaces", "override", "fixedIp")
     for key in ("dhcp", "ospf"):
         inner, made_inner = raw.get(key), made.get(key)
         # Without the profile's block, only override false inherits from the profile.
@@ -43,10 +49,7 @@ def _differs(
             row[key] = _with(inner, as_object(made_inner), "override")
     if read_vlan(row, segments) == vlan:
         return None
-    return Unrepresentable(
-        f"{label}: the row differs from the profile's;"
-        " the next profile write will rewrite it"
-    )
+    return Unrepresentable(f"{label}: the row differs from the profile's")
 
 
 def unaddressed_prefix(stored: Json, made: Mapping[str, Json], length: int) -> bool:
@@ -77,7 +80,9 @@ def _own(
         return fixed
     if not isinstance(addressing := vlan.addressing, PerEdge):
         return _without_fixed(
-            label, fixed, "fixed IPs on a shared VLAN are not supported yet"
+            label,
+            fixed_within(fixed, addressing.address.network),
+            "fixed IPs on a shared VLAN are not supported yet",
         )
     length = addressing.prefix_length
     if row["cidrIp"] is None and unaddressed_prefix(row["cidrPrefix"], made, length):

@@ -8,8 +8,8 @@ Inherited row: the profile's row, the three flags false, the edge's own keys, fi
     IPs and `interfaces` kept.
 """
 
-from collections.abc import Mapping
-from ipaddress import IPv4Interface
+from collections.abc import Iterable, Mapping
+from ipaddress import IPv4Interface, IPv4Network
 from typing import Final, NotRequired, TypedDict
 
 from pyvelo.core.json import Json, copy_json, dig, is_dict, whole
@@ -137,7 +137,7 @@ def _settings_of(
     base: Mapping[str, Json],
     segments: Mapping[int, str],
 ) -> Read[Vlan]:
-    swapped = (*_EDGE_KEYS, "override")
+    swapped = (*_EDGE_KEYS, "override", "bindEdgeAddress")
     row = {key: value for key, value in raw.items() if key not in swapped}
     row |= {key: base[key] for key in swapped if key in base}
     for key in _FLAGGED:
@@ -165,6 +165,15 @@ def _pool(label: str, raw: Mapping[str, Json], vlan: EdgeVlan) -> Read[Pool | No
     return None if found == default_pool(vlan.address.network.prefixlen) else found
 
 
+def fixed_within(fixed: Iterable[FixedIp], network: IPv4Network) -> tuple[FixedIp, ...]:
+    """The *fixed* IPs in *network*.
+
+    An edge keeps the others when its VLAN is made shared, and the VCO then refuses
+    every write of its device settings.
+    """
+    return tuple(each for each in fixed if each.address in network)
+
+
 def read_own(
     label: str, raw: Mapping[str, Json], fixed: tuple[FixedIp, ...]
 ) -> Read[EdgeVlan]:
@@ -184,7 +193,12 @@ def read_own(
     pool = _pool(label, raw, plain)
     if isinstance(pool, Unrepresentable):
         return pool
-    return built(label, lambda: EdgeVlan(address=address, pool=pool, fixed=fixed))
+    return built(
+        label,
+        lambda: EdgeVlan(
+            address=address, pool=pool, fixed=fixed_within(fixed, address.network)
+        ),
+    )
 
 
 class _FixedWire(TypedDict):

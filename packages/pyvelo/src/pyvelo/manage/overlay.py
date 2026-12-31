@@ -11,6 +11,7 @@ from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
 from pyvelo.manage.bindings import BY_KIND
 from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.compare import FieldChange
 from pyvelo.manage.flatten import (
     FieldPath,
     Leaves,
@@ -19,6 +20,7 @@ from pyvelo.manage.flatten import (
     item_type,
     render_path,
     shape_of,
+    starts_with,
     tagged_member,
     under,
 )
@@ -32,6 +34,7 @@ from pyvelo.manage.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagg
 from pyvelo.manage.read import field_adapter
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import Write
+from pyvelo.manage.units import unit_of
 
 _RENAMED: Final = RENAMED_FROM[0]
 _PARTLY_LEFT: Final = "part of it would stay without the rest: it would have {}"
@@ -138,7 +141,9 @@ def written(
         stated = flatten(desired)
         stand_in = under(stated.leaves, held)
         base = replace(read, leaves={**read.leaves, **stand_in, **write.resent})
-        leaves = dict(with_changes(base, write.changes).leaves)
+        leaves = _taken_over(
+            desired.kind, write.changes, with_changes(base, write.changes).leaves
+        )
         if held:
             own = (base.leaves, stated.leaves)
             _refuse_new_problems(type(observed), own, leaves)
@@ -165,6 +170,27 @@ def written(
         parts["segments"] = checked
     with _checking(model, ()):
         return _checked(model, parts, whole=not held)
+
+
+def _taken_over(
+    kind: Kind, changes: Iterable[FieldChange], leaves: Leaves
+) -> dict[FieldPath, Json]:
+    """*leaves* without the inherited side of each unit that *changes* take over.
+
+    An earlier write of the profile can give the edge an inherited value there.
+    """
+    gone = {
+        unit.inherited
+        for change in changes
+        if change.desired is not ABSENT
+        and (unit := unit_of(kind, change.path)) is not None
+        and starts_with(change.path, unit.overridden)
+    }
+    return {
+        path: value
+        for path, value in leaves.items()
+        if not any(starts_with(path, side) for side in gone)
+    }
 
 
 def _refuse_new_problems(
