@@ -80,18 +80,18 @@ def under(leaves: Leaves, fields: Iterable[FieldPath]) -> dict[FieldPath, Json]:
     return {p: v for p, v in leaves.items() if within(p, fields)}
 
 
-def segment_order(segment: str) -> tuple[int, int, str]:
-    """A sort key for one part of a path: digits as numbers, then names as text."""
-    if not _DIGITS.fullmatch(segment):
-        return 1, 0, segment
-    # int() refuses very long digits; the segment itself keeps 010 and 10 apart.
-    number = segment.lstrip("0")
-    return 0, len(number), number + segment
+def name_order(name: str) -> tuple[int, int, str]:
+    """A sort key for names and parts of paths: digits as numbers, then text."""
+    if not _DIGITS.fullmatch(name):
+        return 1, 0, name
+    # int() refuses very long digits; the name itself keeps 010 and 10 apart.
+    number = name.lstrip("0")
+    return 0, len(number), number + name
 
 
 def path_order(path: FieldPath) -> tuple[tuple[int, int, str], ...]:
     """A sort key for paths that puts `vlans.2` before `vlans.10`."""
-    return tuple(map(segment_order, path))
+    return tuple(map(name_order, path))
 
 
 def in_path_order[V](values: Mapping[FieldPath, V]) -> list[tuple[FieldPath, V]]:

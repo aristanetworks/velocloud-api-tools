@@ -28,9 +28,9 @@ from pyvelo.manage.flatten import (
     Flat,
     flatten,
     in_path_order,
+    name_order,
     render_path,
     render_value,
-    segment_order,
     shape_of,
     within,
 )
@@ -322,7 +322,7 @@ def role_differences(
     if not isinstance(observation.value, Profile):
         return
     for name, segment in sorted(
-        observation.value.segments.items(), key=lambda item: segment_order(item[0])
+        observation.value.segments.items(), key=lambda item: name_order(item[0])
     ):
         if within(("segments", name, "vpn", "backhaul"), observation.held):
             continue

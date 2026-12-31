@@ -15,8 +15,8 @@ from pyvelo.manage.flatten import (
     is_model,
     item_type,
     marked,
+    name_order,
     render_path,
-    segment_order,
     unwrap,
 )
 from pyvelo.manage.markers import MarkerSite, map_keys
@@ -109,7 +109,7 @@ def _lacking(
     if not isinstance(value, dict):
         return
     dropped = state.dropped.get((key, binding_field(path)), frozenset())
-    names = sorted(set(map_keys(value)) - dropped, key=segment_order)
+    names = sorted(set(map_keys(value)) - dropped, key=name_order)
     for target in state.via(key, marker):
         if target not in state.exists:
             continue
