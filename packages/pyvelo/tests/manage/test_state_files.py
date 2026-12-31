@@ -36,7 +36,7 @@ from pyvelo.manage.state_text import (
     leaves_text,
     sending_of,
 )
-from schedule_helpers import GROUP, HUB, SPOKE
+from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_2
 from state_helpers import (
     HELD_EDGE,
     NEW,
@@ -58,6 +58,7 @@ from state_helpers import (
 
 VALUES: Final = flat({("a",): 1})
 SPOKE_FILE: Final = "lab/resources/profiles/ut1-spoke.yaml"
+SPOKE_2_FILE: Final = "lab/resources/edges/ut1-spoke-2.yaml"
 
 
 def opened(root: Path) -> State:
@@ -578,7 +579,13 @@ VLANS_BY_NAME: Final[tuple[tuple[str, Json], ...]] = (
         "models.edge6X0.interfaces.GE2",
         {"mode": "trunk", "untagged": "corp", "vlans": []},
     ),
+    ("models.edge6X0.interfaces.GE1", {"mode": "access", "vlan": "drop"}),
+    (
+        "models.edge6X0.interfaces.GE2",
+        {"mode": "trunk", "untagged": "drop", "vlans": ["drop"]},
+    ),
     ("overrides.interfaces.GE1.vlan", "voice"),
+    ("overrides.interfaces.GE1.vlan", "drop"),
     ("overrides.interfaces.GE2.untagged", "corp"),
     ("overrides.interfaces.GE2.vlans.corp", True),
     ('overrides.interfaces.GE2.vlans["100"]', True),
@@ -586,22 +593,59 @@ VLANS_BY_NAME: Final[tuple[tuple[str, Json], ...]] = (
 BY_NAME: Final = "recorded with VLAN names as keys, which this version does not read"
 
 
+def two_recorded(store: Store) -> None:
+    recorded(store)
+    store.set_id(SPOKE_2, 2)
+    store.record(SPOKE_2, VALUES)
+
+
+@pytest.mark.parametrize("file", [SPOKE_FILE, SPOKE_2_FILE], ids=["profile", "edge"])
 @pytest.mark.parametrize(("line", "value"), VLANS_BY_NAME)
 def test_a_line_that_records_vlans_by_name_is_refused(
-    tmp_path: Path, line: str, value: Json
+    tmp_path: Path, line: str, value: Json, file: str
 ) -> None:
     message = f"{line}: {BY_NAME}"
     with pytest.raises(BadLineError, match=f"^{re.escape(message)}$"):
         _ = leaves_of({line: value})
     with pytest.raises(BadLineError, match=f"^{re.escape(message)}$"):
         _ = sending_of({"fields": [], "leaves": {line: value}})
-    written(tmp_path, recorded)
+    written(tmp_path, two_recorded)
     text = f"a: 1\n{key_text(line)}: {json_text(value)}\n"
-    _ = (tmp_path / SPOKE_FILE).write_text(text)
-    with pytest.raises(
-        StateError, match=f"^{re.escape(f'{SPOKE_FILE}:2: {message}')}$"
-    ):
+    _ = (tmp_path / file).write_text(text)
+    with pytest.raises(StateError, match=f"^{re.escape(f'{file}:2: {message}')}$"):
         _ = stored(tmp_path)
+
+
+BY_NAME_LINE: Final = 'vlans.guest.segment: "Global Segment"\n'
+SAVED_BY_NAME: Final[Mapping[str, tuple[str, str]]] = {
+    "building/profiles/ut1-spoke.yaml": (
+        BY_NAME_LINE,
+        "building/profiles/ut1-spoke.yaml:1",
+    ),
+    "sending/profiles/ut1-spoke.yaml": (
+        'fields: []\nleaves: {"vlans.guest.segment": "Global Segment"}\n',
+        "sending/profiles/ut1-spoke.yaml",
+    ),
+    "saving.json": (
+        json.dumps({"files": {"building/profiles/ut1-spoke.yaml": BY_NAME_LINE}}),
+        "building/profiles/ut1-spoke.yaml:1",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SAVED_BY_NAME)
+@pytest.mark.parametrize("read", READERS.values(), ids=READERS)
+def test_a_state_in_flight_that_records_vlans_by_name_is_refused(
+    tmp_path: Path, read: Callable[[Path], State], name: str
+) -> None:
+    text, shown = SAVED_BY_NAME[name]
+    written(tmp_path, building)
+    _ = (tmp_path / "lab" / name).write_text(text)
+    before = contents(tmp_path)
+    message = f"lab/{shown}: vlans.guest.segment: {BY_NAME}"
+    with pytest.raises(StateError, match=f"^{re.escape(message)}$"):
+        _ = read(tmp_path)
+    assert contents(tmp_path) == before
 
 
 @pytest.mark.parametrize("field", ["vlans.guest", 'local_vlans["100"].address'])

@@ -9,9 +9,16 @@ from pathlib import PurePosixPath
 from typing import Final, NamedTuple, final
 
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.manage.flatten import FieldPath, Leaves, parse_path, render_path
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Leaves,
+    entry_of,
+    parse_path,
+    render_path,
+)
 from pyvelo.manage.model import ResourceKey, kind_named
 from pyvelo.manage.model.common import LAG_NAMES, VLAN_ID_PATTERN
+from pyvelo.manage.model.edge_overrides import PORT_OVERRIDES, VLAN_MAPS
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.state import (
@@ -139,38 +146,41 @@ def _is_earlier_lag(path: FieldPath) -> bool:
 
 def _through_vlan_key(path: FieldPath) -> FieldPath | None:
     """*path* up to and with the key of the VLAN it lies in, if it lies in one."""
-    match path:
-        case ("vlans" | "local_vlans", _, *_):
-            return path[:2]
-        case ("overrides", "vlans", _, *_):
-            return path[:3]
-        case ("overrides", "interfaces", _, "vlans", _):
+    for at in VLAN_MAPS:
+        if entry_of(path, at) is not None:
+            return path[: len(at) + 1]
+    match entry_of(path, PORT_OVERRIDES), path[len(PORT_OVERRIDES) + 1 :]:
+        case str(), ("vlans", _):
             return path
         case _:
             return None
 
 
-def _port_vlans(path: FieldPath, value: Json) -> list[Json]:
-    """The VLANs that *value*, a recorded port or one setting of it, names."""
+def _port_settings(path: FieldPath, value: Json) -> Mapping[str, Json]:
+    """The settings, by name, of the port that *value* is recorded for, if it is."""
     match path:
         case ("models", _, "interfaces", _) if is_dict(value):
-            vlans = value.get("vlans")
-            members = vlans if is_list(vlans) else []
-            return [value.get("vlan"), value.get("untagged"), *members]
-        case ("overrides", "interfaces", _, "vlan" | "untagged"):
-            return [value]
+            return value
+        case (*at, _, setting) if tuple(at) == PORT_OVERRIDES:
+            return {setting: value}
         case _:
-            return []
+            return {}
+
+
+def _names_vlan(port: Mapping[str, Json]) -> bool:
+    """Whether the settings *port* hold a VLAN's name; an untagged drop is none."""
+    vlans, untagged = port.get("vlans"), port.get("untagged")
+    carried = [port.get("vlan"), *(vlans if is_list(vlans) else [])]
+    if untagged != "drop":
+        carried.append(untagged)
+    return any(isinstance(vlan, str) for vlan in carried)
 
 
 def _is_vlan_by_name(text: str, path: FieldPath, value: Json) -> bool:
     """Whether line *text*, read as *path*, records a VLAN by its name, not its ID."""
     keyed = _through_vlan_key(path)
     if keyed is None:
-        return any(
-            isinstance(vlan, str) and vlan != "drop"
-            for vlan in _port_vlans(path, value)
-        )
+        return _names_vlan(_port_settings(path, value))
     # A name of digits was written in quotes, which parse_path does not keep.
     is_id = _VLAN_ID.fullmatch(keyed[-1]) and text.startswith(render_path(keyed))
     return not is_id or path[len(keyed) :] == ("vlan_id",)
