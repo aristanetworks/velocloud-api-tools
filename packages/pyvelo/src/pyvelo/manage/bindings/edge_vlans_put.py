@@ -24,7 +24,7 @@ from pyvelo.manage.bindings.vlan_override_rows import (
     own_keys,
     taken_over_row,
 )
-from pyvelo.manage.bindings.vlans_get import is_local, row_name, vlan_id_of
+from pyvelo.manage.bindings.vlans_get import is_local, networks, row_name, vlan_id_of
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.manage.model.vlan import (
     DhcpServer,
@@ -82,6 +82,11 @@ class VlanRows:
         self._lan = lan_block(module)
         self._rows = rows_at(self._lan, "networks")
         self._by_id: dict[int | None, _Row] = {}
+        self._stored_fixed = {
+            vlan_id_of(row): row["fixedIp"]
+            for row in networks(wire)
+            if "fixedIp" in row
+        }
         self._store()
 
     def addresses(self, value: Mapping[int, EdgeVlan]) -> None:
@@ -180,6 +185,9 @@ class VlanRows:
             if row is not None
             else {"interfaces": [*vlan_ports(self._wire, vlan_id)]}
         )
+        # `addresses` empties the fixed IPs of a row the edge still inherited.
+        if vlan_id in self._stored_fixed:
+            stored = stored | {"fixedIp": self._stored_fixed[vlan_id]}
         updated = taken_over_row(
             base, want, segment_id(self._wire, want.segment), stored=stored
         )

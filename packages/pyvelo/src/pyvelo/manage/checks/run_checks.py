@@ -8,6 +8,7 @@ from pyvelo.manage.checks.edge_subinterfaces import (
     move_subinterface_problems,
     override_subinterface_problems,
 )
+from pyvelo.manage.checks.hidden_fixed_ips import hidden_fixed_ip_problems
 from pyvelo.manage.checks.high_availability_checks import high_availability_problems
 from pyvelo.manage.checks.kept_vlan_refusals import kept_vlan_problems
 from pyvelo.manage.checks.port_take_overs import port_take_over_problems
@@ -35,6 +36,7 @@ CHECKS: Final[tuple[Check, ...]] = (
     reads_nothing(_profile_problems),
     reads_nothing(profile_vlan_problems),
     reads_nothing(shared_vlan_problems),
+    reads_nothing(hidden_fixed_ip_problems),
     reads_nothing(kept_vlan_problems),
     stranding_problems,
     lambda run: edge_subinterface_problems(
