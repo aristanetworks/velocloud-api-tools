@@ -5,6 +5,7 @@ from typing import Final, NamedTuple
 from execute_helpers import (
     configuration_named,
     device_settings_row,
+    make_cloud_security_unreadable,
     make_segments_unreadable,
     make_vlan_unreadable,
     run,
@@ -12,6 +13,7 @@ from execute_helpers import (
     u1_applied,
 )
 from fake_vco import FakeVco
+from held_vlan_helpers import remove_guest
 from pyvelo.core.json import ABSENT
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.flatten import flatten, starts_with
@@ -144,3 +146,15 @@ async def test_an_edge_whose_move_the_run_holds_does_not_move(tmp_path: Path) ->
     move_spoke_1(files)
     after = (await read(fake, load(files), root)).after
     assert not after.moves(SPOKE_1.name)
+
+
+async def test_the_view_leaves_out_what_an_edge_keeps_with_its_profile(
+    tmp_path: Path,
+) -> None:
+    fake, root = await u1_applied(tmp_path)
+    _ = make_cloud_security_unreadable(fake, SPOKE.name)
+    files = copy_hub_and_spokes(tmp_path)
+    remove_guest(files)
+    found = await read(fake, load(files), root)
+    assert found.after.changes(SPOKE_2) == ()
+    assert found.after.settings(SPOKE_2) == observed_flat(found.seen[SPOKE_2])
