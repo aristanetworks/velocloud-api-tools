@@ -1,6 +1,6 @@
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
@@ -17,7 +17,7 @@ from execute_helpers import (
     u1_applied,
     writes,
 )
-from fake_vco import FakeVco, held
+from fake_vco import DELETE_EDGE, UPDATE, FakeVco, held
 from fake_vco_seed import Row
 from fill_helpers import row_named
 from held_vlan_helpers import SPOKE_3_FILE, add_spoke_3, remove_guest
@@ -25,6 +25,7 @@ from hub_role_ways import own_rule
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import parse_path, render_path
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.run_report import render_report
 from pyvelo.manage.selection import Named, SelectionRefused
 from pyvelo.manage.state import StateError
 from schedule_documents import retiring
@@ -49,6 +50,7 @@ from schedule_helpers import (
 )
 from vlan_override_helpers import (
     CAMS,
+    CORP,
     GUEST,
     GUEST_OVERRIDE,
     NEW_VLAN,
@@ -444,36 +446,114 @@ async def test_a_run_stopped_after_a_profile_gives_up_a_vlan_resumes(
     assert await converged(fake, docs, state)
 
 
-@pytest.mark.parametrize(
-    ("name", "port", "may_carry"),
-    [
-        ("GE1", "{mode: access, vlan: 50}", True),
-        ("GE1", "{mode: disabled}", True),
-        ("GE1", "{mode: access, vlan: 10}", False),
-        ("GE3", "{mode: wan, addressing: dhcp, advertise: false}", False),
-    ],
-)
-async def test_a_vlan_is_given_up_after_an_edge_whose_port_may_carry_it_is_deleted(
-    tmp_path: Path, name: str, port: str, *, may_carry: bool
-) -> None:
+SPOKE_3: Final = ResourceKey("Edge", "ut1-spoke-3")
+ON_LAB: Final = "{mode: access, vlan: 50}"
+HUB_FILE: Final = "profiles/ut1-hub.yaml"
+AS_HUB: Final = "vpn: {hubs: [ut1-spoke-3]}"
+
+
+async def with_spoke_3(
+    tmp_path: Path, port: str, *, name: str = "GE1", is_hub: bool = False
+) -> tuple[FakeVco, Path, Path]:
     fake, state, folder = await with_lab_on_no_port(tmp_path)
     add_spoke_3(folder)
     edit(folder, SPOKE_3_FILE, f"  {name}: {{}}\n", "")
-    with (folder / SPOKE_3_FILE).open("a") as file:
-        _ = file.write(own_port(port).replace("GE1", name))
+    append(folder, own_port(port).replace("GE1", name), to=PurePosixPath(SPOKE_3_FILE))
+    if is_hub:
+        edit(folder, HUB_FILE, "vpn: {}", AS_HUB)
     assert (await run(fake, load(folder), state)).ok
     drop(folder, SPOKE_3_FILE)
     edit(folder, SPOKE_FILE, NEW_VLAN.format("lab"), "")
-    spoke_3 = ResourceKey("Edge", "ut1-spoke-3")
-    before = retiring(load(folder), spoke_3)
-    docs = retiring(stated(folder, add=CAMS.replace("cams", "lab")), spoke_3)
+    if is_hub:
+        edit(folder, HUB_FILE, AS_HUB, "vpn: {}")
+    return fake, state, folder
+
+
+def deletions_and_writes(fake: FakeVco, since: int) -> list[str]:
+    return [m for m in writes(fake, since) if m in {DELETE_EDGE, UPDATE}]
+
+
+MAY_CARRY: Final = [
+    ("GE1", ON_LAB, True),
+    ("GE1", "{mode: disabled}", True),
+    ("GE1", CORP, False),
+    ("GE3", "{mode: wan, addressing: dhcp, advertise: false}", False),
+]
+
+
+@pytest.mark.parametrize(("name", "port", "may_carry"), MAY_CARRY)
+async def test_an_edge_whose_port_may_carry_a_removed_vlan_is_deleted_first(
+    tmp_path: Path, name: str, port: str, *, may_carry: bool
+) -> None:
+    fake, state, folder = await with_spoke_3(tmp_path, port, name=name)
+    edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    docs = retiring(load(folder), SPOKE_3)
     since = len(fake.calls)
-    if may_carry:
-        refused = (await run(fake, docs, state)).refused
-        assert refused == edge_first("40 (lab)", "50 (lab)")
-        assert writes(fake, since) == []
-        assert (await run(fake, before, state)).ok
-    assert (await run(fake, docs, state)).ok
+    report = await run(fake, docs, state)
+    assert report.ok, render_report(report)
+    order = [DELETE_EDGE, UPDATE] if may_carry else [UPDATE, DELETE_EDGE]
+    assert deletions_and_writes(fake, since) == order
+    assert 50 not in {row["vlanId"] for row in spoke_networks(fake)}
+    assert await converged(fake, docs, state)
+
+
+async def test_a_deleted_edge_that_also_takes_the_removed_vlan_over_goes_last(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_lab_on_no_port(tmp_path)
+    add_spoke_3(folder)
+    edit(folder, SPOKE_3_FILE, "  GE1: {}\n", "")
+    edit(folder, SPOKE_3_FILE, GUEST, "")
+    own = f"{GUEST_OVERRIDE}  interfaces:\n    GE1: {{mode: access, vlan: 20}}\n"
+    append(folder, own, to=PurePosixPath(SPOKE_3_FILE))
+    assert (await run(fake, load(folder), state)).ok
+    drop(folder, SPOKE_3_FILE)
+    remove_guest(folder)
+    edit(folder, SPOKE_FILE, "lease: 24h}\n  30:", "lease: 12h}\n  30:")
+    docs = retiring(load(folder), SPOKE_3)
+    since = len(fake.calls)
+    report = await run(fake, docs, state)
+    assert report.ok, render_report(report)
+    assert deletions_and_writes(fake, since)[-1] == DELETE_EDGE
+
+
+@pytest.mark.parametrize("name", ["40: {name: lab", "50: {name: other"])
+async def test_an_edge_takes_a_vlan_that_the_port_of_a_deleted_one_carries(
+    tmp_path: Path, name: str
+) -> None:
+    fake, state, folder = await with_spoke_3(tmp_path, ON_LAB)
+    docs = retiring(stated(folder, add=CAMS.replace("40: {name: cams", name)), SPOKE_3)
+    since = len(fake.calls)
+    report = await run(fake, docs, state)
+    assert report.ok, render_report(report)
+    assert deletions_and_writes(fake, since) == [DELETE_EDGE, UPDATE, UPDATE]
+    assert await converged(fake, docs, state)
+
+
+async def test_an_edge_that_a_resource_refers_to_is_not_deleted_before_a_vlan(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_spoke_3(tmp_path, ON_LAB, is_hub=True)
+    edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    since = len(fake.calls)
+    docs = retiring(load(folder), SPOKE_3)
+    assert (await run(fake, docs, state)).refused == (
+        "refused: profiles/ut1-spoke.yaml:vlans.50: removing VLAN 50 (lab) is refused"
+        " while port GE1 of edge ut1-spoke-3 carries it in the VCO, which refuses the"
+        " change; this run cannot delete the edge first, as it is used by Profile"
+        " ut1-hub; delete it in a run before"
+    )
+    assert writes(fake, since) == []
+
+
+async def test_a_disabled_port_without_the_vlan_does_not_refuse_the_run(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_spoke_3(tmp_path, "{mode: disabled}", is_hub=True)
+    edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    docs = retiring(load(folder), SPOKE_3)
+    report = await run(fake, docs, state)
+    assert report.ok, render_report(report)
     assert await converged(fake, docs, state)
 
 

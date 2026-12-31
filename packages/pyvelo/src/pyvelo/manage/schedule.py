@@ -279,6 +279,7 @@ def schedule(
     _refuse_steps(found)
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
     first = [s for k in sorted(found, key=resource_order) for s in found[k].first]
+    first.sort(key=lambda step: isinstance(step, Call))
     ordered = (*first, *_build(found, created, wanted), *_remove(found, observed))
     reported = check_steps(ordered, inputs, observed, foreign or {})
     held = [h for k in sorted(found, key=resource_order) for h in found[k].held]

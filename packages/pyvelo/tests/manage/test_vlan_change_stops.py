@@ -181,6 +181,12 @@ async def removed_as_the_edge_with_a_port_on_it_is_deleted(root: Path) -> Start:
     return fake, state, files
 
 
+async def changed_as_the_edge_with_a_port_on_it_is_deleted(root: Path) -> Start:
+    fake, state, files = await removed_as_the_edge_with_a_port_on_it_is_deleted(root)
+    edit(files, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    return fake, state, files
+
+
 def port_moved(port: str) -> Change:
     async def change(root: Path) -> Start:
         fake, state, files = await applied(root)
@@ -218,6 +224,9 @@ CHANGES: Final[dict[str, Change]] = {
     "local VLAN gets the freed name and ID": freed("50: {name: lab", had_one=True),
     "removed, edge with a port on it deleted": (
         removed_as_the_edge_with_a_port_on_it_is_deleted
+    ),
+    "removed beside another change, edge with a port on it deleted": (
+        changed_as_the_edge_with_a_port_on_it_is_deleted
     ),
     "port moved, edge keeps it": port_moved(CORP),
     "port moved, edge disables it": port_moved("{mode: disabled}"),

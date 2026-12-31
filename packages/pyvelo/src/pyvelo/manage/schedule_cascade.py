@@ -28,10 +28,16 @@ from pyvelo.manage.flatten import (
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.local_vlan_waits import KeptVlan, waiting_changes
-from pyvelo.manage.markers import KeysOfSite, keys_of_sites, map_keys, via_name
+from pyvelo.manage.markers import (
+    KeysOfSite,
+    keys_of_sites,
+    map_keys,
+    references,
+    via_name,
+)
 from pyvelo.manage.model import Profile, Resource, ResourceKey, Wanted
 from pyvelo.manage.model.edge_overrides import VLAN_OVERRIDES
-from pyvelo.manage.plan import Plan
+from pyvelo.manage.plan import Plan, resource_order
 from pyvelo.manage.read import (
     Observation,
     Seen,
@@ -66,6 +72,17 @@ def seen_value(observed: Seen, key: ResourceKey) -> Resource | None:
     """The observed value of *key*, or None."""
     seen = observed.get(key)
     return seen.value if seen is not None else None
+
+
+def referrers_of(key: ResourceKey, observed: Seen) -> list[ResourceKey]:
+    """The resources that refer to *key* in the VCO."""
+    return [
+        other
+        for other in sorted(observed, key=resource_order)
+        if other != key
+        and (value := seen_value(observed, other)) is not None
+        and key in references(value)
+    ]
 
 
 def _applied(comparison: ResourceComparison | None) -> set[FieldPath]:

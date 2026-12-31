@@ -31,7 +31,7 @@ from pyvelo.manage.model.vlan import (
 from pyvelo.manage.profile_effects import changes_after
 from pyvelo.manage.read import Seen, observed_flat
 from pyvelo.manage.safety import ScheduleInputs, removed_keys
-from pyvelo.manage.schedule_cascade import Found, seen_value
+from pyvelo.manage.schedule_cascade import Found, referrers_of, seen_value
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import ResourceSteps, Write
 
@@ -71,17 +71,14 @@ def _may_carry(port: PortOverride, freed: _Freed) -> bool:
     return isinstance(port, Disabled) or any(n in freed for n in vlans_carried(port))
 
 
-def _carried_until_deleted(
-    freed: _Freed, profile: str, inputs: ScheduleInputs, observed: Seen
-) -> bool:
-    """Whether an own port of an edge that the run deletes may carry one of *freed*."""
-    return any(
-        _may_carry(port, freed)
-        for key, comparison in inputs.comparisons.items()
-        if comparison.action is Action.REMOVE
-        and isinstance(edge := seen_value(observed, key), Edge)
-        and edge.profile == profile
-        for port in edge.port_overrides.values()
+def _carries_one(edge: Edge, freed: _Freed) -> bool:
+    """Whether a port of *edge* may have one of *freed* it does not take over.
+
+    The VCO refuses to remove such a VLAN from the edge's profile.
+    """
+    left = {n: vlan for n, vlan in freed.items() if n not in edge.vlan_overrides}
+    return bool(left) and any(
+        _may_carry(port, left) for port in edge.port_overrides.values()
     )
 
 
@@ -208,10 +205,9 @@ def _gives_one_up(
 
 
 def freed_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
-    """*found* with each removal of a VLAN that an edge's write needs gone before it.
+    """*found* with each removal of a VLAN before the edge writes that need it gone.
 
-    The VCO refuses the removal while an edge's own port carries the VLAN, so it stays
-    after the deletion of an edge with such a port.
+    An edge that the run deletes goes before such a write when its port may carry one.
     """
     moved: Found = {}
     for key, steps in found.items():
@@ -223,11 +219,30 @@ def freed_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
             _gives_one_up(key.name, edge, found, inputs, observed) for edge in found
         ):
             continue
-        if _carried_until_deleted(freed, key.name, inputs, observed):
-            continue
         moved[key] = replace(
             steps,
             build=(*steps.build, replace(write, phase="build")),
             remove=tuple(step for step in steps.remove if step is not write),
         )
+    return _deleted_first(found | moved, inputs, observed)
+
+
+def _deleted_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
+    """*found* with each deletion of an edge that a profile's write needs gone.
+
+    An edge that another resource refers to stays last, as that must change first.
+    """
+    moved: Found = {}
+    for key, comparison in inputs.comparisons.items():
+        edge = seen_value(observed, key)
+        if comparison.action is not Action.REMOVE or not isinstance(edge, Edge):
+            continue
+        theirs = found.get(ResourceKey("Profile", edge.profile), ResourceSteps())
+        write = theirs.settings_write
+        if write is None or write.phase != "build" or key not in found:
+            continue
+        freed = _freed(write, inputs, observed)
+        if _carries_one(edge, freed) and not referrers_of(key, observed):
+            steps = found[key]
+            moved[key] = replace(steps, first=steps.remove, remove=())
     return found | moved
