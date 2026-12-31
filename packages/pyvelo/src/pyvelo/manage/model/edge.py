@@ -111,8 +111,8 @@ class _Place(NamedTuple):
     names: Collection[str]
     advice: str = ""
     """Where to state one that an earlier place states too."""
-    noun: str = ""
-    """What a message puts before a name, with a space."""
+    what: str = ""
+    """What the names are of, if a message says so, such as VLAN."""
 
 
 def _placed_twice(places: Iterable[_Place]) -> Iterator[FieldProblem]:
@@ -121,10 +121,11 @@ def _placed_twice(places: Iterable[_Place]) -> Iterator[FieldProblem]:
         for name in sorted(place.names, key=name_order):
             other = first.setdefault(name, place.path)
             if other != place.path:
+                subject = f"{place.what} {name}" if place.what else name
                 yield (
                     (*place.path, name),
                     (
-                        f"{place.noun}{name} is also in {render_path(other)};"
+                        f"{subject} is also in {render_path(other)};"
                         f" state it once: {place.advice}"
                     ),
                 )
@@ -257,7 +258,7 @@ class Edge(UserModel):
         advice = "in vlans to inherit the profile's VLAN or here to take it over"
         inherited = _Place(VLANS_FIELD, [*map(str, self.vlans)])
         overridden = [*map(str, self.vlan_overrides)]
-        taken = _Place(VLAN_OVERRIDES, overridden, advice, noun="VLAN ")
+        taken = _Place(VLAN_OVERRIDES, overridden, advice, what="VLAN")
         return [
             *_placed_twice((inherited, taken)),
             *same_name_problems(LOCAL_VLANS, self.local_vlans, what="local VLAN"),

@@ -108,11 +108,13 @@ def _vlan_id_in(value: object) -> int | None:
     return value if value in VLAN_IDS else None
 
 
-def _not_a_vlan_id(value: object, *, instead: str = "") -> ValueError:
+def _not_a_vlan_id(value: object, *, other: str | None = None) -> ValueError:
+    """The refusal of *value* where a VLAN ID, or the word *other*, is written."""
+    either = "" if other is None else f"{other} or "
     shown = str(value).lower() if isinstance(value, bool) else str(value)
     return ValueError(
-        f"{shown} is not {instead}a VLAN ID;"
-        f" write {instead}a number from {VLAN_IDS[0]} to {VLAN_IDS[-1]}"
+        f"{shown} is not {either}a VLAN ID;"
+        f" write {either}a number from {VLAN_IDS[0]} to {VLAN_IDS[-1]}"
     )
 
 
@@ -122,11 +124,11 @@ def _vlan_id(value: object) -> int:
     return number
 
 
-def _untagged_vlan(value: object) -> int | str:
+def _untagged_vlan(value: object) -> int | Literal["drop"]:
     if value == "drop":
         return "drop"
     if (number := _vlan_id_in(value)) is None:
-        raise _not_a_vlan_id(value, instead="drop or ")
+        raise _not_a_vlan_id(value, other="drop")
     return number
 
 

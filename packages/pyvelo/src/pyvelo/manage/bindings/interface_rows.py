@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, Literal, NamedTuple, TypedDict
+from typing import Final, NamedTuple, TypedDict
 
 from pyvelo.core.json import ABSENT, Json, dig, is_list, same_json, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
@@ -16,7 +16,7 @@ from pyvelo.manage.bindings.helpers import (
     unread_key,
 )
 from pyvelo.manage.flatten import render_value
-from pyvelo.manage.model.common import PORTS_NOT_LISTED
+from pyvelo.manage.model.common import PORTS_NOT_LISTED, UntaggedVlan
 from pyvelo.manage.model.profile import (
     Access,
     Interface,
@@ -194,7 +194,7 @@ def read_switched(
 
 def _untagged(
     label: str, value: Json, vlans: tuple[int, ...], at: RowContext
-) -> Read[int | Literal["drop"]]:
+) -> Read[UntaggedVlan]:
     if value == "drop":
         return "drop"
     vlan_id = whole(value)
