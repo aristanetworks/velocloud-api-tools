@@ -11,6 +11,7 @@ from pyvelo.client import EventRecoveryError
 from pyvelo.client.exceptions import (
     ConfigConflictError,
     NotForOneEnterpriseError,
+    OtherEnterpriseNamedError,
     StreamCursorError,
     VcoApiError,
     VcoClientNotInitializedError,
@@ -105,6 +106,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoReadOnlyError("configuration/updateConfigurationModule"),
         VcoHiddenSecretError("enterprise/insertEnterpriseService", "params.data.key"),
         NotForOneEnterpriseError("portal"),
+        OtherEnterpriseNamedError(7, 9),
         StreamCursorError("not a stream cursor"),
         EventRecoveryError("checkpoint", ()),
         VcoScanBudgetError(scanned=20, matched=3, scan_budget=15),

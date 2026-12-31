@@ -6,7 +6,7 @@ import httpx2
 import pytest
 from firewall_search import ENTERPRISE_LOGICAL_ID, ROW_REPLY_PAGE
 from pyvelo.client import FilterError, Paged, VcoOperationError
-from pyvelo.client.exceptions import VcoHttpError
+from pyvelo.client.exceptions import OtherEnterpriseNamedError, VcoHttpError
 from pyvelo.client.groups.firewall import FirewallGroup
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
 from pyvelo.client.schemas.search import ReplyForm
@@ -161,15 +161,18 @@ async def test_a_read_that_names_no_enterprise_looks_up_its_group_s_default(
     assert server.enterprises_asked == [42]
 
 
-async def test_the_enterprise_a_request_names_wins_over_its_group_s_default(
+async def test_firewall_logs_of_another_enterprise_are_refused(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     server = FakeSearch(_hit_rows(1, timedelta(minutes=1)))
     group = FirewallGroup(await mock_vco_client(server), enterprise_id=42)
 
-    _ = await group.get_firewall_logs(_request())
+    with pytest.raises(OtherEnterpriseNamedError) as refused:
+        _ = group.get_firewall_logs(_request())
 
-    assert server.enterprises_asked == [7]
+    assert (refused.value.own, refused.value.named) == (42, 7)
+    assert server.enterprises_asked == []
+    assert server.calls == []
 
 
 async def test_a_filtered_read_asks_for_one_row_first_then_sends_the_filter(

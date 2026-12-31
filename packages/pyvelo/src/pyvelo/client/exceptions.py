@@ -65,6 +65,20 @@ class NotForOneEnterpriseError(VcoError):
         )
 
 
+class OtherEnterpriseNamedError(VcoError):
+    """Raised by the client of one enterprise for a request that names another."""
+
+    def __init__(self, own: int, named: object) -> None:
+        """The error of the client of *own* for a request that names *named*."""
+        self.own: int = own
+        self.named: object = named
+        super().__init__(
+            f"this client is for enterprise {own} only, and the request names {named}: "
+            "leave the enterprise out, or make a client for the other one with "
+            "for_enterprise"
+        )
+
+
 class StreamCursorError(VcoError):
     """Raised for a stream cursor that cannot be read, or cannot be polled on a VCO."""
 

@@ -19,7 +19,12 @@ from pydantic import MISSING, BaseModel, RootModel
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.attributes import OperationAttributes
-from pyvelo.client.exceptions import VcoEmptyResultError, VcoOperationError
+from pyvelo.client.exceptions import (
+    NotForOneEnterpriseError,
+    OtherEnterpriseNamedError,
+    VcoEmptyResultError,
+    VcoOperationError,
+)
 from pyvelo.client.filters.report import (
     FilterReport,
     Reported,
@@ -61,26 +66,47 @@ async def _reported[T](
     return Reported(found, report_or_none(report))
 
 
+def _given(request: VcoModel, name: str) -> object:
+    """The value of a field of *request*; None when it is left out."""
+    value: object = vars(request).get(name)
+    return None if value is MISSING else value
+
+
+def _refuse_other(own: int | None, named: object) -> None:
+    """Refuse *named* on a group bound to the enterprise *own*, if it is another."""
+    if own is not None and named != own:
+        raise OtherEnterpriseNamedError(own, named)
+
+
 class Group:
-    """A group of endpoints sharing one client and its default enterprise."""
+    """A group of endpoints sharing one client, bound to one enterprise or to none."""
 
     def __init__(
         self, client: VcoClientBaseProtocol, *, enterprise_id: int | None = None
     ) -> None:
-        """Bind the group to a client with an optional enterprise default."""
+        """Bind the group to a client, and to *enterprise_id* if it is given."""
         self.client: VcoClientBaseProtocol = client
         self.enterprise_id: int | None = enterprise_id
 
     def enterprise_or_default(self, enterprise_id: int | None) -> int | None:
-        """*enterprise_id*, or the group's default when it is None."""
-        return self.enterprise_id if enterprise_id is None else enterprise_id
+        """*enterprise_id*, or the group's own when it is None; another is refused."""
+        if enterprise_id is None:
+            return self.enterprise_id
+        _refuse_other(self.enterprise_id, enterprise_id)
+        return enterprise_id
 
     def scoped[R: VcoModel](self, request: R) -> R:
-        """*request* with the default enterprise, unless it names one or has none."""
+        """*request* for the group's own enterprise; one that names another is refused.
+
+        A request without an ``enterprise_id`` field is given back as it is.
+        """
+        named = _given(request, "enterprise_id")
+        if named is not None:
+            _refuse_other(self.enterprise_id, named)
+            return request
         if (
             self.enterprise_id is None
             or "enterprise_id" not in type(request).model_fields
-            or vars(request).get("enterprise_id", MISSING) is not MISSING
         ):
             return request
         return request.model_copy(update={"enterprise_id": self.enterprise_id})
@@ -96,6 +122,13 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
     attributes: OperationAttributes
     request: Callable[P, Req]
     enterprise_selectors: frozenset[str] = frozenset()
+    """The request fields that name the enterprise in place of ``enterprise_id``."""
+    enterprise_list: str | None = None
+    """The request field that lists enterprises, where no single one can be named."""
+    many_enterprises: bool = False
+    """Whether the VCO answers for several enterprises whatever ID the request names."""
+    about_the_vco: bool = False
+    """Whether the answer is the same for every enterprise, so that none is named."""
     adjust: Callable[[Req], Req] | None = None
     """What this endpoint always changes on a request, such as a field it fixes."""
     availability: Availability = EVERY_VERSION
@@ -129,10 +162,37 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
         return cast("Bound", getattr(group, self.name))
 
     def prepared(self, group: Group, request: Req) -> Req:
-        """Apply enterprise scope before the operation adjustment."""
-        if not self.enterprise_selectors.intersection(request.model_fields_set):
-            request = group.scoped(request)
-        return self.adjusted(request)
+        """Apply enterprise scope before the operation adjustment.
+
+        For a group bound to one enterprise, a request that names another one or
+        cannot name one is refused.
+        """
+        return self.adjusted(self._for_own_enterprise(group, request))
+
+    def _for_own_enterprise(self, group: Group, request: Req) -> Req:
+        own = group.enterprise_id
+        if own is None:
+            return request
+        if self.many_enterprises:
+            raise NotForOneEnterpriseError(self.method)
+        if self.about_the_vco:
+            return request
+        if self.enterprise_list is not None:
+            listed = _given(request, self.enterprise_list)
+            if listed is not None and listed != [own]:
+                raise OtherEnterpriseNamedError(own, listed)
+            return request.model_copy(update={self.enterprise_list: [own]})
+        if "enterprise_id" not in type(request).model_fields:
+            raise NotForOneEnterpriseError(self.method)
+        selected = [
+            named
+            for name in sorted(self.enterprise_selectors)
+            if (named := _given(request, name)) is not None
+        ]
+        for named in selected:
+            _refuse_other(own, named)
+        scoped = group.scoped(request)
+        return request if selected else scoped
 
     def adjusted(self, request: Req) -> Req:
         """Apply the operation adjustment independently of enterprise scope."""

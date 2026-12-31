@@ -7,8 +7,9 @@ import httpx2
 import pytest
 from manage_testing import RpcError
 from pydantic import SecretStr
-from pyvelo.client import VcoClient
+from pyvelo.client import VcoClient, VcoClientProtocol
 from pyvelo.client.exceptions import (
+    NotForOneEnterpriseError,
     VcoApiError,
     VcoOperationError,
     VcoReadOnlyError,
@@ -72,7 +73,7 @@ class TokenCalls(NamedTuple):
     refresh: Callable[[], Awaitable[ApiTokenValue]] | None
 
 
-def network_calls(client: VcoClient) -> TokenCalls:
+def network_calls(client: VcoClientProtocol) -> TokenCalls:
     group = client.network
     new = CreateApiToken(name="pyvelo", lifetime_ms=MONTH_MS)
     return TokenCalls(
@@ -83,7 +84,7 @@ def network_calls(client: VcoClient) -> TokenCalls:
     )
 
 
-def enterprise_proxy_calls(client: VcoClient) -> TokenCalls:
+def enterprise_proxy_calls(client: VcoClientProtocol) -> TokenCalls:
     group = client.enterprise_proxy
     return TokenCalls(
         partial(group.create_enterprise_proxy_api_token.send, NEW_OF_USER),
@@ -93,7 +94,7 @@ def enterprise_proxy_calls(client: VcoClient) -> TokenCalls:
     )
 
 
-def enterprise_calls(client: VcoClient) -> TokenCalls:
+def enterprise_calls(client: VcoClientProtocol) -> TokenCalls:
     group = client.enterprise
     return TokenCalls(
         partial(group.create_enterprise_api_token.send, NEW_OF_USER),
@@ -103,7 +104,7 @@ def enterprise_calls(client: VcoClient) -> TokenCalls:
     )
 
 
-CALLS: Final[Mapping[Scope, Callable[[VcoClient], TokenCalls]]] = {
+CALLS: Final[Mapping[Scope, Callable[[VcoClientProtocol], TokenCalls]]] = {
     "network": network_calls,
     "enterpriseProxy": enterprise_proxy_calls,
     "enterprise": enterprise_calls,
@@ -135,6 +136,16 @@ async def test_a_read_only_client_refuses_them(scope: Scope) -> None:
     for call in CALLS[scope](make_client(vco, read_only=True)):
         if call is not None:
             with pytest.raises(VcoReadOnlyError, match=f"{scope}/"):
+                _ = await call()
+    assert vco.sent == []
+
+
+@pytest.mark.parametrize("scope", CALLS)
+async def test_the_token_calls_are_refused_for_one_enterprise(scope: Scope) -> None:
+    vco = Vco()
+    for call in CALLS[scope](make_client(vco).for_enterprise(1)):
+        if call is not None:
+            with pytest.raises(NotForOneEnterpriseError, match=f"{scope}/"):
                 _ = await call()
     assert vco.sent == []
 

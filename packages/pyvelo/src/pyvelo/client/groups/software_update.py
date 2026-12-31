@@ -39,6 +39,7 @@ class SoftwareUpdateGroup(Group):
     """The software_update operations."""
 
     get_software_updates_list = CountedRead(
+        about_the_vco=True,
         attributes=read("catalog"),
         method="softwareUpdate/getSoftwareUpdatesList",
         request=GetSoftwareUpdatesList,
@@ -53,6 +54,7 @@ class SoftwareUpdateGroup(Group):
     which is matched literally."""
 
     get_firmware_updates_list = CountedRead(
+        about_the_vco=True,
         attributes=read("catalog"),
         method="softwareUpdate/getFirmwareUpdatesList",
         request=GetFirmwareUpdatesList,

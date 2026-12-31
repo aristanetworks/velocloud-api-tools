@@ -82,6 +82,7 @@ class MonitoringGroup(Group):
     """The monitoring operations."""
 
     get_enterprise_edge_link_status = ListCall(
+        enterprise_list="enterprises",
         method="monitoring/getEnterpriseEdgeLinkStatus",
         request=GetEnterpriseEdgeLinkStatus,
         attributes=read("status"),
@@ -187,6 +188,7 @@ class MonitoringGroup(Group):
     """
 
     get_aggregate_enterprise_events = Call(
+        many_enterprises=True,
         method="monitoring/getAggregateEnterpriseEvents",
         request=GetAggregateEnterpriseEvents,
         attributes=read("metrics"),
@@ -194,6 +196,7 @@ class MonitoringGroup(Group):
     )
     """Page through events across enterprises, with severity, message, time and
     associated enterprise and Edge IDs. Partner tokens see only managed enterprises.
+    The answer is not narrowed to one enterprise, so an enterprise's client refuses it.
     """
 
     get_aggregates = Call(
@@ -258,6 +261,7 @@ class MonitoringGroup(Group):
     """
 
     get_aggregate_edge_link_metrics = ListCall(
+        enterprise_list="enterprises",
         method="monitoring/getAggregateEdgeLinkMetrics",
         request=GetAggregateEdgeLinkMetrics,
         attributes=read("metrics"),

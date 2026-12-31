@@ -181,6 +181,7 @@ class EdgeGroup(Group):
     """
 
     get_edge_configuration_modules = RootCall(
+        enterprise_selectors=frozenset({"enterprise_logical_id"}),
         method="edge/getEdgeConfigurationModules",
         request=GetEdgeConfigurationModules,
         attributes=read("configuration"),

@@ -17,6 +17,7 @@ class SystemGroup(Group):
     """The system operations."""
 
     get_version_info = Call(
+        about_the_vco=True,
         method="system/getVersionInfo",
         request=GetVersionInfo,
         attributes=read("status"),

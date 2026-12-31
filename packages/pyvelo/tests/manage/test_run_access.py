@@ -9,6 +9,7 @@ from draft_helpers import delete_group
 from execute_helpers import GROUP_FILE, writes
 from fake_vco_groups import INSERT_GROUP
 from pydantic import SecretStr
+from pyvelo.client import OtherEnterpriseNamedError
 from pyvelo.manage.model import Target
 from pyvelo.manage.rights import Right
 from pyvelo.manage.tokens import Access, access
@@ -27,7 +28,7 @@ from schedule_edits import SPOKE_FILE
 from schedule_helpers import GROUP, HUB_AND_SPOKES, edit
 from state_helpers import contents
 from tls_support import Certificates, tls_server
-from token_command_helpers import MISTAKE, write_by_hand
+from token_command_helpers import MISTAKE, OTHER_ID, write_by_hand
 from token_vco import (
     LEVELS,
     OPERATOR_LIST,
@@ -257,6 +258,27 @@ def test_a_run_with_a_token_from_above_gets_the_client_of_its_enterprise(
 
     with access(target, trial=None) as found:
         assert asyncio.run(enterprise_of_client(found)) == expected
+
+
+@pytest.mark.parametrize("level", ["msp", "operator"])
+def test_a_run_with_a_token_from_above_cannot_name_another_enterprise(
+    runs: Runs, level: LevelName
+) -> None:
+    _ = runs.save(level)
+    target = Target(
+        kind="Target", name="lab", vco=runs.commands.host, enterprise=CUSTOMER
+    )
+
+    async def delete_from_another(found: Access) -> None:
+        async with found.client(read_only=False) as client:
+            _ = await client.edge.delete_edge(id_=1, enterprise_id=OTHER_ID)
+
+    with access(target, trial=None) as found:
+        asked = len(runs.commands.vco.arrived)
+        with pytest.raises(OtherEnterpriseNamedError) as refused:
+            asyncio.run(delete_from_another(found))
+    assert (refused.value.own, refused.value.named) == (ID, OTHER_ID)
+    assert len(runs.commands.vco.arrived) == asked
 
 
 def test_a_plan_that_grew_beyond_the_token_is_refused_before_the_first_write(

@@ -15,6 +15,7 @@ from pyvelo.client.enterprise_client import EnterpriseClient
 from pyvelo.client.exceptions import (
     ConfigConflictError,
     NotForOneEnterpriseError,
+    OtherEnterpriseNamedError,
     StreamCursorError,
     VcoApiError,
     VcoClientNotInitializedError,
@@ -58,6 +59,7 @@ __all__ = [
     "ExchangeHook",
     "FilterError",
     "NotForOneEnterpriseError",
+    "OtherEnterpriseNamedError",
     "PageFault",
     "Paged",
     "PendingDiagnostic",

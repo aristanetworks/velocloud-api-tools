@@ -11,10 +11,11 @@ from pyvelo.client.protocol import VcoClientProtocol, group_types
 class EnterpriseClient(VcoClientProtocol):
     """The operation groups for one enterprise, made by ``VcoClient.for_enterprise``.
 
-    Each request that takes an enterprise and names none is sent with this one,
-    through the whole client: its connection, rate limit, retries, hooks and
-    read-only guard. It works while the whole client is open. What is not for one
-    enterprise raises ``NotForOneEnterpriseError``.
+    Each request is sent for this enterprise only, through the whole client: its
+    connection, rate limit, retries, hooks and read-only guard. It works while the
+    whole client is open. A request that names another enterprise raises
+    ``OtherEnterpriseNamedError``, and what is not for one enterprise raises
+    ``NotForOneEnterpriseError``.
     """
 
     def __init__(self, whole: VcoClientProtocol, enterprise_id: int) -> None:
