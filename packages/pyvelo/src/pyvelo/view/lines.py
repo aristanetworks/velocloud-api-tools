@@ -8,8 +8,7 @@ from pyvelo.core import Origin
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model import Edge, Profile
-from pyvelo.manage.model.vlan import numbered_vlan
-from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
+from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen
 from pyvelo.view.layers import Reading, Subject, label
 
 EDGE: Final = label(Origin.EDGE)
@@ -24,7 +23,8 @@ _NONE: Final = "  none"
 class Line:
     """A port or VLAN in words; *whole* is false when some of it cannot be shown."""
 
-    name: str
+    heading: str
+    """What an answer calls it."""
     text: str
     whole: bool = True
     overridden: bool = False
@@ -72,15 +72,9 @@ def size(count: int, held: Sequence[Unseen], *notes: str) -> str:
     return f"{count} ({', '.join(stated)})" if stated else str(count)
 
 
-def heading(name: str, vlan_id: int | None = None) -> str:
-    """What a port or VLAN is called: its name, or for a VLAN `10 (corp)`."""
-    shown = shown_name(name) if name else ""
-    return shown if vlan_id is None else numbered_vlan(vlan_id, shown)
-
-
 def line_texts(lines: Iterable[Line]) -> list[str]:
     """*lines* as an answer prints them."""
-    return [f"  {heading(line.name, line.vlan_id)}: {line.text}" for line in lines]
+    return [f"  {line.heading}: {line.text}" for line in lines]
 
 
 def lines_size(lines: Sequence[Line], held: Sequence[Unseen]) -> str:

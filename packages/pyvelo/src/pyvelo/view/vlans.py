@@ -17,22 +17,29 @@ from pyvelo.manage.bindings.helpers import as_object, segment_ids
 from pyvelo.manage.bindings.vlans_get import (
     networks,
     read_vlan,
+    row_label,
     row_name,
     vlan_id_of,
 )
+from pyvelo.manage.flatten import render_value
 from pyvelo.manage.model.edge_overrides import (
     LOCAL_VLANS,
     VLAN_OVERRIDES,
 )
-from pyvelo.manage.model.vlan import VLANS_FIELD, Shared, Vlan, VlanSettings
-from pyvelo.view.answer import CANNOT_SHOW, Unseen
+from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
+    Shared,
+    Vlan,
+    VlanSettings,
+    numbered_vlan,
+)
+from pyvelo.view.answer import CANNOT_SHOW, Unseen, shown_name
 from pyvelo.view.layers import Subject
 from pyvelo.view.lines import (
     EDGE,
     PROFILE,
     REST_NOT_SHOWN,
     Line,
-    heading,
     held_under,
     items,
     line_texts,
@@ -46,8 +53,21 @@ from pyvelo.view.words import usual, words
 _NO_ROW: Final = "no row on the edge"
 
 
-def _name(row: Mapping[str, Json]) -> str:
-    return row_name(row) or ""
+def _heading(row: Mapping[str, Json]) -> str:
+    """What an answer calls the VLAN of *row*: `10 (corp)`, or what is stored."""
+    name = row_name(row)
+    shown = None if name is None else shown_name(name)
+    if (vlan_id := vlan_id_of(row)) is not None:
+        return numbered_vlan(vlan_id, shown)
+    stored = f" (vlanId {render_value(row['vlanId'])})" if "vlanId" in row else ""
+    return f"{shown or row_label(row)}{stored}"
+
+
+def _in_profile(row: Mapping[str, Json]) -> str:
+    """The profile's VLAN *row*, as an answer names what it could not read."""
+    if vlan_id_of(row) is None and row_name(row) is None:
+        return f"{_heading(row)} of the profile"
+    return f"profile VLAN {_heading(row)}"
 
 
 def _id_order(vlan_id: int | None) -> tuple[bool, int]:
@@ -88,7 +108,7 @@ def _profile_line(row: Mapping[str, Json], vlan: Read[Vlan], own: str) -> Line:
     text = CANNOT_SHOW if isinstance(vlan, Unrepresentable) else _settings(vlan)
     parts = [f"{text} {PROFILE}", *([f"{own} {EDGE}"] if own else [])]
     return Line(
-        _name(row),
+        _heading(row),
         "; ".join(parts),
         whole=isinstance(vlan, Vlan),
         vlan_id=vlan_id_of(row),
@@ -107,15 +127,15 @@ def _lines(
     taken = {} if reading is None else reading.value.vlan_overrides
     edge_rows = {vlan_id_of(row): row for row in networks(subject.edge)}
     for made, vlan in inherited:
-        name = _name(made)
+        shown = _heading(made)
         vlan_id = vlan_id_of(made)
         row = edge_rows.pop(vlan_id, None)
         if vlan_id is not None and vlan_id in taken:
             text = f"{_settings(taken[vlan_id])} {EDGE}"
-            yield Line(name, text, overridden=True, vlan_id=vlan_id)
+            yield Line(shown, text, overridden=True, vlan_id=vlan_id)
         elif row is not None and row.get("override") is True:
             text = f"{_stored_whole(row)} {EDGE}"
-            yield Line(name, text, whole=False, overridden=True, vlan_id=vlan_id)
+            yield Line(shown, text, whole=False, overridden=True, vlan_id=vlan_id)
         else:
             document = {} if reading is None else reading.value.vlans
             own = (
@@ -130,7 +150,7 @@ def _lines(
         whole = vlan is not None
         text = _stored_whole(row) if vlan is None else _settings(vlan)
         said = f"only on this edge, {text} {EDGE}"
-        yield Line(_name(row), said, whole=whole, vlan_id=vlan_id)
+        yield Line(_heading(row), said, whole=whole, vlan_id=vlan_id)
 
 
 @dataclass(frozen=True)
@@ -180,7 +200,7 @@ def vlans(subject: Subject) -> Shown:
         *without_profile(subject, "VLANs"),
         *(
             Unseen(
-                f"profile VLAN {heading(_name(row), vlan_id_of(row))}",
+                _in_profile(row),
                 vlan.reason,
                 "held",
             )

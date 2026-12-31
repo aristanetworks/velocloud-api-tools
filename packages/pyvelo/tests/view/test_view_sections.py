@@ -191,6 +191,36 @@ async def test_a_vlan_that_cannot_be_read_is_named_by_its_id_and_name() -> None:
     assert held.reason.startswith("VLAN 10 (corp): netmask is ")
 
 
+@pytest.mark.parametrize(
+    ("stored", "heading", "where"),
+    [
+        (
+            {"name": "", "vlanId": "x"},
+            'a VLAN row (vlanId "x")',
+            'a VLAN row (vlanId "x") of the profile',
+        ),
+        ({"name": ""}, "a VLAN row", "a VLAN row of the profile"),
+        (
+            {"name": "corp", "vlanId": "x"},
+            'corp (vlanId "x")',
+            'profile VLAN corp (vlanId "x")',
+        ),
+        ({"name": "corp"}, "corp", "profile VLAN corp"),
+    ],
+)
+async def test_a_vlan_with_no_usable_id_is_named_by_what_its_row_stores(
+    stored: dict[str, str], heading: str, where: str
+) -> None:
+    def odd(modules: Any) -> None:
+        row = named(settings(modules)["lan"]["networks"], "corp")
+        del row["vlanId"]
+        row.update(stored)
+
+    answer = await asked(lab(profile=odd), "vlans")
+    assert [line for line in body(answer) if line.startswith(f"  {heading}: ")]
+    assert where in [one.where for one in answer.unseen]
+
+
 async def test_a_vlan_the_edge_takes_over_is_the_edges_and_is_counted() -> None:
     vco = lab()
     lines = body(await asked(vco, "vlans"))
