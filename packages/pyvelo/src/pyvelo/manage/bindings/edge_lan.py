@@ -18,7 +18,7 @@ from pyvelo.manage.bindings.base import (
 from pyvelo.manage.bindings.edge_interfaces_get import edge_interfaces, override_ports
 from pyvelo.manage.bindings.edge_vlan_overrides_get import (
     VlanOverrides,
-    outgrown_take_overs,
+    take_overs_of_shared,
     vlan_overrides,
 )
 from pyvelo.manage.bindings.edge_vlans_get import (
@@ -95,7 +95,7 @@ class EdgeLan:
     @property
     def outgrown(self) -> dict[int, VlanOverride]:
         """The take-overs of VLANs that the profile shares now."""
-        return outgrown_take_overs(self.wire, self.profile_vlans)
+        return take_overs_of_shared(self.wire, self.profile_vlans)
 
     def overrides(self) -> FieldRead[Read[EdgeOverrides | None]]:
         """Combine the two typed maps and retain the path of each unreadable key."""

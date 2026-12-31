@@ -22,8 +22,8 @@ from pyvelo.manage.schedule_cascade import (
     add_rewrites,
     inputs_of,
     less_covered,
-    referrers_of,
     steps_alone,
+    users_of,
 )
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.steps import ResourceSteps, Write
@@ -78,7 +78,15 @@ class ProposedRun:
 
     def gives_up(self, edge: ResourceKey) -> frozenset[int]:
         """The VLANs that *edge*'s own write settles (see `vlans_given_up`)."""
-        return vlans_given_up(edge, self._steps, self._inputs.wanted, self.seen)
+        return self._given_up.get(edge, frozenset())
+
+    @cached_property
+    def _given_up(self) -> Mapping[ResourceKey, frozenset[int]]:
+        wanted = self._inputs.wanted
+        return {
+            key: vlans_given_up(key, self._steps, wanted, self.seen)
+            for key in self._steps
+        }
 
     def deleted_edges(self) -> Iterator[ResourceKey]:
         """Each edge that the run deletes."""
@@ -93,11 +101,11 @@ class ProposedRun:
         write = self.settings_write(profile)
         if write is None or write.phase == "build":
             return write is None
-        return profile not in self.referrers(edge)
+        return profile not in self.users_of(edge)
 
-    def referrers(self, key: ResourceKey) -> list[ResourceKey]:
+    def users_of(self, key: ResourceKey) -> list[ResourceKey]:
         """The resources that refer to *key* in the VCO."""
-        return referrers_of(key, self.seen)
+        return users_of(key, self.seen)
 
     def writes_first(self, edge: ResourceKey, profile: ResourceKey) -> bool:
         """Whether the device settings of *edge* are written before *profile*'s.

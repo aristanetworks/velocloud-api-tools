@@ -228,7 +228,7 @@ def _deleted_too_late(
         return
     if run.deletes_first(edge, ResourceKey("Profile", profile.profile.name)):
         return
-    users = ", ".join(key.label for key in run.referrers(edge))
+    users = ", ".join(key.label for key in run.users_of(edge))
     for port, vlan_id in _carried(profile, wire, _overrides(wire)):
         yield profile.not_removed(
             vlan_id,

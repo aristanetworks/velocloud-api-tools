@@ -64,7 +64,7 @@ def _override(
     return _whole(label, raw, taken.made, segments, lambda f: VlanOverride(**f))
 
 
-def outgrown_take_overs(
+def take_overs_of_shared(
     wire: EdgeWire, profile: Read[ProfileVlans] | None
 ) -> dict[int, VlanOverride]:
     """Each take-over of a VLAN that the profile shares now, as it was per edge.

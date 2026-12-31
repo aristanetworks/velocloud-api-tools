@@ -1,3 +1,4 @@
+import shutil
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final, NamedTuple
@@ -9,6 +10,7 @@ from execute_helpers import (
     edge_configuration,
     finished_after_each_stop,
     ids_of,
+    make_cloud_security_unreadable,
     make_segments_unreadable,
     run,
     updates,
@@ -18,6 +20,7 @@ from fake_vco import FakeVco
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.run_report import render_report
 from schedule_edits import (
+    FIXED_ROW,
     LAB_VLAN,
     PER_EDGE,
     SHARED,
@@ -379,22 +382,156 @@ async def test_a_local_vlan_that_the_run_cannot_write_refuses_its_id(
     )
 
 
-async def test_a_take_over_with_fixed_ips_no_file_shows_is_not_given_back_as_shared(
-    tmp_path: Path,
-) -> None:
-    fake, state, files = await applied(tmp_path, take_guest_over)
-    off = TAKEN.replace("{mode: server}", "{mode: 'off'}").replace(f", {FIXED}", "")
-    edit(files, SPOKE_2_FILE, TAKEN, off)
-    assert (await run(fake, load(files), state)).ok
-    assert spoke_2_vlan(fake, state, 20)["fixedIp"]
-    edit(files, SPOKE_2_FILE, off, "")
-    share_guest_at("172.16.20.1/24")(files)
-    assert "stores fixed IPs that no file shows" in await refused(fake, files, state)
-
-
 def keep_port(files: Path) -> None:
     edit(files, SPOKE_FILE, ON_CORP, ON_VOICE)
     edit(files, SPOKE_2_FILE, "  GE1: {}\n", "")
+
+
+HIDDEN_TAKEN: Final = TAKEN.replace("{mode: server}", "{mode: 'off'}").replace(
+    f", {FIXED}", ""
+)
+LOSES_FIXED: Final = (
+    "refused: edges/ut1-spoke-2.yaml:vlans.20.fixed: the VCO stores fixed IPs of VLAN"
+    " 20 (guest) on this edge that no file shows, and the run would remove them as it"
+    " gives the VLAN back to the profile, which shares it: 10.2.20.9"
+    " (00:00:5e:00:53:01); remove them in the VCO first"
+)
+
+
+async def turned_off(root: Path) -> Start:
+    fake, state, files = await applied(root, take_guest_over)
+    edit(files, SPOKE_2_FILE, TAKEN, HIDDEN_TAKEN)
+    assert (await run(fake, load(files), state)).ok
+    assert spoke_2_vlan(fake, state, 20)["fixedIp"]
+    return fake, state, files
+
+
+@pytest.mark.parametrize("address", ["172.16.20.1/24", "10.2.20.1/24"])
+async def test_a_take_over_with_fixed_ips_no_file_shows_is_not_given_back_as_shared(
+    tmp_path: Path, address: str
+) -> None:
+    fake, state, files = await turned_off(tmp_path)
+    edit(files, SPOKE_2_FILE, HIDDEN_TAKEN, "")
+    share_guest_at(address)(files)
+    assert await refused(fake, files, state) == LOSES_FIXED
+
+
+@pytest.mark.parametrize("served", [False, True])
+async def test_fixed_ips_added_after_a_stop_are_not_lost_as_a_vlan_is_given_back(
+    tmp_path: Path, *, served: bool
+) -> None:
+    taken = HIDDEN_TAKEN.replace("'off'", "server") if served else HIDDEN_TAKEN
+    fake, state, files = await applied(
+        tmp_path,
+        lambda files: edit(files, SPOKE_2_FILE, GUEST, ""),
+        and_append(taken),
+    )
+    edit(files, SPOKE_2_FILE, taken, "")
+    share_guest_at("10.2.20.1/24")(files)
+    assert (await run(fake, load(files), state, limit=1)).executed is not None
+    spoke_2_vlan(fake, state, 20)["fixedIp"] = [dict(FIXED_ROW)]
+    found = await refused(fake, files, state)
+    if served:
+        assert (
+            "overrides.vlans.20.fixed: last applied, files and VCO all differ" in found
+        )
+    else:
+        assert found == LOSES_FIXED
+
+
+SHARING: Final = [
+    "shared",
+    "shared in the network of its fixed IP",
+    "trades with a shared one",
+    "local VLAN's ID, shared",
+]
+OTHER_ENDS: Final = [
+    (first, second)
+    for first in SHARING
+    for second, case in CASES.items()
+    if second != first
+    and case.before == CASES[first].before
+    and "renamed" not in second
+]
+
+
+async def stopped_then(
+    root: Path, first: str, second: tuple[Edit, ...], limit: int
+) -> Start:
+    fake, state, files = await applied(root, *CASES[first].before)
+    other = shutil.copytree(files, root / "other")
+    for change in CASES[first].changes:
+        change(files)
+    for change in second:
+        change(other)
+    report = await run(fake, load(files), state, limit=limit)
+    assert report.executed is not None
+    assert report.executed.done == limit
+    return fake, state, other
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+@pytest.mark.parametrize(("first", "second"), OTHER_ENDS)
+async def test_a_stopped_run_that_shares_a_vlan_is_followed_by_files_with_another_end(
+    tmp_path: Path, first: str, second: str, limit: int
+) -> None:
+    case = CASES[second]
+    fake, state, files = await stopped_then(tmp_path, first, case.changes, limit)
+    report = await run(fake, load(files), state)
+    assert report.ok, render_report(report)
+    assert edge_rows(fake, state) == case.rows
+    assert await converged(fake, load(files), state)
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+@pytest.mark.parametrize("first", SHARING)
+async def test_a_stopped_run_that_shares_a_vlan_is_undone_by_the_earlier_files(
+    tmp_path: Path, first: str, limit: int
+) -> None:
+    fake, state, files = await stopped_then(tmp_path, first, (), limit)
+    report = await run(fake, load(files), state)
+    assert report.ok, render_report(report)
+    own = ("cams", "10.2.40.1", True)
+    rows = (
+        {**KEPT, 20: GUEST_BACK, 40: own}
+        if "local" in first
+        else {**KEPT, 20: GUEST_TAKEN}
+    )
+    assert edge_rows(fake, state) == rows
+    assert await converged(fake, load(files), state)
+
+
+@pytest.mark.parametrize("end", ["removed", "shared in the network of its fixed IP"])
+async def test_a_take_over_changed_in_the_vco_after_a_stop_refuses_another_end(
+    tmp_path: Path, end: str
+) -> None:
+    fake, state, files = await stopped_then(tmp_path, "shared", CASES[end].changes, 1)
+    spoke_2_vlan(fake, state, 20)["cidrIp"] = "10.2.20.2"
+    assert "while edge ut1-spoke-2 takes it over" in await refused(fake, files, state)
+
+
+LOCAL_SHARED: Final = "local VLAN's ID, shared"
+LOCAL_TAKEN: Final = CASES["local VLAN's ID, taken over"].changes
+
+
+async def test_a_take_over_of_a_vlan_that_the_run_cannot_unshare_is_held(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stopped_then(tmp_path, LOCAL_SHARED, LOCAL_TAKEN, 1)
+    _ = make_cloud_security_unreadable(fake, SPOKE.name)
+    report = await run(fake, load(files), state)
+    assert not report.ok
+    assert edge_rows(fake, state)[40] == ("lab", "10.2.40.1", True)
+    assert "write Edge ut1-spoke-2 device settings" not in render_report(report)
+
+
+async def test_an_edge_does_not_change_a_take_over_before_its_vlan_is_unshared(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stopped_then(tmp_path, LOCAL_SHARED, LOCAL_TAKEN, 1)
+    keep_port(files)
+    append(files, f"  interfaces:\n    GE1: {CORP}\n")
+    assert "port GE1 would go from" in await refused(fake, files, state)
 
 
 async def test_an_edge_written_first_to_keep_its_port_does_not_give_a_vlan_up(

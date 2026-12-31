@@ -3,8 +3,8 @@
 Freed VLAN: a profile VLAN that a write removes; its VLAN ID and name are free after it.
 VLAN at odds: one that an edge has as no file can state it: a take-over of a VLAN that
     the profile lacks or shares, or a local VLAN with the ID of a profile's.
-VLAN given up: one that a write of the profile puts at odds, and the edge's own write
-    after it settles.
+VLAN given up: one at odds after the profile's write, that the edge's own write after it
+    settles. A stopped run may have put it at odds.
 """
 
 from collections.abc import Iterable, Mapping
@@ -29,9 +29,9 @@ from pyvelo.manage.model.vlan import (
     vlan_names_at,
 )
 from pyvelo.manage.profile_effects import changes_after
-from pyvelo.manage.read import Seen, observed_flat
+from pyvelo.manage.read import Seen, is_read_on, observed_flat
 from pyvelo.manage.safety import ScheduleInputs, removed_keys
-from pyvelo.manage.schedule_cascade import Found, referrers_of, seen_value
+from pyvelo.manage.schedule_cascade import Found, profile_write, seen_value, users_of
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import ResourceSteps, Write
 
@@ -125,23 +125,22 @@ def _given_up(
     """
     edge, seen = wanted.get(key), observed.get(key)
     steps = found.get(key, ResourceSteps())
-    if not isinstance(edge, Edge) or seen is None or not isinstance(seen.value, Edge):
+    if not isinstance(edge, Edge) or seen is None:
         return None
-    if ("profile",) in seen.held or seen.value.profile != edge.profile or steps.first:
+    if not is_read_on(seen, edge.profile) or steps.first:
         return None
-    theirs = found.get(ResourceKey("Profile", edge.profile), ResourceSteps())
-    write, before = steps.settings_write, theirs.settings_write
+    write, before = steps.settings_write, profile_write(edge, found)
     if write is None or before is None:
         return None
     own, profile = _Around.of(write, observed), _Around.of(before, observed)
     odd = _at_odds(own.before, profile.after)
     vlans = frozenset(
         vlan_id
-        for vlan_id in odd.keys() - _at_odds(own.before, profile.before).keys()
-        if not under(own.after, (odd[vlan_id],))
+        for vlan_id, at in odd.items()
+        if not under(own.after, (at,))
         and not any(
-            overlaps((*at, str(vlan_id)), path)
-            for at in VLAN_MAPS
+            overlaps((*map_path, str(vlan_id)), path)
+            for map_path in VLAN_MAPS
             for path in seen.held
         )
     )
@@ -162,8 +161,7 @@ def _goes_first(edge: Resource, found: Found) -> bool:
     """Whether the write of *edge*'s profile goes before those of its edges."""
     if not isinstance(edge, Edge):
         return False
-    theirs = found.get(ResourceKey("Profile", edge.profile), ResourceSteps())
-    return (write := theirs.settings_write) is not None and write.phase == "build"
+    return (write := profile_write(edge, found)) is not None and write.phase == "build"
 
 
 def after_their_profile(found: Found, wanted: Wanted, observed: Seen) -> Found:
@@ -237,12 +235,11 @@ def _deleted_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Foun
         edge = seen_value(observed, key)
         if comparison.action is not Action.REMOVE or not isinstance(edge, Edge):
             continue
-        theirs = found.get(ResourceKey("Profile", edge.profile), ResourceSteps())
-        write = theirs.settings_write
+        write = profile_write(edge, found)
         if write is None or write.phase != "build" or key not in found:
             continue
         freed = _freed(write, inputs, observed)
-        if _carries_one(edge, freed) and not referrers_of(key, observed):
+        if _carries_one(edge, freed) and not users_of(key, observed):
             steps = found[key]
             moved[key] = replace(steps, first=steps.remove, remove=())
     return found | moved

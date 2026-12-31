@@ -35,7 +35,7 @@ from pyvelo.manage.markers import (
     references,
     via_name,
 )
-from pyvelo.manage.model import Profile, Resource, ResourceKey, Wanted
+from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey, Wanted
 from pyvelo.manage.model.edge_overrides import VLAN_OVERRIDES
 from pyvelo.manage.plan import Plan, resource_order
 from pyvelo.manage.read import (
@@ -74,7 +74,13 @@ def seen_value(observed: Seen, key: ResourceKey) -> Resource | None:
     return seen.value if seen is not None else None
 
 
-def referrers_of(key: ResourceKey, observed: Seen) -> list[ResourceKey]:
+def profile_write(edge: Edge, found: Found) -> Write | None:
+    """The write of the device settings of *edge*'s profile, if the run has one."""
+    steps = found.get(ResourceKey("Profile", edge.profile), ResourceSteps())
+    return steps.settings_write
+
+
+def users_of(key: ResourceKey, observed: Seen) -> list[ResourceKey]:
     """The resources that refer to *key* in the VCO."""
     return [
         other

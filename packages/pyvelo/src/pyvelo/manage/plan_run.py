@@ -42,7 +42,7 @@ from pyvelo.manage.observe import (
     read_release,
 )
 from pyvelo.manage.operations.roles import DisableBackhaul
-from pyvelo.manage.outgrown_take_overs import with_given_back
+from pyvelo.manage.outgrown_take_overs import with_settled
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
@@ -438,9 +438,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         desired,
         observed_flats(seen),
     )
-    seen = with_waiting_links(
-        with_given_back(seen, desired, previous), desired, previous
-    )
+    seen = with_waiting_links(with_settled(seen, desired, previous), desired, previous)
     planned = plan_from(desired, previous, seen, state.unfinished, found.compared)
     managed = {key for key, _ in documents.resources()} | {*state.ids, *renames.moved}
     proposed = ProposedRun(

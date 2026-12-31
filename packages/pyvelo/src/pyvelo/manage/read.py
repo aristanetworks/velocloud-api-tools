@@ -291,6 +291,11 @@ def observed_flat(observation: Observation | None) -> Flat:
     )
 
 
+def is_read_on(edge: Observation, profile: str) -> bool:
+    """Whether *edge* is on *profile*; not when its profile could not be read."""
+    return observed_flat(edge).leaves.get(("profile",)) == profile
+
+
 def building_of(
     observation: Observation | None, sending: Sending | None = None
 ) -> Building:
