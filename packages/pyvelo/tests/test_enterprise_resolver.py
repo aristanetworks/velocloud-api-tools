@@ -15,6 +15,7 @@ from pyvelo.core.identity import (
     EnterpriseId,
     EnterpriseIdentity,
     EnterpriseName,
+    ResolutionError,
     ResolverNotLoadedError,
 )
 from pyvelo.resolvers.base import ResolverContext
@@ -126,6 +127,12 @@ async def test_an_operator_finds_every_enterprise() -> None:
     assert resolver.lookup("acme").enterprise_id == 7
     assert resolver.identities() == [ACME, OTHER]
     assert resolver.by_field("logical_id", uuid.UUID(OTHER_LOGICAL_ID)) == OTHER
+
+
+async def test_a_name_of_two_enterprises_is_refused_with_both_ids() -> None:
+    resolver = await _loaded(Vco({OPERATOR: [ACME_ROW, {**OTHER_ROW, "name": "Acme"}]}))
+    with pytest.raises(ResolutionError, match=r"7.*9"):
+        _ = resolver.lookup("Acme")
 
 
 async def test_an_msp_finds_its_own_enterprises() -> None:

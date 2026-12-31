@@ -66,7 +66,8 @@ class EnterpriseResolver(BaseResolver[EnterpriseIdentity]):
 
     ``load()`` reads every enterprise of the VCO for an operator's token, the MSP's
     own for an MSP's, and the one enterprise for an enterprise's. It reads one alone
-    when the ``ResolverContext`` names it or the client is bound to it.
+    when the ``ResolverContext`` names it or the client is bound to it. An MSP's row
+    without a name or a logical ID is left out.
     """
 
     identity_type: type[EnterpriseIdentity] = EnterpriseIdentity

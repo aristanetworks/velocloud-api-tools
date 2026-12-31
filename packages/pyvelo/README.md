@@ -272,7 +272,8 @@ means that no loaded identity has the name or the ID.
 
 `EnterpriseResolver` finds a customer by its name. It loads every enterprise that the
 token can see: all of the VCO for an operator's token, the MSP's own for an MSP's, and
-the one enterprise for an enterprise's.
+the one enterprise for an enterprise's. It loads one enterprise alone when the client
+is bound to it or `ResolverContext(enterprise_id=...)` names it.
 
 ```python
 from pyvelo.client import VcoClient
