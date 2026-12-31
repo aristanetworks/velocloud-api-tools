@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx2
+from pyvelo.core.json import ABSENT, Json, JsonPath, is_dict, is_list, json_pairs
 
 DATA_ROOT = Path(__file__).parent / "data"
 
@@ -26,30 +27,15 @@ def recorded_rows(folder: str, *names: str) -> list[dict[str, Any]]:
     return [row for name in names for row in recording(name, folder)["data"]]
 
 
-def missing_paths(raw: Any, dumped: Any, path: str = "") -> list[str]:
-    if isinstance(raw, dict):
-        if not isinstance(dumped, dict):
-            return [path]
-        missing: list[str] = []
-        for key, value in cast("dict[str, Any]", raw).items():
-            where = f"{path}.{key}"
-            if key not in dumped:
-                missing.append(where)
-            else:
-                missing += missing_paths(value, dumped[key], where)
-        return missing
-    if isinstance(raw, list):
-        raw_items = cast("list[Any]", raw)
-        dumped_items = cast("list[Any]", dumped) if isinstance(dumped, list) else None
-        if dumped_items is None or len(dumped_items) != len(raw_items):
-            return [path]
-        missing = []
-        for index, (item, dumped_item) in enumerate(
-            zip(raw_items, dumped_items, strict=True)
-        ):
-            missing += missing_paths(item, dumped_item, f"{path}[{index}]")
-        return missing
-    return []
+def missing_paths(raw: Json, dumped: Json) -> list[JsonPath]:
+    return [
+        path
+        for path, held, kept in json_pairs(raw, dumped)
+        if kept is ABSENT
+        or (held is ABSENT and isinstance(path[-1], int))
+        or (is_dict(held) and not is_dict(kept))
+        or (is_list(held) and not is_list(kept))
+    ]
 
 
 class Replay:

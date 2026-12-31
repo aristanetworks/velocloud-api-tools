@@ -1,7 +1,7 @@
 from typing import Final
 
 from lab_stages import snapshot
-from pyvelo.core.json import Json, is_dict, is_list, json_nodes
+from pyvelo.core.json import Json, JsonPath, is_dict, is_list, json_nodes, map_nodes
 from pyvelo.wire import TemplateName
 from row_values import Path, with_values
 
@@ -107,12 +107,10 @@ def _step(value: Json, step: str | int) -> Json:
     return value[step]
 
 
-def unredacted(value: Json) -> Json:
-    if is_dict(value):
-        return {k: unredacted(v) for k, v in value.items() if v != REDACTED}
-    if is_list(value):
-        return [unredacted(item) for item in value]
-    return value
+def unredacted(_: JsonPath, value: Json) -> Json:
+    if not is_dict(value):
+        return value
+    return {k: v for k, v in value.items() if v != REDACTED}
 
 
 def root(stage: str, resource: str, module: str) -> Json:
@@ -145,7 +143,7 @@ def captured(name: TemplateName) -> Json:
         item = _kept(item, KEPT[name])
     if is_dict(item):
         item = with_values(item, SET.get(name, {}))
-    return unredacted(item)
+    return map_nodes(item, unredacted)
 
 
 def key_paths(value: Json) -> set[str]:

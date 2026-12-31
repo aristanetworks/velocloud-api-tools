@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import Final, cast
 
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, JsonPath, is_dict, is_list, map_nodes
 from pyvelo.manage.model.address_group import AddressGroup
 from pyvelo.manage.model.common import ResourceKey
 from pyvelo.manage.model.edge import Edge, EdgeSegment
@@ -79,13 +79,11 @@ def segments_of(resource: Resource) -> Mapping[str, Segment | EdgeSegment]:
 _NULL: Final[Json] = {"type": "null"}
 
 
-def _without_null(schema: Json) -> Json:
-    if is_list(schema):
-        return [_without_null(item) for item in schema]
+def _without_null(_: JsonPath, schema: Json) -> Json:
     if not is_dict(schema):
         return schema
-    result = {
-        key: _without_null(value) for key, value in schema.items() if value is not None
+    result: dict[str, Json] = {
+        key: value for key, value in schema.items() if value is not None
     }
     branches = result.get("anyOf")
     if is_list(branches) and _NULL in branches:
@@ -101,6 +99,6 @@ def _without_null(schema: Json) -> Json:
 def json_schemas() -> dict[str, Json]:
     """The JSON Schema of each kind of file, by kind; a file never states null."""
     return {
-        kind: _without_null(cast("Json", model.model_json_schema()))
+        kind: map_nodes(cast("Json", model.model_json_schema()), _without_null)
         for kind, model in {"Target": Target, **RESOURCES}.items()
     }

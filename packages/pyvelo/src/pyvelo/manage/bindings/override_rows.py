@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from ipaddress import IPv4Address, IPv4Interface
 from typing import TypedDict
 
-from pyvelo.core.json import Json, copy_json, dig, is_dict, same_json, whole
+from pyvelo.core.json import Json, copy_json, dig, is_dict, merged, same_json, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
@@ -43,7 +43,7 @@ from pyvelo.manage.bindings.interface_rows import (
     wire_settings,
 )
 from pyvelo.manage.bindings.interfaces_put import ROUTED
-from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
+from pyvelo.manage.bindings.put_helpers import stamped
 from pyvelo.manage.flatten import FieldPath, render_value
 from pyvelo.manage.model.edge_overrides import (
     AnyRoutedOverride,
@@ -161,9 +161,7 @@ def _keep_edge_local(
 
 def _taken_over(made: Mapping[str, Json], *, of: PortType) -> dict[str, Json]:
     """Profile row *made* with the keys that every take-over adds and drops."""
-    row = copy_json(dict(made))
-    fill_absent(row, TAKE_OVER)
-    fill_absent(row, TAKE_OVER_OF.get(of, {}))
+    row = merged(merged(made, TAKE_OVER), TAKE_OVER_OF.get(of, {}))
     *parent, dropped = TAKE_OVER_DROPS
     if is_dict(under := dig(row, *parent)):
         under.pop(dropped, None)
@@ -191,7 +189,7 @@ def override_row(
     row = _taken_over(made, of=of)
     own_dhcp = "dhcpServer" in stored
     if not own_dhcp and port.address is not None:
-        fill_absent(row, stamped("edge_routed_first_address"))
+        row = merged(row, stamped("edge_routed_first_address"))
     row |= {
         "segmentId": segment_id,
         "wanOverlay": wire_overlay(port),

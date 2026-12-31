@@ -19,9 +19,10 @@ from execute_helpers import (
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
+from pyvelo.core.json import merged
 from pyvelo.manage.adopt import Adopted
 from pyvelo.manage.bindings.override_rows import override_row
-from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
+from pyvelo.manage.bindings.put_helpers import stamped
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.edge_overrides import RoutedWanOverride
@@ -108,7 +109,7 @@ async def test_a_change_inside_a_stated_override_is_a_line_per_field(
         "cidrPrefix": 30,
         "netmask": "255.255.255.252",
     }
-    fill_absent(ge3, stamped("edge_routed_first_address"))
+    ge3 |= merged(ge3, stamped("edge_routed_first_address"))
     assert await lines(fake, docs, state) == [
         (
             f"{SPOKE_2_FILE} overrides.interfaces.GE3.address (device settings): last"

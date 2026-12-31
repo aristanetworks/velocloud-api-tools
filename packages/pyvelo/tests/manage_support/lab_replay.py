@@ -8,7 +8,7 @@ from typing import Any, Final, cast
 
 from lab_stages import LAB, application_categories, applications, categories
 from lab_vco import VERSION_READ
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, JsonPath, is_dict, is_list, map_nodes
 from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.snapshot import (
     EDGE_MODULES,
@@ -88,15 +88,12 @@ class Exchange:
 
 
 def _modules_put_back(value: Json, root: Path) -> Json:
-    if is_dict(value):
-        if set(value) == {"$module"}:
-            return json.loads(
-                (root / "modules" / f"{value['$module']}.json").read_text()
-            )
-        return {k: _modules_put_back(v, root) for k, v in value.items()}
-    if is_list(value):
-        return [_modules_put_back(v, root) for v in value]
-    return value
+    def put_back(_: JsonPath, node: Json) -> Json:
+        if not is_dict(node) or set(node) != {"$module"}:
+            return node
+        return json.loads((root / "modules" / f"{node['$module']}.json").read_text())
+
+    return map_nodes(value, put_back)
 
 
 @dataclass(frozen=True)
