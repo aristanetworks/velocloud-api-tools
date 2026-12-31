@@ -9,6 +9,7 @@ from pydantic import Discriminator, Field, StringConstraints, Tag
 
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
+    VLAN_IDS,
     FieldProblem,
     Name,
     Number,
@@ -124,7 +125,7 @@ class WanLink(UserModel):
     """The link's source address; stated with next_hop."""
     next_hop: IPv4Address | None = None
     """The link's next-hop address; stated with source."""
-    vlan: Annotated[int, Field(ge=2, le=4094)] | None = None
+    vlan: Annotated[int, Field(ge=2, le=VLAN_IDS[-1])] | None = None
     """A VLAN ID, 2 to 4094, that tags the link's traffic; absent for none."""
     bandwidth: Annotated[
         Annotated[ManualBandwidth, Tag("manual")]
