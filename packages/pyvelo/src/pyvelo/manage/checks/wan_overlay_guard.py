@@ -211,8 +211,7 @@ def _reached(
     return _Reached(
         name=name,
         family=file.model if file is not None else family_of(model),
-        # The client keeps enum fields as their plain string values.
-        state=EdgeState(row.edge_state) if isinstance(row.edge_state, str) else None,
+        state=row.edge_state if isinstance(row.edge_state, EdgeState) else None,
         recent_ports=frozenset(
             link.interface for link in links if isinstance(link.interface, str)
         )

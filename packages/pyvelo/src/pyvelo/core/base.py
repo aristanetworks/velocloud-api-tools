@@ -111,7 +111,6 @@ class VcoModel(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(
         alias_generator=to_camel,
-        use_enum_values=True,
         serialize_by_alias=True,
         validate_by_alias=True,
         validate_by_name=True,

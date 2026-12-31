@@ -106,14 +106,14 @@ def _enum_in(annotation: object) -> type[Enum] | None:
     )
 
 
-def _takes_metric(request: VcoModel, metric: str) -> bool:
+def _metric_named(request: VcoModel, metric: str) -> Enum | None:
     enum = _enum_in(type(request).model_fields["metrics"].annotation)
     if enum is None:
         raise TypeError(
             f"{type(request).__name__}.metrics names no enum of metrics, so pyvelo "
             f"cannot tell whether the VCO would take rank {metric!r} in it"
         )
-    return metric in {member.value for member in enum}
+    return next((member for member in enum if member.value == metric), None)
 
 
 def _ranked_as(request: VcoModel, rank: str) -> object:
@@ -154,9 +154,9 @@ class Split[W](NamedTuple):
             if (
                 isinstance(metrics, list)
                 and self.rank not in metrics
-                and _takes_metric(request, self.rank)
+                and (member := _metric_named(request, self.rank)) is not None
             ):
-                update["metrics"] = [*cast("list[object]", metrics), self.rank]
+                update["metrics"] = [*cast("list[object]", metrics), member]
         fields = type(request).model_fields
         for name in update:
             if name not in fields:
