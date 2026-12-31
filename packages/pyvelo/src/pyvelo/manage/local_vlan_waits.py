@@ -19,10 +19,10 @@ from pyvelo.manage.model.profile import vlans_carried
 from pyvelo.manage.model.vlan import NameKey, name_key
 from pyvelo.manage.read import Seen, held_in
 from pyvelo.manage.steps import (
+    HeldVlan,
     Hold,
     HoldCause,
     KeptWith,
-    WaitedVlan,
     kept_changes,
     written_changes,
 )
@@ -32,7 +32,7 @@ from pyvelo.manage.units import unit_of
 class KeptVlan(NamedTuple):
     """A kept VLAN, and the held field of its profile that keeps it."""
 
-    vlan: WaitedVlan
+    vlan: HeldVlan
     field: FieldPath
 
 
@@ -54,8 +54,7 @@ def _kept_vlans(
         match change.path:
             case ("vlans", number, "name") if (vlan_id := int(number)) in before.vlans:
                 what = "new name" if vlan_id in after.vlans else "removal"
-                was = before.vlans[vlan_id]
-                vlan = WaitedVlan(vlan_id, was.name, was.segment, what)
+                vlan = HeldVlan.of(before, vlan_id, what)
                 found[vlan_id] = KeptVlan(vlan, field)
             case _:
                 pass
@@ -162,7 +161,7 @@ def waiting_changes(
             unsent = replace(
                 change, outcome=FieldOutcome.HELD, reason=reasons[why.field]
             )
-            kept_with = KeptWith(profile, entry, why.vlan)
+            kept_with = KeptWith(profile, entry, why.vlan, waits=True)
             hold = Hold(
                 key, unsent, HoldCause.KEPT_WITH_OTHER, why.field, kept_with=kept_with
             )

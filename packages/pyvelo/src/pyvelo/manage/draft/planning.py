@@ -29,7 +29,6 @@ from pyvelo.manage.flatten import FieldPath, Flat, is_model
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import Refusal, Refusing
 from pyvelo.manage.model import RESOURCES, ResourceKey
-from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.model_path import known_steps
 from pyvelo.manage.operations import is_group_update
 from pyvelo.manage.ownership import is_object_group
@@ -270,14 +269,10 @@ def _why_held(hold: Hold) -> str:
             f"{setting} cannot be changed while {_setting(hold.resource, hold.field)},"
             f" which is saved with it, cannot be read: {hold.change.reason}"
         )
-    other, entry, waits_for = hold.kept_with
-    done, vlan = (
-        ("removed", vlan_label(int(entry[-1])))
-        if waits_for is None
-        else ("changed", waits_for)
-    )
+    other, _, vlan, waits = hold.kept_with
     return (
-        f"{setting} cannot be {done} while {label_of(other)} keeps {vlan}:"
+        f"{setting} cannot be {'changed' if waits else 'removed'} while"
+        f" {label_of(other)} keeps {vlan}:"
         f" its {_setting(other, hold.field)} cannot be read: {hold.change.reason}"
     )
 

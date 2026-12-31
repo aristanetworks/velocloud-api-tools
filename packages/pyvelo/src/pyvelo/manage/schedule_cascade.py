@@ -27,9 +27,9 @@ from pyvelo.manage.flatten import (
 )
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
-from pyvelo.manage.local_vlan_waits import waiting_changes
+from pyvelo.manage.local_vlan_waits import KeptVlan, waiting_changes
 from pyvelo.manage.markers import KeysOfSite, keys_of_sites, map_keys, via_name
-from pyvelo.manage.model import Resource, ResourceKey, Wanted
+from pyvelo.manage.model import Profile, Resource, ResourceKey, Wanted
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import (
     Observation,
@@ -42,6 +42,7 @@ from pyvelo.manage.safety import ScheduleInputs, removed_keys, schedule_inputs
 from pyvelo.manage.snapshot import Module
 from pyvelo.manage.steps import (
     SOURCE_ORDER,
+    HeldVlan,
     Hold,
     HoldCause,
     KeptWith,
@@ -117,16 +118,17 @@ def _covered(
     return covered_paths
 
 
-def held_removals(
+def _held_removals(
     comparison: ResourceComparison, wanted: Wanted, observed: Seen, path: FieldPath
-) -> dict[str, FieldPath]:
-    """Each key of the map at *path* whose removal is held, with the field behind it."""
+) -> dict[str, KeptVlan]:
+    """Each VLAN of the map at *path* whose removal from a profile is held, by key."""
     key = comparison.key
-    if (value := wanted.get(key)) is None:
+    value, before = wanted.get(key), seen_value(observed, key)
+    if value is None or not isinstance(before, Profile):
         return {}
-    removed = {*map_keys(seen_value(observed, key), path)} - {*map_keys(value, path)}
+    removed = {*map_keys(before, path)} - {*map_keys(value, path)}
     return {
-        entry: kept.field
+        entry: KeptVlan(HeldVlan.of(before, int(entry), "removal"), kept.field)
         for kept in kept_changes(comparison, held_in(observed, key))
         if (entry := entry_of(kept.change.path, path)) is not None and entry in removed
     }
@@ -143,7 +145,7 @@ def _kept_with_target(
             key.name: entries
             for key, comparison in comparisons.items()
             if key.kind == site.target
-            and (entries := held_removals(comparison, wanted, observed, marker.path))
+            and (entries := _held_removals(comparison, wanted, observed, marker.path))
         }
         if not keeping:
             continue
@@ -152,17 +154,17 @@ def _kept_with_target(
             target = ResourceKey(site.target, name)
             for change in written_changes(comparison, held_in(observed, referrer)):
                 entry = entry_of(change.path, path)
-                if entry is None or entry not in entries:
+                if entry is None or (kept := entries.get(entry)) is None:
                     continue
-                reason = held_in(observed, target)[entries[entry]]
+                reason = held_in(observed, target)[kept.field]
                 unsent = replace(change, outcome=FieldOutcome.HELD, reason=reason)
                 found.setdefault(referrer, []).append(
                     Hold(
                         referrer,
                         unsent,
                         HoldCause.KEPT_WITH_OTHER,
-                        entries[entry],
-                        kept_with=KeptWith(target, (*path, entry)),
+                        kept.field,
+                        kept_with=KeptWith(target, (*path, entry), kept.vlan),
                     )
                 )
     return found

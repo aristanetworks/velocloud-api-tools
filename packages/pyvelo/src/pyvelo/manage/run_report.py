@@ -77,7 +77,7 @@ class Stuck(NamedTuple):
     unfinished: bool = False
     """Whether its create has not finished, which the run could not change."""
     kept: tuple[KeptWith, ...] = ()
-    """The keys the files remove and another resource keeps."""
+    """The entries that stay unwritten while a profile keeps a VLAN."""
 
 
 def _step_fields(step: Step) -> frozenset[FieldPath]:
@@ -227,10 +227,8 @@ def _stuck_lines(stuck: Stuck) -> Iterator[str]:
             f"{label}: stuck: the files change {fields}, which cannot be"
             " read, and no step is planned for it"
         )
-    for other, entry, waits_for in stuck.kept:
-        verb, stays = (
-            ("remove", "is kept") if waits_for is None else ("change", "waits")
-        )
+    for other, entry, _, waits in stuck.kept:
+        verb, stays = ("change", "waits") if waits else ("remove", "is kept")
         yield (
             f"{label}: stuck: the files {verb} {render_path(entry)}, which {stays}"
             f" until {other.label} can be written"
