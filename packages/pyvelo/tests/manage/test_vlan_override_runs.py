@@ -17,12 +17,14 @@ from execute_helpers import (
 from fake_vco import FakeVco, held
 from fake_vco_seed import Row
 from fill_helpers import row_named
+from hub_role_ways import own_rule
 from pyvelo.manage.flatten import parse_path, render_path
 from pyvelo.manage.selection import Named, SelectionRefused
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
     add_lab_vlan,
+    add_spoke_b,
     remove_guest_addresses,
     remove_guest_vlan,
 )
@@ -598,6 +600,35 @@ async def test_removing_an_unreadable_vlan_does_not_refuse_the_run(
     assert (SPOKE, ("vlans", "guest", "vlan_id")) in {
         (hold.resource, hold.change.path) for hold in report.schedule.held
     }
+    assert writes(fake, since) == []
+
+
+@pytest.mark.parametrize(
+    ("remove", "add", "why"),
+    [
+        (GUEST, GUEST_OVERRIDE, "edge ut1-spoke-2 takes it over in the VCO"),
+        (
+            "  GE2: {}\n",
+            "overrides:\n  interfaces:\n    GE2: {mode: access, vlan: guest}\n",
+            "port GE2 of edge ut1-spoke-2 carries it in the VCO",
+        ),
+    ],
+    ids=["take-over", "own port"],
+)
+async def test_a_vlan_is_not_removed_under_an_edge_whose_move_off_the_profile_is_held(
+    tmp_path: Path, remove: str, add: str, why: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(folder)
+    assert (await run(fake, stated(folder, remove=remove, add=add), state)).ok
+    _ = own_rule(fake, SPOKE_2.name)
+    edit(folder, SPOKE_2_FILE, "profile: ut1-spoke\n", "profile: ut1-spoke-b\n")
+    remove_guest_vlan(folder)
+    remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
+    since = len(fake.calls)
+    refused = (await run(fake, load(folder), state)).refused or ""
+    assert f"removing VLAN guest (VLAN ID 20) is refused while {why}" in refused
     assert writes(fake, since) == []
 
 

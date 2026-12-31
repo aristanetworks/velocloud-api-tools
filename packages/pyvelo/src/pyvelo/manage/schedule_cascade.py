@@ -61,11 +61,16 @@ def _writes(steps: ResourceSteps, *, build_only: bool = False) -> list[Write]:
 def _staying(
     site: KeysOfSite, comparisons: _Compared, wanted: Wanted, observed: Seen
 ) -> Iterator[tuple[str, ResourceComparison]]:
-    """Each referrer of *site* that keeps its target, by the target's name."""
+    """Each referrer of *site* that keeps its target, by the target's name.
+
+    One whose target cannot be read counts: the run does not change it.
+    """
     for referrer, comparison in comparisons.items():
         name = via_name(wanted.get(referrer), site.marker)
         seen = via_name(seen_value(observed, referrer), site.marker)
-        if referrer.kind == site.referrer and name is not None and name == seen:
+        if referrer.kind != site.referrer or name is None:
+            continue
+        if name == seen or (site.marker.via,) in held_in(observed, referrer):
             yield name, comparison
 
 

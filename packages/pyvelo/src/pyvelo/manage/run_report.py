@@ -227,9 +227,12 @@ def _stuck_lines(stuck: Stuck) -> Iterator[str]:
             f"{label}: stuck: the files change {fields}, which cannot be"
             " read, and no step is planned for it"
         )
-    for other, entry in stuck.kept:
+    for other, entry, waits_for in stuck.kept:
+        verb, stays = (
+            ("remove", "is kept") if waits_for is None else ("change", "waits")
+        )
         yield (
-            f"{label}: stuck: the files remove {render_path(entry)}, which is kept"
+            f"{label}: stuck: the files {verb} {render_path(entry)}, which {stays}"
             f" until {other.label} can be written"
         )
 

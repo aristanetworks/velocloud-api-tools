@@ -24,7 +24,6 @@ from pyvelo.manage.drift_report import guard_reason
 from pyvelo.manage.flatten import (
     FieldPath,
     flatten,
-    is_model,
     overlaps,
     parse_path,
     render_path,
@@ -33,7 +32,7 @@ from pyvelo.manage.flatten import (
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import KIND_WORDS, RESOURCES, Resource, ResourceKey, kind_named
-from pyvelo.manage.model_path import PathRefused, known_steps, model_steps, retagged
+from pyvelo.manage.model_path import PathRefused, model_steps, needy_entries, retagged
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.recorded_ports import early_problems
@@ -316,15 +315,10 @@ def _gone_entry(
     gone = {c.path for c in comparison.changes if c.observed is ABSENT}
     outside = [c.path for c in comparison.changes if c.outcome in OUTSIDE]
     stated_paths = flatten(stated).leaves
-    steps = known_steps(RESOURCES[one.key.kind], one.path)
-    for end, step in enumerate(steps[: len(one.path) - 1], 1):
-        entry = one.path[:end]
-        if step.role != "entry" or not is_model(step.core):
-            continue
-        needed = {n for n, f in step.core.model_fields.items() if f.is_required()}
+    for entry, needed in needy_entries(RESOURCES[one.key.kind], one.path):
         leaves = {p for p in stated_paths if starts_with(p, entry)}
         lost = not leaves.isdisjoint(outside) and leaves <= gone
-        if lost and needed - {one.path[end]}:
+        if lost and needed - {one.path[len(entry)]}:
             return entry
     return None
 

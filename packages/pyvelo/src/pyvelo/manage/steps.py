@@ -6,8 +6,8 @@ under segments); its source is the module or record it lives in. A creation writ
 carries the source's creation defaults and no user changes.
 Hold: a change not written because the read holds a field; the change is under that
 field (unreadable), shares its module (same module), is the rewrite a changed
-resource needs in a referrer whose module it holds (not rewritten), or removes a key
-that a held removal keeps in the resource it refers to (kept with the other).
+resource needs in a referrer whose module it holds (not rewritten), or removes or needs
+a key that a held change keeps in the resource it refers to (kept with the other).
 """
 
 from collections.abc import Collection, Iterable, Mapping
@@ -127,11 +127,26 @@ class HoldCause(StrEnum):
     KEPT_WITH_OTHER = "kept with the other"
 
 
+class WaitedVlan(NamedTuple):
+    """A profile VLAN that still has its name and VLAN ID, as a change of it is held."""
+
+    name: str
+    vlan_id: int
+    change: Literal["removal", "new VLAN ID"]
+
+    @override
+    def __str__(self) -> str:
+        """The VLAN with its VLAN ID."""
+        return f"{self.name} (VLAN ID {self.vlan_id})"
+
+
 class KeptWith(NamedTuple):
     """The resource that keeps a key, and the key by its path in the referrer."""
 
     resource: ResourceKey
     entry: FieldPath
+    waits_for: WaitedVlan | None = None
+    """The VLAN that *entry* waits for; None when *entry* itself is the key kept."""
 
 
 @dataclass(frozen=True)

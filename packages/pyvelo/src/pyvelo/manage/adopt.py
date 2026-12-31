@@ -23,7 +23,7 @@ from pyvelo.manage.flatten import FieldPath, flatten, starts_with, tagged_member
 from pyvelo.manage.load import Documents, document_files
 from pyvelo.manage.model import RESOURCES, Resource, ResourceKey
 from pyvelo.manage.model.common import NAME, RENAMED_FROM
-from pyvelo.manage.model_path import known_steps, retagged
+from pyvelo.manage.model_path import known_steps, needy_entries, retagged
 from pyvelo.manage.ownership import Tagged
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.plan_run import selected, unix_ms
@@ -189,6 +189,9 @@ def _field_edits(
         if any(unit.covers(p) for p in observed):
             observed = {p: v for p, v in observed.items() if not starts_with(p, lost)}
             observed[_emptied(stated, lost)] = ABSENT
+    for entry in _gone_entries(resource, observed):
+        observed = {p: v for p, v in observed.items() if not starts_with(p, entry)}
+        observed[_emptied(stated, entry)] = ABSENT
     observed = _refitted(resource, observed) | observed
     gone = [p for p, value in observed.items() if isinstance(value, Absent)]
     for whole in retagged(model, gone):
@@ -198,6 +201,21 @@ def _field_edits(
     if wrong := unlike(model, stated, edits, observed):
         raise WriteRefused(file, wrong, _UNLIKE)
     return edits
+
+
+def _gone_entries(
+    resource: Resource, observed: Mapping[FieldPath, Value]
+) -> set[FieldPath]:
+    """The outermost entries of *resource*'s maps that the VCO no longer has."""
+    leaves = flatten(resource).leaves
+    gone = {path for path, value in observed.items() if isinstance(value, Absent)}
+    found: set[FieldPath] = set()
+    for path in gone:
+        for entry, _ in needy_entries(type(resource), path):
+            if all(p in gone for p in leaves if starts_with(p, entry)):
+                found.add(entry)
+                break
+    return found
 
 
 def _refitted(

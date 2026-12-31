@@ -8,6 +8,7 @@ from drift_helpers import rolled
 from execute_helpers import (
     configuration_named,
     edge_lists_with_configuration,
+    make_cloud_security_unreadable,
     record_in,
     run,
     stack_reads,
@@ -308,6 +309,30 @@ async def test_a_hub_keeps_backhaul_while_the_rule_that_uses_it_cannot_be_read(
         " changed: "
     ) in refused
     assert writes(fake, since) == []
+
+
+@pytest.mark.parametrize(
+    "after",
+    [NO_BACKHAUL, None, Vpn(hubs=(OTHER,), backhaul=(OTHER,))],
+    ids=["backhaul off", "vpn off", "dropped"],
+)
+async def test_a_hub_that_a_held_change_would_take_does_not_refuse_the_run(
+    fake: FakeVco, tmp_path: Path, after: Vpn | None
+) -> None:
+    await RefusingFiles(fake, tmp_path).set_up(Wanted(LISTED))
+    own_backhaul_rule(fake, EDGE)
+    _ = make_cloud_security_unreadable(fake, SPOKE.name)
+    listed = copy.deepcopy(spoke_vpn(fake))
+    since = len(fake.calls)
+    report = await run(fake, documents(Wanted(after, {"web": ()})), tmp_path)
+    assert report.refused is None
+    assert not report.ok
+    assert writes(fake, since) == [UPDATE]
+    assert spoke_vpn(fake) == listed
+    assert backhaul_roles(fake) == {HUB}
+    assert report.schedule is not None
+    vpn = ("segments", GLOBAL_SEGMENT, "vpn")
+    assert vpn in {h.change.path[:3] for h in report.schedule.held}
 
 
 def policy_rows(fake: FakeVco) -> list[str]:

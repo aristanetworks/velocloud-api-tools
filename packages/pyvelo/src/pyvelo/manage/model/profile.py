@@ -366,20 +366,25 @@ class Profile(UserModel):
         return problems
 
 
+def vlans_carried(interface: Interface) -> tuple[str, ...]:
+    """The VLANs that *interface* carries as a switched port, by name."""
+    match interface:
+        case Access(vlan=vlan):
+            return (vlan,)
+        case Trunk(vlans=vlans):
+            return vlans
+        case _:
+            return ()
+
+
 def unknown_vlans(
     at: FieldPath, interface: Interface, known: Collection[str], whose: str
 ) -> list[FieldProblem]:
     """The VLANs switched port *interface* at *at* names outside *known*, *whose*."""
-    match interface:
-        case Access(vlan=vlan):
-            field, names = "vlan", (vlan,)
-        case Trunk(vlans=vlans):
-            field, names = "vlans", vlans
-        case _:
-            return []
-    unknown = [n for n in names if n not in known]
+    unknown = [n for n in vlans_carried(interface) if n not in known]
     if not unknown:
         return []
+    field = "vlan" if isinstance(interface, Access) else "vlans"
     return [
         (
             (*at, field),

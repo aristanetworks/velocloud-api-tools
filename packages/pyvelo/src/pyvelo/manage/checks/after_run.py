@@ -23,6 +23,7 @@ from pyvelo.manage.flatten import (
     starts_with,
 )
 from pyvelo.manage.load import Documents
+from pyvelo.manage.local_vlan_waits import waiting_changes
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import LAGS, PORTS_TAKEN_OVER, members_at
@@ -208,11 +209,24 @@ class AfterRun:
         self._profiles: dict[str, ProfileAfter] = {}
 
     @classmethod
-    def of_plan(cls, plan: Plan, snapshot: Snapshot, seen: Seen) -> Self:
-        """The view after a run of *plan*."""
+    def of_plan(
+        cls, plan: Plan, documents: Documents, snapshot: Snapshot, seen: Seen
+    ) -> Self:
+        """The view after a run of *plan*, which was made from *documents*."""
+        compared = {found.key: found for found in plan.resources}
+        waiting = {
+            key: {hold.change.path for hold in holds}
+            for key, holds in waiting_changes(
+                compared, dict(documents.resources()), seen
+            ).items()
+        }
         written = {
-            found.key: written_changes(found, held_in(seen, found.key))
-            for found in plan.resources
+            key: tuple(
+                change
+                for change in written_changes(found, held_in(seen, key))
+                if change.path not in waiting.get(key, ())
+            )
+            for key, found in compared.items()
         }
         moved = frozenset(
             key.name

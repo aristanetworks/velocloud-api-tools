@@ -60,7 +60,7 @@ class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
 class ScheduleInputs(NamedTuple):
     """The plan, its comparisons and the defaulted files' resources, by resource.
 
-    *kept* holds, by resource, the removals left out while another resource keeps a key.
+    *kept* holds, by resource, the changes left out while another resource keeps a key.
     """
 
     plan: Plan

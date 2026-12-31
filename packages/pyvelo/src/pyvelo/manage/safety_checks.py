@@ -218,7 +218,7 @@ def final_problems(
 ) -> list[str]:
     """What the final state lacks of the files, and its new dangling references.
 
-    *kept* holds the removals that a run leaves out while another resource keeps a key.
+    *kept* holds the changes that a run leaves out while another resource keeps a key.
     """
     problems = [
         f"{k.label} is in the files but does not exist"

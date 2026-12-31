@@ -288,3 +288,8 @@ def _filter_problems(path: FieldPath, bgp: Bgp) -> list[FieldProblem]:
                     )
                 )
     return problems
+
+
+def stays_on(profile: str, stored: Edge, held: Collection[FieldPath]) -> bool:
+    """Whether edge *stored* is on *profile*; one whose profile is not read counts."""
+    return ("profile",) in held or stored.profile == profile

@@ -34,16 +34,15 @@ from pyvelo.manage.model.high_availability import (
 )
 from pyvelo.manage.model.policy import rule_actions
 from pyvelo.manage.model.profile import (
-    Access,
     Interface,
     ModelSettings,
     RoutedLan,
     RoutedWan,
     Segment,
-    Trunk,
     Vpn,
     takes_edge_address,
     unknown_vlans,
+    vlans_carried,
 )
 from pyvelo.manage.model.vlan import DhcpServer
 from pyvelo.manage.model.wan_link import linked_ports
@@ -115,8 +114,7 @@ def _carrying_ports(edge: Edge, profile: Profile, vlan: str) -> list[str]:
     return [
         port
         for port, interface in settings.interfaces.items()
-        if (isinstance(interface, Access) and interface.vlan == vlan)
-        or (isinstance(interface, Trunk) and vlan in interface.vlans)
+        if vlan in vlans_carried(interface)
     ]
 
 
