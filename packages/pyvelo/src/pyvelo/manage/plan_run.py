@@ -40,7 +40,9 @@ from pyvelo.manage.operations.roles import DisableBackhaul
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
+from pyvelo.manage.profile_effects import Landing, landing, record_landing
 from pyvelo.manage.read import (
+    Observation,
     Seen,
     building_of,
     observed_flat,
@@ -70,7 +72,7 @@ from pyvelo.manage.selection import (
     chosen,
 )
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.manage.state import Building, State, StateError, taken_at
+from pyvelo.manage.state import Building, Sending, State, StateError, taken_at
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, holding
 from pyvelo.manage.unmanaged import UnfinishedError, Unmanaged, unmanaged
@@ -162,26 +164,38 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: Store) -> Claims
     return made
 
 
-def _with_landed_swaps(seen: Seen, store: Store) -> State:
-    """The state with each hub swap's first write recorded if it landed unconfirmed.
+def _landed(stored: Flat, sent: Sending, found: Observation) -> frozenset[FieldPath]:
+    """The paths of a hub swap's first write that landed; none if it did not.
 
     A write is sent whole, so one new value in the VCO shows that all of it landed.
+    """
+    now = observed_flat(found).leaves
+    landed = any(
+        same_at(path, now, sent.leaves)
+        and not same_at(path, stored.leaves, sent.leaves)
+        for path in sent.fields
+    )
+    return sent.fields if landed else frozenset()
+
+
+def _with_landed_writes(seen: Seen, store: Store) -> State:
+    """The state with what a write that landed unconfirmed changed, if one did.
+
+    For a profile, that is a hub swap's first write; for an edge, what a write of
+    its profile did to its VLANs. What cannot be told yet stays in the store.
     """
     state = store.state
     for key, building in state.building.items():
         stored, sent = state.previous.get(key), building.sending
         if stored is None or sent is None or key not in seen:
             continue
-        now = observed_flat(seen[key]).leaves
-        landed = any(
-            same_at(path, now, sent.leaves)
-            and not same_at(path, stored.leaves, sent.leaves)
-            for path in sent.fields
-        )
-        if landed:
-            store.record(key, taken_at(stored, sent.leaves, sent.fields))
+        found = seen[key]
+        # An edge on record gets an entry only from a write of its profile.
+        if key.kind == "Edge":
+            landed = landing(building, found, seen)
         else:
-            store.drop_building(key)
+            landed = Landing(_landed(stored, sent, found), frozenset())
+        _ = record_landing(store, key, stored, building, landed)
     return store.state
 
 
@@ -378,7 +392,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     except ObserveError as error:
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
     seen = read_snapshot(snapshot)
-    state = _with_landed_swaps(seen, store)
+    state = _with_landed_writes(seen, store)
     made = _claim(state, snapshot, seen, store)
     try:
         renames = resolved(documents, state, store, snapshot)

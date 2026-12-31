@@ -4,8 +4,8 @@ step = one scheduled call or module write; verified = re-read and found as
 written; stop = where and why a run ended before its last step.
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Final
 
 import httpx2
@@ -25,18 +25,23 @@ from pyvelo.manage.execute_completion import (
 )
 from pyvelo.manage.execute_context import Context, call_fields
 from pyvelo.manage.execute_record import (
+    drop_profile_effects,
     record_effects,
+    record_profile_effects,
     record_step,
     record_unstepped,
+    store_profile_effects,
     store_write_before,
     store_write_unsent,
 )
 from pyvelo.manage.execute_skip import module_label, needs_reading, skipped_told
 from pyvelo.manage.execute_write import ModuleWrite, build_write, removal_kept
 from pyvelo.manage.flatten import Flat, Leaves, flatten, under
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import is_hub_role
+from pyvelo.manage.profile_effects import EdgeEffect
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot
 from pyvelo.manage.state import Sending, with_changes
@@ -54,11 +59,20 @@ _FAILED: Final = (
     ValidationError,
 )
 
-_UNSENT: Final = (OperationError, PutError, httpx2.ConnectError, httpx2.ConnectTimeout)
+_UNSENT: Final = (
+    OperationError,
+    PutError,
+    ConfigConflictError,
+    httpx2.ConnectError,
+    httpx2.ConnectTimeout,
+)
 
 
 def _made_nothing(error: BaseException | None) -> bool:
-    """A refusal before sending, a connection never made, or a JSON-RPC error answer."""
+    """A refusal before sending or by the VCO, or a connection never made.
+
+    A write that the VCO skipped may have changed edges: it counts as sent.
+    """
     if isinstance(error, VcoOperationError):
         return error.code is not None
     return isinstance(error, _UNSENT)
@@ -117,6 +131,10 @@ class _Run:
     store: Store
     seen: Seen
     sent: int = 0
+    effects: Mapping[ResourceKey, EdgeEffect] = field(
+        default_factory=dict[ResourceKey, EdgeEffect]
+    )
+    """What the step in flight does to the edges of the profile it writes."""
 
     async def _read(self, *, sent: bool) -> Snapshot:
         try:
@@ -278,6 +296,9 @@ class _Run:
         if built.changes:
             swaps = step.swap is not None and key in self.context.previous
             self._before(step, _changing(step) if swaps else built.sending)
+            self.effects = store_profile_effects(
+                step, built.value, fetched, self.context, self.store
+            )
             try:
                 await write_module(
                     self.context.client,
@@ -313,6 +334,7 @@ class _Run:
 
     async def run(self, index: int) -> None:
         step, sent, before = self.steps[index], self.sent, self.seen
+        self.effects = {}
         try:
             if isinstance(step, Call):
                 await self._call(step, index)
@@ -320,6 +342,7 @@ class _Run:
                 await self._write(step, index)
         except _Stopped as stopped:
             if self.sent == sent and _made_nothing(stopped.__cause__):
+                drop_profile_effects(self.effects, self.context, self.store)
                 match store_write_unsent(step, self.context):
                     case StoreWrite.DROP_LINE:
                         self.store.drop_pending(step.resource)
@@ -336,6 +359,7 @@ class _Run:
             store=self.store,
             observations=self.seen,
         )
+        record_profile_effects(self.effects, self.context, self.store, after=self.seen)
         record_effects(later, self.context, self.store, before=before, after=self.seen)
 
 

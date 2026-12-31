@@ -24,7 +24,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import AddressGroup, Edge, Profile, ResourceKey
 from pyvelo.manage.read import observed_flat, read_snapshot
 from pyvelo.manage.run_context import context_of, reader
-from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.schedule import schedule
 from pyvelo.manage.schedule_io import plan_from
 from pyvelo.manage.snapshot import Snapshot
@@ -215,6 +215,74 @@ def others(fake: FakeVco, docs: Documents) -> dict[str, Json]:
         if not owned:
             found[f"object {number}"] = comparable(row)
     return found
+
+
+def settings_of(fake: FakeVco) -> dict[str, Json]:
+    store = fake.store
+    modules: dict[int, dict[str, Json]] = {}
+    for row in store.rows.values():
+        found = modules.setdefault(row["configurationId"], {})
+        found[row["name"]] = comparable(row)
+    own = {stack.edge for stack in store.stacks.values()}
+    settings: dict[str, Json] = {
+        f"profile {row['name']}": modules.get(number, {})
+        for number, row in store.configurations.items()
+        if number not in own
+    }
+    for number, row in store.edges.items():
+        stack = store.stacks[number]
+        settings[f"edge {row['name']}"] = {
+            "profile": store.configurations[stack.profile]["name"],
+            "modules": modules.get(stack.edge, {}),
+        }
+    return settings
+
+
+async def finished_after_each_stop(
+    start: tuple[FakeVco, Path], files: Path, *, only: str | None = None
+) -> None:
+    docs, saved, (_, state) = load(files), pickle.dumps(start[0]), start
+
+    def fresh(name: str) -> tuple[FakeVco, Path]:
+        fake = pickle.loads(saved)
+        assert isinstance(fake, FakeVco)
+        return fake, shutil.copytree(state, state.with_name(f"{state.name}-{name}"))
+
+    fake, root = fresh("unstopped")
+    since = len(fake.calls)
+    report = await run(fake, docs, root)
+    assert report.ok, render_report(report)
+    assert report.executed is not None
+    steps, sent = report.executed.done, writes(fake, since)
+    wanted = settings_of(fake)
+    limits = {f"stopped after step {n}": n for n in range(1, steps)}
+    lost = {f"answer lost to write {n}": n for n in range(1, len(sent) + 1)}
+    if only is not None:
+        limits = {stop: n for stop, n in limits.items() if stop == only}
+        lost = {stop: n for stop, n in lost.items() if stop == only}
+        if not limits and not lost:
+            raise LookupError(only)
+
+    async def finish(fake: FakeVco, root: Path, stop: str) -> None:
+        report = await run(fake, docs, root)
+        assert report.ok, f"{stop}: {render_report(report)}"
+        assert await converged(fake, docs, root), stop
+        assert settings_of(fake) == wanted, stop
+
+    for stop, limit in limits.items():
+        fake, root = fresh(f"limit-{limit}")
+        report = await run(fake, docs, root, limit=limit)
+        assert report.executed is not None
+        assert report.executed.done == limit
+        await finish(fake, root, stop)
+    for stop, number in lost.items():
+        method = sent[number - 1]
+        fake, root = fresh(f"lost-{number}")
+        fake.lose_next(method, nth=sent[:number].count(method))
+        report = await run(fake, docs, root)
+        assert report.executed is not None
+        assert report.executed.stop is not None
+        await finish(fake, root, stop)
 
 
 class _Prepared(NamedTuple):

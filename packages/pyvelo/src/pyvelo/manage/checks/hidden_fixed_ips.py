@@ -19,13 +19,12 @@ from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.checks.stated_vlans import (
     EdgeOnProfile,
     StatedVlans,
-    dhcp_serves,
     edges_on_profiles,
 )
 from pyvelo.manage.flatten import FieldPath, Leaves, render_path
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_MAPS, VLAN_OVERRIDES
 from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
-from pyvelo.manage.model.vlan import VLANS_FIELD, vlan_label
+from pyvelo.manage.model.vlan import VLANS_FIELD, dhcp_serves, vlan_label
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in, observed_flat
 from pyvelo.manage.steps import holding

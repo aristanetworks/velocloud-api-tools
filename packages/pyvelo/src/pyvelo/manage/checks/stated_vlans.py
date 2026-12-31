@@ -5,12 +5,16 @@ from functools import cache
 from ipaddress import IPv4Interface, IPv4Network
 from typing import NamedTuple, Self
 
-from pyvelo.core.json import Json
-from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.checks.proposed_run import ProposedRun
 from pyvelo.manage.flatten import Leaves
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.model.vlan import VLANS_FIELD, vlan_label, vlan_names_at
+from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
+    dhcp_serves,
+    shared_address_at,
+    vlan_label,
+    vlan_names_at,
+)
 from pyvelo.manage.snapshot import EdgeWire, vco_name
 
 
@@ -38,17 +42,12 @@ class StatedVlan(NamedTuple):
 type StatedVlans = Mapping[int, StatedVlan]
 
 
-def dhcp_serves(dhcp: Json) -> bool:
-    """Whether *dhcp*, a VLAN's DHCP settings, turns the DHCP server on."""
-    return as_object(dhcp).get("mode") == "server"
-
-
 def _stated_vlans(profile: Leaves) -> dict[int, StatedVlan]:
     found: dict[int, StatedVlan] = {}
     for vlan_id, (name, segment) in vlan_names_at(VLANS_FIELD, profile).items():
         at = (*VLANS_FIELD, str(vlan_id))
-        address = as_object(profile.get((*at, "addressing"))).get("address")
-        shared = IPv4Interface(address).network if isinstance(address, str) else None
+        address = shared_address_at(at, profile)
+        shared = None if address is None else IPv4Interface(address).network
         serves = dhcp_serves(profile.get((*at, "dhcp")))
         found[vlan_id] = StatedVlan(vlan_id, name, segment, shared, serves)
     return found

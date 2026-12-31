@@ -16,12 +16,16 @@ from fake_vco import FakeVco
 from pyvelo.manage.port_vlans import PortState, is_visit
 from schedule_edits import SPOKE_EDGE_FILES, SPOKE_FILE
 from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, copy_hub_and_spokes, edit, load
-from vlan_override_helpers import SPOKE_2_FILE, append, own_port
+from vlan_override_helpers import (
+    CORP,
+    ON_CORP,
+    ON_VOICE,
+    SPOKE_2_FILE,
+    append,
+    take_over,
+)
 
-CORP: Final = "{mode: access, vlan: 10}"
 LAB: Final = "{mode: access, vlan: 50}"
-ON_CORP: Final = f"GE1: {CORP}"
-ON_VOICE: Final = "GE1: {mode: access, vlan: 30}"
 VOICE: Final = "  30:\n    name: voice\n"
 
 
@@ -78,11 +82,6 @@ def test_a_port_on_its_way_visits_nothing(
 async def ready(root: Path) -> tuple[FakeVco, Path, Path]:
     fake, state = await u1_applied(root)
     return fake, state, copy_hub_and_spokes(root)
-
-
-def take_over(folder: Path, port: str) -> None:
-    edit(folder, SPOKE_2_FILE, "  GE1: {}\n", "")
-    append(folder, own_port(port))
 
 
 def port_of(fake: FakeVco, state: Path) -> list[int] | Literal["down"]:

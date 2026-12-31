@@ -1,6 +1,6 @@
 """The state written as each step verifies (terms as in `execute_context`)."""
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Final
 
@@ -23,11 +23,18 @@ from pyvelo.manage.execute_context import (
 )
 from pyvelo.manage.flatten import FieldPath, Flat, flatten, overlaps, within
 from pyvelo.manage.lifecycle import LifecycleError, possible
-from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.operations import is_create, is_delete, is_rename
 from pyvelo.manage.plan import resource_order
+from pyvelo.manage.profile_effects import (
+    EdgeEffect,
+    effects_of_write,
+    landing,
+    record_landing,
+)
 from pyvelo.manage.read import Observation, Seen, building_of, observed_flat
-from pyvelo.manage.state import has_line, state_after, taken_at, with_changes
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import Building, has_line, state_after, taken_at, with_changes
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, Write, holding_field
 from pyvelo.manage.store_writes import (
@@ -77,7 +84,7 @@ def _drop(key: ResourceKey, context: Context, store: Store) -> None:
 
 
 def _record(key: ResourceKey, flat: Flat, context: Context, store: Store) -> None:
-    store.record(key, flat)
+    store.record(key, flat, rest=_waiting(key, context, store))
     context.previous[key] = flat
 
 
@@ -192,6 +199,74 @@ def _resent_as_stored(key: ResourceKey, step: Write, context: Context) -> Flat:
     return taken_at(context.previous[key], before, step.resent.keys())
 
 
+def _stored_as(key: ResourceKey, context: Context) -> ResourceKey:
+    """The key the store has *key* under: the old one until its rename is verified."""
+    renaming = context.renaming.get(key)
+    return key if renaming is None else renaming.old
+
+
+def _waiting(key: ResourceKey, context: Context, store: Store) -> Building | None:
+    """What an edge on record still has to record of a write of its profile."""
+    if key.kind != "Edge" or key not in context.previous:
+        return None
+    return store.building(_stored_as(key, context))
+
+
+def store_profile_effects(
+    step: Write,
+    value: Profile | Edge | None,
+    fetched: Snapshot,
+    context: Context,
+    store: Store,
+) -> Mapping[ResourceKey, EdgeEffect]:
+    """Store what *step*, about to be sent, does to the edges of its profile, if any."""
+    if not isinstance(value, Profile) or step.source != "deviceSettings":
+        return {}
+    effects = effects_of_write(
+        step.resource,
+        value,
+        fetched,
+        context.previous,
+        lambda edge: _waiting(edge, context, store),
+    )
+    for key, effect in effects.items():
+        store.write_building(_stored_as(key, context), effect.entry)
+    return effects
+
+
+def drop_profile_effects(
+    effects: Mapping[ResourceKey, EdgeEffect], context: Context, store: Store
+) -> None:
+    """Put back each edge's entry as it was before a write that was not made."""
+    for key, effect in effects.items():
+        if effect.earlier is None:
+            store.drop_building(_stored_as(key, context))
+        else:
+            store.write_building(_stored_as(key, context), effect.earlier)
+
+
+def record_profile_effects(
+    effects: Mapping[ResourceKey, EdgeEffect],
+    context: Context,
+    store: Store,
+    *,
+    after: Seen,
+) -> None:
+    """Record what a verified profile's write did to its edges, as *after* shows it."""
+    for key, (entry, _) in effects.items():
+        stored_as, found = _stored_as(key, context), after.get(key)
+        if found is None:
+            store.drop_building(stored_as)
+            continue
+        context.previous[key] = record_landing(
+            store,
+            stored_as,
+            context.previous[key],
+            entry,
+            landing(entry, found, after),
+        )
+
+
 def record_effects(
     later: Sequence[Step],
     context: Context,
@@ -219,8 +294,8 @@ def record_effects(
             continue
         flat = taken_at(previous, now, changed)
         context.previous[key] = flat
-        renaming = context.renaming.get(key)
-        store.record(key if renaming is None else renaming.old, flat)
+        rest = _waiting(key, context, store)
+        store.record(_stored_as(key, context), flat, rest=rest)
 
 
 def _released(comparison: ResourceComparison | None) -> tuple[FieldChange, ...]:
