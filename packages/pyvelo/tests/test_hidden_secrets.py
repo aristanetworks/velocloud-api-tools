@@ -2,11 +2,13 @@ import ipaddress
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Literal
 from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import SecretBytes, SecretStr
 from pyvelo.client import VcoClient, VcoHiddenSecretError
+from pyvelo.client.models.enterprise.service_data import RadiusServer
 from pyvelo.client.schemas.api_token import RefreshApiToken
 from pyvelo.client.schemas.enterprise import InsertEnterpriseService
 from pyvelo.client.websocket import VcoWebSocket
@@ -53,6 +55,23 @@ async def test_a_hidden_secret_in_a_service_is_refused_before_it_is_sent() -> No
         "holds asterisks in place of a secret; pass the secret's get_secret_value()"
     )
     assert _SECRET not in str(caught.value) + repr(caught.value)
+
+
+@pytest.mark.parametrize("mode", ["python", "json"])
+async def test_a_service_read_and_dumped_is_refused_as_the_data_of_a_new_one(
+    mode: Literal["python", "json"],
+) -> None:
+    sent: list[JsonObject] = []
+    client = make_client(recorder(sent, {"id": 1, "rows": 1}))
+    server = RadiusServer.model_validate({"port": 1812, "secret": _SECRET})
+
+    with pytest.raises(VcoHiddenSecretError) as caught:
+        _ = await client.enterprise.insert_enterprise_service.send(
+            _service(server.model_dump(mode=mode))
+        )
+
+    assert sent == []
+    assert caught.value.place == "params.data.secret"
 
 
 async def test_the_place_of_a_hidden_secret_in_a_list_has_its_position() -> None:

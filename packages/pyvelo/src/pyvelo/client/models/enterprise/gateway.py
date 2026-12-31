@@ -3,6 +3,8 @@
 import uuid
 from typing import Annotated
 
+from pydantic import SecretStr
+
 from pyvelo.core import Alias, Tinyint, VcoModel, VcoTimestamp
 
 
@@ -11,7 +13,7 @@ class Gateway(VcoModel):
     created: VcoTimestamp | None = None
     name: str | None = None
     logical_id: uuid.UUID | None = None
-    activation_key: str | None = None
+    activation_key: SecretStr | None = None
     activation_state: str | None = None
     activation_time: VcoTimestamp | None = None
     alerts_enabled: Tinyint | None = None

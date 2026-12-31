@@ -3,6 +3,7 @@ from typing import Final
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 from pyvelo.client import VcoClient
 from pyvelo.client.exceptions import VcoReadOnlyError
 from pyvelo.client.schemas.edge import (
@@ -58,7 +59,7 @@ async def test_a_request_and_a_renewal_answer_the_new_key_and_its_expiry() -> No
         requested
         == renewed
         == ActivationKeyResult(
-            activation_key="0000-0000-0000-0001",
+            activation_key=SecretStr("0000-0000-0000-0001"),
             activation_key_expires=datetime(2027, 1, 28, 10, tzinfo=UTC),
         )
     )

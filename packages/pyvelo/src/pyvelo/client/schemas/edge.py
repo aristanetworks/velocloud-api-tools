@@ -15,6 +15,7 @@ from pydantic import (
     AwareDatetime,
     ConfigDict,
     Field,
+    SecretStr,
     model_validator,
 )
 
@@ -98,7 +99,7 @@ type EdgeHaInfo = Annotated[
 
 
 class EdgeObject(VcoModel):
-    activation_key: str | None | MISSING = MISSING
+    activation_key: SecretStr | None | MISSING = MISSING
     activation_key_expires: VcoTimestamp | None | MISSING = MISSING
     activation_state: ActivationState | None | MISSING = MISSING
     activation_time: VcoTimestamp | None | MISSING = MISSING
@@ -254,14 +255,14 @@ class CreateEdge(VcoModel):
 class GeneratedCertificate(VcoModel):
     certificate: str | None | MISSING = MISSING
     ca_certificate: str | None | MISSING = MISSING
-    private_key: str | None | MISSING = MISSING
-    private_key_password: str | None | MISSING = MISSING
+    private_key: SecretStr | None | MISSING = MISSING
+    private_key_password: SecretStr | None | MISSING = MISSING
     csr: str | None | MISSING = MISSING
 
 
 class CreateEdgeResult(VcoModel):
     id_: Annotated[int, Alias("id")]
-    activation_key: str
+    activation_key: SecretStr
     generated_certificate: GeneratedCertificate | None | MISSING = MISSING
 
 
@@ -310,7 +311,7 @@ class RenewEdgeActivationKey(VcoModel):
 class ActivationKeyResult(VcoModel):
     """An edge's new activation key and when it stops working."""
 
-    activation_key: str
+    activation_key: SecretStr
     activation_key_expires: VcoTimestamp
 
 

@@ -151,7 +151,7 @@ def _activation_from_row(
         raise ObserveError(f"cannot read edge {name!r}: it has no activation state")
     state = ActivationState(row.activation_state)
     held = row.activation_key
-    key = SecretStr(held) if isinstance(held, str) else None
+    key = held if isinstance(held, SecretStr) else None
     if state not in _WAITING or key is None:
         return EdgeActivation(name, state, None, None, key)
     expires = row.activation_key_expires
