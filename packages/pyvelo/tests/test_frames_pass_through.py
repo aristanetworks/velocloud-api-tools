@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, final
 from uuid import UUID
 
 import pytest
 from pydantic import MISSING
+from pyvelo.client import NotForOneEnterpriseError, OtherEnterpriseNamedError
 from pyvelo.client.enums.metrics import (
     BasicMetricViewBy,
     DestMetric,
@@ -30,10 +31,14 @@ from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.reader import FrameReader
 from pyvelo.testing.operations import StubGroups
 
+from ._client_support import make_client
+from ._type_support import JsonObject, JsonValue, recorder
+
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
     from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.frames import Frame
 
 FIREWALL_ITEMS: dict[EnterpriseFirewallType, type[Any]] = {
     EnterpriseFirewallType.IDPS: FirewallIdpsMetricsItem,
@@ -390,3 +395,65 @@ async def test_idps_with_threat_impact_alias_fills_column(
 
     assert frame.columns[-1] == "threat_impact_alias"
     assert frame.rows[0]["threat_impact_alias"] == "High"
+
+
+HOUR = ApiInterval(
+    start=datetime(2026, 1, 1, tzinfo=UTC), end=datetime(2026, 1, 1, 1, tzinfo=UTC)
+)
+PAGE_OF_ONE_EDGE: JsonObject = {
+    "data": [{"id": 1, "name": "branch"}],
+    "metaData": {"more": False},
+}
+READS_OF_ONE_ENTERPRISE: list[
+    tuple[Callable[[FrameReader], Awaitable[Frame]], JsonValue, str, JsonValue]
+] = [
+    (
+        lambda r: r.get_enterprise_flow_metrics(HOUR, BasicMetricViewBy.DEST_IP),
+        [{"name": "192.0.2.1", "bytesRx": 1}],
+        "enterpriseId",
+        7,
+    ),
+    (lambda r: r.collect_edges(), PAGE_OF_ONE_EDGE, "enterpriseId", 7),
+    (
+        lambda r: r.get_aggregate_link_series(HOUR, bucket=timedelta(hours=1)),
+        [{"linkId": 1, "bytesRx": 1}],
+        "enterprises",
+        [7],
+    ),
+]
+
+
+@pytest.mark.parametrize(("read", "answer", "key", "named"), READS_OF_ONE_ENTERPRISE)
+async def test_a_reader_on_a_customer_s_client_reads_that_enterprise(
+    read: Callable[[FrameReader], Awaitable[Frame]],
+    answer: JsonValue,
+    key: str,
+    named: JsonValue,
+) -> None:
+    sent: list[JsonObject] = []
+    async with make_client(recorder(sent, answer)) as whole:
+        frame = await read(FrameReader(whole.for_enterprise(7)))
+    assert sent
+    assert all(params[key] == named for params in sent)
+    assert [row["enterprise_id"] for row in frame.rows] == [7]
+
+
+def test_a_reader_for_another_enterprise_is_refused() -> None:
+    acme = make_client(recorder([], {})).for_enterprise(7)
+    with pytest.raises(OtherEnterpriseNamedError) as refused:
+        _ = FrameReader(acme, enterprise_id=9)
+    assert (refused.value.own, refused.value.named) == (7, 9)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [FrameReader.get_gateway_health_metrics, FrameReader.get_gateway_health_series],
+)
+async def test_gateway_health_needs_the_whole_client(
+    read: Callable[[FrameReader, int, ApiInterval], Awaitable[Frame]],
+) -> None:
+    sent: list[JsonObject] = []
+    async with make_client(recorder(sent, {})) as whole:
+        with pytest.raises(NotForOneEnterpriseError):
+            _ = await read(FrameReader(whole.for_enterprise(7)), 1, HOUR)
+    assert sent == []

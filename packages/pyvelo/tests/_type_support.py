@@ -87,6 +87,8 @@ def paged_rows_handler(
 
 
 class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
+    own_enterprise: int | None = None
+
     def __init__(
         self,
         pages: list[list[ItemT]],
@@ -138,6 +140,8 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
 
 
 class MockListClient[RequestT: BaseModel, ItemT: BaseModel]:
+    own_enterprise: int | None = None
+
     def __init__(self, items: Sequence[ItemT]) -> None:
         self.enterprise: EnterpriseGroup = EnterpriseGroup(self.protocol)
         self.items: Sequence[ItemT] = items

@@ -72,8 +72,8 @@ def _given(request: VcoModel, name: str) -> object:
     return None if value is MISSING else value
 
 
-def _refuse_other(own: int | None, named: object) -> None:
-    """Refuse *named* on a group bound to the enterprise *own*, if it is another."""
+def refuse_other(own: int | None, named: object) -> None:
+    """Refuse *named* where only the enterprise *own* may be named; None allows any."""
     if own is not None and named != own:
         raise OtherEnterpriseNamedError(own, named)
 
@@ -92,7 +92,7 @@ class Group:
         """*enterprise_id*, or the group's own when it is None; another is refused."""
         if enterprise_id is None:
             return self.enterprise_id
-        _refuse_other(self.enterprise_id, enterprise_id)
+        refuse_other(self.enterprise_id, enterprise_id)
         return enterprise_id
 
     def scoped[R: VcoModel](self, request: R) -> R:
@@ -106,7 +106,7 @@ class Group:
             return request
         named = _given(request, "enterprise_id")
         if named is not None:
-            _refuse_other(own, named)
+            refuse_other(own, named)
         return request.model_copy(update={"enterprise_id": own})
 
 
@@ -189,7 +189,7 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
             if (named := _given(request, name)) is not None
         ]
         for named in selected:
-            _refuse_other(own, named)
+            refuse_other(own, named)
         scoped = group.scoped(request)
         return request.model_copy() if selected else scoped
 

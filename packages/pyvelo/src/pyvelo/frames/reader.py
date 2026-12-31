@@ -22,6 +22,7 @@ from anyio import Semaphore, amap, gather
 from pydantic import MISSING
 
 from pyvelo._concurrency import unwrap_task_errors
+from pyvelo.client.endpoints import refuse_other
 from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -38,8 +39,10 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
+from pyvelo.client.exceptions import NotForOneEnterpriseError
 from pyvelo.client.filters.report import report_or_none
 from pyvelo.client.filters.spec import FilterSpec, IdOf
+from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import EventTypeInput, event_type_set
@@ -304,8 +307,13 @@ class FrameReader:
         """Frames read through *client*, for the enterprise *enterprise_id*.
 
         *enterprise_id* is sent as ``enterpriseId`` on each request that takes one,
-        and left out when it is None.
+        and left out when it is None. A client that ``for_enterprise`` gave brings its
+        own enterprise, and another *enterprise_id* is refused.
         """
+        if enterprise_id is None:
+            enterprise_id = client.own_enterprise
+        else:
+            refuse_other(client.own_enterprise, enterprise_id)
         self._client: VcoClientProtocol = client
         self._enterprise_id: int | None = enterprise_id
         self._ids_cache: Lazy[ResolverRegistry] = Lazy(
@@ -1191,6 +1199,9 @@ class FrameReader:
         metrics: list[GatewayStatusMetric] | None = None,
     ) -> Frame:
         """A gateway's health samples over *interval*, one row per stored sample."""
+        if self._client.own_enterprise is not None:
+            method = MetricsGroup.get_gateway_status_series.method
+            raise NotForOneEnterpriseError(method)
         requested = metrics or list(GatewayStatusMetric)
         request = GetGatewayStatusSeries(
             gateway_id=gateway_id,

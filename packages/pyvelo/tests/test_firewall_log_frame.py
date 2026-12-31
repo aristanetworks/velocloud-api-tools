@@ -294,6 +294,8 @@ def test_other_reasons_keep_their_warnings_whatever_is_missing() -> None:
 
 @final
 class _FakeClient:
+    own_enterprise: int | None = None
+
     @property
     def firewall(self) -> "_FakeClient":
         return self
