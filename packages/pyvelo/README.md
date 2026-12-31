@@ -32,7 +32,7 @@ pyvelo = { git = "https://github.com/aristanetworks/velocloud-api-tools.git", su
 | `pyvelo.manage` | The engine for configuration files: it compares the files with a VCO, plans the changes and applies them (`python -m pyvelo.manage`). It does not drop a VPN hub, or take backhaul from it, while a business policy rule still uses it. When only backhaul is taken, an edge's own rule is found only if the VCO lists the edge as using the hub; it does not for a rule that was saved through the API without a reference to the hub. |
 | `pyvelo.view` | Read-only answers about what a tenant's edges are configured to do, in text small enough for a model to read whole; each answer says what it could not show |
 | `pyvelo.resolvers.base` | `Resolver` Protocol (one type parameter, the identity), `BaseResolver`, `ResolverRegistry` (`lookup`, `lookup_by`, `resolve`, `find`, `identities`), `ResolverContext`, `ResolutionError` |
-| `pyvelo.resolvers.*` | Concrete resolvers: edge, segment, profile, address_group, application, service_group, license, link, network_service, hub |
+| `pyvelo.resolvers.*` | Concrete resolvers: enterprise, edge, segment, profile, address_group, application, service_group, license, link, network_service, hub |
 | `pyvelo.testing` | Test fixtures: `FakeEdge`, `FakeSegment`, `MockVcoClientFactory`, `make_jsonrpc_response`, `make_transport`; `network_segment_wire`, one item of a `getEnterpriseNetworkSegments` answer in wire keys, to parse with `NetworkSegment.model_validate` and hand a segment resolver as the VCO gives it (`make_segment_resolver` builds one) |
 
 `VcoClient(host, token)` strips the whitespace around the token. A token that
@@ -269,6 +269,31 @@ still raises for a name several identities share. It raises `ResolverNotLoadedEr
 for any resolver that is not loaded (load it with `resolver.load`), so `None` always
 means that no loaded identity has the name or the ID.
 `registry.identities(SegmentIdentity)` lists the loaded identities of a type.
+
+`EnterpriseResolver` finds a customer by its name. It loads every enterprise that the
+token can see: all of the VCO for an operator's token, the MSP's own for an MSP's, and
+the one enterprise for an enterprise's.
+
+```python
+from pyvelo.client import VcoClient
+from pyvelo.resolvers import EnterpriseResolver
+from pyvelo.resolvers.base import ResolverContext
+
+async with VcoClient(host, token) as client:
+    customers = EnterpriseResolver(client)
+    await customers.load(ResolverContext())
+
+    acme = customers.lookup("Acme")
+    edges = await client.enterprise.get_enterprise_edges(
+        enterprise_id=acme.enterprise_id
+    )
+
+    for customer in customers.identities():
+        edges = await client.enterprise.get_enterprise_edges(
+            enterprise_id=customer.enterprise_id
+        )
+        print(customer.name, len(edges))
+```
 
 A model field that holds an ID of an identity, which a name can stand for, declares
 it with `Resolvable(SegmentIdentity, lambda i: i.segment_id)`: the identity type and
