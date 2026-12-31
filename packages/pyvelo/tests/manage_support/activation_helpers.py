@@ -10,6 +10,7 @@ FUTURE: Final = "2099-01-28T10:00:00.000Z"
 PAST: Final = "2020-12-01T10:00:00.000Z"
 KEY: Final = "0000-0000-0000-0001"
 SECOND_KEY: Final = "1111-1111-1111-0002"
+EXPIRED: Final = "key expired on 2020-12-01; activation renew makes a new one"
 
 
 def activation(state: str, key: str = KEY, expires: str = FUTURE) -> dict[str, str]:

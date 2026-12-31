@@ -300,6 +300,13 @@ class CancelEdgeReactivation(VcoModel):
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
 
 
+class RenewEdgeActivationKey(VcoModel):
+    """Request to replace an edge's activation key."""
+
+    id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
+    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+
+
 class ActivationKeyResult(VcoModel):
     """An edge's new activation key and when it stops working."""
 

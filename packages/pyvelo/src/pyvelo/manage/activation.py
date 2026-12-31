@@ -1,4 +1,4 @@
-"""The activation of the edges a state holds: told, requested again and canceled.
+"""The activation of the edges a state holds: told and changed.
 
 waiting = a device can still be activated as the edge, with the edge's key.
 """
@@ -16,6 +16,7 @@ from pyvelo.client.enums.edge import ActivationState, EdgeField
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import (
     CancelEdgeReactivation,
+    RenewEdgeActivationKey,
     RequestEdgeReactivation,
 )
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
@@ -153,12 +154,13 @@ def _activation(
     return EdgeActivation(name, state, key if expires > now else None, expires)
 
 
-type ActivationVerb = Literal["reactivate", "cancel"]
+type ActivationVerb = Literal["reactivate", "cancel", "renew"]
 
 _CREATE_EDGE: Final = frozenset({Right("CREATE", "EDGE")})
 ACTIVATION_RIGHTS: Final[Mapping[ActivationVerb, frozenset[Right]]] = {
     "reactivate": _CREATE_EDGE,
     "cancel": _CREATE_EDGE,
+    "renew": frozenset({Right("UPDATE", "EDGE")}),
 }
 
 
@@ -181,8 +183,8 @@ class _Change(NamedTuple):
 
     send: Callable[[VcoClientProtocol, int, int], Awaitable[object]]
     """Sends the call for an edge ID and an enterprise ID."""
-    has_effect: Callable[[EdgeActivation], bool]
-    """Whether the edge, as read after the call, shows that it worked."""
+    has_effect: Callable[[EdgeActivation, EdgeActivation], bool]
+    """Whether the edge, as read before and after the call, shows that it worked."""
     actions: Mapping[ActivationState | None, _Action]
     """By the edge's state; None for an edge that is not in the VCO."""
 
@@ -203,19 +205,32 @@ def _cancel(
     )
 
 
-def _waits_with_a_key(after: EdgeActivation) -> bool:
+def _renew(
+    client: VcoClientProtocol, edge_id: int, enterprise_id: int
+) -> Awaitable[object]:
+    return client.edge.renew_edge_activation_key.send(
+        RenewEdgeActivationKey(id_=edge_id, enterprise_id=enterprise_id)
+    )
+
+
+def _waits_with_a_key(_: EdgeActivation, after: EdgeActivation) -> bool:
     return after.state is ActivationState.REACTIVATION_PENDING and after.key is not None
 
 
-def _is_activated(after: EdgeActivation) -> bool:
+def _is_activated(_: EdgeActivation, after: EdgeActivation) -> bool:
     return after.state is ActivationState.ACTIVATED
+
+
+def _has_a_new_key(before: EdgeActivation, after: EdgeActivation) -> bool:
+    return after.state in _WAITING and after.key not in (None, before.key)
 
 
 _NO_EFFECT: Final = "the VCO took the call, but the edge does not show it"
 _SEND: Final = _Action("send")
 _GONE: Final = _Action("refuse", "it is not in the VCO")
-_WAS_WAITING: Final = "it was waiting for a reactivation already"
+_RENEW_HINT: Final = "activation renew makes a new one"
 _NEVER_ACTIVATED: Final = "it was never activated"
+_NO_DEVICE: Final = "it is not waiting for a device"
 _NOT_WAITING: Final = _Action("tell", "it was not waiting for a reactivation")
 _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
     "reactivate": _Change(
@@ -224,15 +239,12 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
         {
             ActivationState.ACTIVATED: _SEND,
             ActivationState.REACTIVATION_PENDING: _Action(
-                "tell",
-                _WAS_WAITING,
-                f"{_WAS_WAITING}; for a new key, run activation cancel and then"
-                " activation reactivate",
+                "tell", "it was waiting for a reactivation already"
             ),
             ActivationState.PENDING: _Action(
                 "refuse",
                 f"{_NEVER_ACTIVATED}; activation show prints its key",
-                f"{_NEVER_ACTIVATED}, and its key has expired",
+                f"{_NEVER_ACTIVATED}, and its key has expired; {_RENEW_HINT}",
             ),
             ActivationState.UNASSIGNED: _Action("refuse", _NEVER_ACTIVATED),
             None: _GONE,
@@ -246,6 +258,21 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
             ActivationState.REACTIVATION_PENDING: _SEND,
             ActivationState.PENDING: _NOT_WAITING,
             ActivationState.UNASSIGNED: _NOT_WAITING,
+            None: _GONE,
+        },
+    ),
+    "renew": _Change(
+        _renew,
+        _has_a_new_key,
+        {
+            ActivationState.ACTIVATED: _Action(
+                "refuse",
+                f"{_NO_DEVICE}; activation reactivate lets another device take its"
+                " place",
+            ),
+            ActivationState.REACTIVATION_PENDING: _SEND,
+            ActivationState.PENDING: _SEND,
+            ActivationState.UNASSIGNED: _Action("refuse", _NO_DEVICE),
             None: _GONE,
         },
     ),
@@ -314,9 +341,9 @@ async def change_activations(  # noqa: PLR0913 (what is read, and what is done t
         ) from error
     failures = {
         one.name: failed.get(one.name, _NO_EFFECT)
-        for one in after
+        for earlier, one in zip(before, after, strict=True)
         if one.name not in unsent
-        and not change.has_effect(one)
+        and not change.has_effect(earlier, one)
         and (one.name in failed or one.state is not None)
     }
     return ActivationsChanged(tuple(after), failures, (), unsent)
@@ -365,7 +392,7 @@ def _unsent_told(one: EdgeActivation, unsent: Mapping[str, str]) -> str:
 def _key_told(one: EdgeActivation) -> str:
     day = None if one.expires is None else one.expires.astimezone(UTC).date()
     if one.key is None:
-        return "" if day is None else f"key expired on {day}"
+        return "" if day is None else f"key expired on {day}; {_RENEW_HINT}"
     key = f"key {one.key.get_secret_value()}"
     return key if day is None else f"{key}  until {day}"
 

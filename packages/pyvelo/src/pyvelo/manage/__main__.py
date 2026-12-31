@@ -95,7 +95,16 @@ def _add_activation_commands(activation: argparse.ArgumentParser) -> None:
     cancel = commands.add_parser(
         "cancel", help="withdraw the reactivation that each edge named waits for"
     )
-    for verb in (reactivate, cancel):
+    renew = commands.add_parser(
+        "renew",
+        help="give each edge named, which waits for a device, a new key; prints it",
+        description=(
+            "Give each edge named a new activation key and print it. The edge has to"
+            " wait for its first device or for a reactivation; its key can have"
+            " expired. The key given out before stops working."
+        ),
+    )
+    for verb in (reactivate, cancel, renew):
         verb.add_argument("directory", type=Path)
         verb.add_argument("what", nargs="+")
         verb.add_argument("--state", type=Path, required=True)
@@ -162,7 +171,8 @@ def _parser() -> argparse.ArgumentParser:
     _selecting(adopted)
     _add_activation_commands(
         commands.add_parser(
-            "activation", help="show the activation keys of edges, or reactivate edges"
+            "activation",
+            help="show or renew the activation keys of edges, or reactivate edges",
         )
     )
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")

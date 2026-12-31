@@ -49,7 +49,7 @@ _EDGE_CONFIGURATION: Final = "Edge Specific Profile"
 _EDGE_DATA_LISTED: Final = frozenset({"QOS", "firewall"})
 _ACTIVATION: Final = ("activationState", "activationKey", "activationKeyExpires")
 _KEY_EXPIRES: Final = "2099-01-28T00:00:00.000Z"
-_REQUESTED_KEY_EXPIRES: Final = "2099-02-27T00:00:00.000Z"
+_NEW_KEY_EXPIRES: Final = "2099-02-27T00:00:00.000Z"
 _DELEGATED: Final = {"delegateToEnterprise": True, "delegateToEnterpriseProxy": True}
 
 
@@ -190,6 +190,7 @@ class ObjectStore:
             "edge/deleteEdge": self._delete_edge,
             "edge/edgeRequestReactivation": self._request_reactivation,
             "edge/edgeCancelReactivation": self._cancel_reactivation,
+            "edge/updateEdgeActivationKeyExpires": self._renew_key,
             "enterprise/getEnterpriseEdgeList": self._list_edges,
             "enterprise/getEnterpriseEdges": self._page_edges,
             "license/getEnterpriseEdgeLicenses": self._list_licenses,
@@ -709,10 +710,14 @@ class ObjectStore:
             "activationKey": key,
         }
 
-    def _edge_in(self, edge_id: int, state: str) -> dict[str, Any]:
+    def _edge(self, edge_id: int) -> dict[str, Any]:
         edge = self.store.edges.get(edge_id)
         if edge is None:
             raise self._validation("id", f"edge not found with ID: {edge_id}")
+        return edge
+
+    def _edge_in(self, edge_id: int, state: str) -> dict[str, Any]:
+        edge = self._edge(edge_id)
         held = edge.get("activationState", "PENDING")
         if held != state:
             raise self._refused(
@@ -725,13 +730,23 @@ class ObjectStore:
         self._write()
         edge = self._edge_in(edge_id, "ACTIVATED")
         self._first_keys[edge_id] = edge["activationKey"]
+        edge["activationState"] = "REACTIVATION_PENDING"
+        return self._with_new_key(edge)
+
+    def _with_new_key(self, edge: dict[str, Any]) -> dict[str, str]:
         self._keys_made += 1
         made = {
-            "activationKey": f"KEY-{self._keys_made}-{edge_id}",
-            "activationKeyExpires": _REQUESTED_KEY_EXPIRES,
+            "activationKey": f"KEY-{self._keys_made}-{edge['id']}",
+            "activationKeyExpires": _NEW_KEY_EXPIRES,
         }
-        edge.update(made, activationState="REACTIVATION_PENDING")
+        edge.update(made)
         return made
+
+    def _renew_key(self, params: dict[str, Any]) -> object:
+        """Replace the key whatever the edge's state, as the VCO does."""
+        edge_id = self._required(params, "id", "edge/updateEdgeActivationKeyExpires")
+        self._write()
+        return self._with_new_key(self._edge(edge_id))
 
     def _cancel_reactivation(self, params: dict[str, Any]) -> object:
         edge_id = self._required(params, "id", "edge/edgeCancelReactivation")

@@ -45,6 +45,7 @@ from pyvelo.client.schemas.edge import (
     GetSecureDeviceSecretsOption,
     HaInterfaceItem,
     InterconnectGatewayItem,
+    RenewEdgeActivationKey,
     RequestEdgeHaFailover,
     RequestEdgeReactivation,
     SecureDeviceSecretsOptionResult,
@@ -128,6 +129,17 @@ class EdgeGroup(Group):
     """Withdraw an edge's reactivation request; refused when none waits.
 
     The edge gets its earlier key back, but keeps the expiry of the request's.
+    """
+
+    renew_edge_activation_key = Call(
+        method="edge/updateEdgeActivationKeyExpires",
+        request=RenewEdgeActivationKey,
+        attributes=OperationAttributes(kind="inventory", effect="update"),
+        result=ActivationKeyResult,
+    )
+    """Replace an edge's activation key with a new one; the old one stops working.
+
+    The VCO checks no state: it replaces the key of an activated edge too.
     """
 
     set_edge_enterprise_configuration = Call(

@@ -4,6 +4,7 @@ import httpx2
 import pytest
 from manage_testing import MockVcoClient, ObjectStore, RpcError, make_module_json
 from pydantic import RootModel
+from pyvelo.client.enums.edge import ActivationState
 from pyvelo.client.enums.enterprise import (
     EnterpriseServicesParamsWith,
     EnterpriseServiceType,
@@ -16,6 +17,7 @@ from pyvelo.client.schemas.edge import (
     CreateEdge,
     DeleteEdge,
     GetEdge,
+    RenewEdgeActivationKey,
     RequestEdgeReactivation,
 )
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
@@ -573,6 +575,22 @@ async def test_a_canceled_reactivation_leaves_the_first_key_and_the_later_expiry
         _ = await client.edge.request_edge_reactivation.send(request)
     _ = await client.edge.cancel_edge_reactivation.send(cancel)
     assert await activation() == ("ACTIVATED", "FIRST", made.activation_key_expires)
+
+
+@pytest.mark.parametrize("state", ActivationState)
+async def test_a_renewal_replaces_the_key_in_any_state(state: ActivationState) -> None:
+    client = MockVcoClient()
+    client.store.add_edge(7, logical_id=EDGE_LOGICAL_ID, name="e1")
+    edge = client.store.edges[7]
+    edge.update(activationState=state, activationKey="FIRST")
+    made = await client.edge.renew_edge_activation_key.send(
+        RenewEdgeActivationKey(id_=7)
+    )
+    assert made.activation_key != "FIRST"
+    assert (edge["activationState"], edge["activationKey"]) == (
+        state,
+        made.activation_key,
+    )
 
 
 async def test_a_stack_answers_each_configuration_with_its_module_rows() -> None:

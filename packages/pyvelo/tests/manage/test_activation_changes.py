@@ -1,13 +1,14 @@
 from collections.abc import Callable
 from functools import partial
-from typing import Final
+from typing import Final, get_args
 
 import pytest
-from activation_helpers import KEY, PAST, SECOND_KEY, activation, hold
-from fake_vco import CANCEL_REACTIVATION, EDGES, REQUEST_REACTIVATION
+from activation_helpers import EXPIRED, FUTURE, KEY, PAST, SECOND_KEY, activation, hold
+from fake_vco import CANCEL_REACTIVATION, EDGES, RENEW_KEY, REQUEST_REACTIVATION
 from lab_replay import is_write
 from lab_vco import OTHER_LOGICAL_ID
 from pyvelo.core.json import Json
+from pyvelo.manage.activation import ActivationVerb
 from pyvelo.manage.rights import Right
 from saved_token_runs import ID, OWN, PARTNER, Runs
 from schedule_helpers import edit
@@ -22,6 +23,9 @@ NEW_UNTIL: Final = "until 2099-02-27"
 ACTIVATED: Final = activation("ACTIVATED")
 WAITING: Final = activation("REACTIVATION_PENDING")
 NOT_ACTIVATED: Final = "refused: Edge store-1: it was never activated"
+NOT_RENEWED: Final = "refused: Edge store-1: it is not waiting for a device"
+RENEWED: Final = f"key {NEW_KEY}  {NEW_UNTIL}"
+RENEWAL: Final = (RENEW_KEY, {"id": 700, "enterpriseId": ID})
 NOTHING_SENT: Final = "nothing was sent for any edge\n"
 NOT_CANCELED: Final = "nothing sent: it was not waiting for a reactivation"
 NOT_REQUESTED: Final = "nothing sent: it was waiting for a reactivation already"
@@ -69,9 +73,7 @@ def runs(runs: Runs) -> Runs:
             activation("REACTIVATION_PENDING", expires=PAST),
             None,
             0,
-            "Edge store-1  reactivation pending  key expired on 2020-12-01"
-            f"  {NOT_REQUESTED}; for a new key, run activation cancel and then"
-            " activation reactivate\n",
+            f"Edge store-1  reactivation pending  {EXPIRED}  {NOT_REQUESTED}\n",
             id="reactivate waiting, expired",
         ),
         pytest.param(
@@ -87,7 +89,8 @@ def runs(runs: Runs) -> Runs:
             activation("PENDING", expires=PAST),
             None,
             3,
-            f"{NOT_ACTIVATED}, and its key has expired\n{NOTHING_SENT}",
+            f"{NOT_ACTIVATED}, and its key has expired; activation renew makes a new"
+            f" one\n{NOTHING_SENT}",
             id="reactivate pending, expired",
         ),
         pytest.param(
@@ -146,6 +149,63 @@ def runs(runs: Runs) -> Runs:
             f"refused: Edge store-1: it is not in the VCO\n{NOTHING_SENT}",
             id="cancel gone",
         ),
+        pytest.param(
+            "renew",
+            activation("PENDING"),
+            RENEWAL,
+            0,
+            f"Edge store-1  pending  {RENEWED}\n",
+            id="renew pending",
+        ),
+        pytest.param(
+            "renew",
+            activation("PENDING", expires=PAST),
+            RENEWAL,
+            0,
+            f"Edge store-1  pending  {RENEWED}\n",
+            id="renew pending, expired",
+        ),
+        pytest.param(
+            "renew",
+            activation("REACTIVATION_PENDING"),
+            RENEWAL,
+            0,
+            f"Edge store-1  reactivation pending  {RENEWED}\n",
+            id="renew reactivation pending",
+        ),
+        pytest.param(
+            "renew",
+            activation("REACTIVATION_PENDING", expires=PAST),
+            RENEWAL,
+            0,
+            f"Edge store-1  reactivation pending  {RENEWED}\n",
+            id="renew reactivation pending, expired",
+        ),
+        pytest.param(
+            "renew",
+            ACTIVATED,
+            None,
+            3,
+            f"{NOT_RENEWED}; activation reactivate lets another device take its"
+            f" place\n{NOTHING_SENT}",
+            id="renew activated",
+        ),
+        pytest.param(
+            "renew",
+            activation("UNASSIGNED"),
+            None,
+            3,
+            f"{NOT_RENEWED}\n{NOTHING_SENT}",
+            id="renew unassigned",
+        ),
+        pytest.param(
+            "renew",
+            None,
+            None,
+            3,
+            f"refused: Edge store-1: it is not in the VCO\n{NOTHING_SENT}",
+            id="renew gone",
+        ),
     ],
 )
 def test_what_each_verb_does_in_each_state(  # noqa: PLR0913 (a cell of the table)
@@ -167,15 +227,14 @@ def test_what_each_verb_does_in_each_state(  # noqa: PLR0913 (a cell of the tabl
     assert contents(runs.state) == before
 
 
-@pytest.mark.parametrize("verb", ["reactivate", "cancel"])
+@pytest.mark.parametrize("verb", get_args(ActivationVerb.__value__))
 def test_one_edge_that_is_refused_stops_all(runs: Runs, verb: str) -> None:
     hold(runs, {"store-1": ACTIVATED, "store-2": WAITING, "store-3": ACTIVATED})
     del runs.fake.store.edges[702]
-    assert change(runs, verb, "store-1", "store-2", "store-3") == (
-        3,
-        f"refused: Edge store-3: it is not in the VCO\n{NOTHING_SENT}",
-        "",
-    )
+    ran = change(runs, verb, "store-1", "store-2", "store-3")
+    assert (ran.status, ran.err) == (3, "")
+    gone = f"refused: Edge store-3: it is not in the VCO\n{NOTHING_SENT}"
+    assert ran.out.endswith(gone)
     assert changes_sent(runs) == []
 
 
@@ -290,7 +349,7 @@ def test_a_request_without_a_usable_key_afterwards_is_a_failure(runs: Runs) -> N
     )
     assert change(runs, "reactivate", "store-1") == (
         1,
-        "Edge store-1  reactivation pending  key expired on 2020-12-01\n",
+        f"Edge store-1  reactivation pending  {EXPIRED}\n",
         "Edge store-1: the VCO took the call, but the edge does not show it\n",
     )
 
@@ -372,7 +431,7 @@ def test_the_only_token_without_the_right_is_refused_by_the_vco(runs: Runs) -> N
     assert ran.err.count(str(CREATE_EDGE)) == 2
 
 
-@pytest.mark.parametrize("verb", ["reactivate", "cancel"])
+@pytest.mark.parametrize("verb", get_args(ActivationVerb.__value__))
 @pytest.mark.parametrize(
     ("words", "problem"),
     [
@@ -425,3 +484,75 @@ def test_the_help_of_reactivate_says_to_run_drift(runs: Runs) -> None:
     ran = runs.commands.manage("activation", "reactivate", "--help")
     assert ran.status == 0
     assert "run drift" in " ".join(ran.out.split())
+
+
+def test_the_help_of_renew_says_that_the_old_key_stops_working(runs: Runs) -> None:
+    ran = runs.commands.manage("activation", "renew", "--help")
+    assert ran.status == 0
+    assert "given out before stops working" in " ".join(ran.out.split())
+
+
+def test_renewing_a_lost_answer_ends_with_the_key_the_vco_holds(runs: Runs) -> None:
+    hold(runs, {"store-1": activation("PENDING")})
+    runs.commands.vco.failing(RENEW_KEY, "lost")
+    ran = change(runs, "renew", "store-1")
+    assert ran == (0, f"Edge store-1  pending  {RENEWED}\n", "")
+    assert runs.fake.store.edges[700]["activationKey"] == NEW_KEY
+
+
+@pytest.mark.parametrize(
+    ("expires", "shown"), [(FUTURE, f"key {KEY}  {UNTIL}"), (PAST, EXPIRED)]
+)
+def test_a_renewal_that_leaves_the_key_as_it_was_is_a_failure(
+    runs: Runs, expires: str, shown: str
+) -> None:
+    hold(runs, {"store-1": activation("PENDING", expires=expires)})
+    runs.fake.leave_unchanged(RENEW_KEY)
+    assert change(runs, "renew", "store-1") == (
+        1,
+        f"Edge store-1  pending  {shown}\n",
+        "Edge store-1: the VCO took the call, but the edge does not show it\n",
+    )
+
+
+def test_an_activated_edge_keeps_its_key(runs: Runs) -> None:
+    hold(runs, {"store-1": activation("PENDING"), "store-2": ACTIVATED})
+    ran = change(runs, "renew", "store-1", "store-2")
+    assert ran.status == 3
+    assert changes_sent(runs) == []
+    keys = [edge["activationKey"] for edge in runs.fake.store.edges.values()]
+    assert keys == [KEY, KEY]
+
+
+def test_a_cancel_after_a_renewal_brings_back_the_first_key(runs: Runs) -> None:
+    hold(runs, {"store-1": ACTIVATED})
+    edge = runs.fake.store.edges[700]
+    held: list[object] = []
+    for verb in ("reactivate", "renew", "cancel"):
+        assert change(runs, verb, "store-1").status == 0
+        held.append(edge["activationKey"])
+    assert held == [NEW_KEY, "KEY-2-700", KEY]
+
+
+def test_a_token_that_can_only_update_edges_can_renew(runs: Runs) -> None:
+    hold(runs, {"store-1": activation("PENDING")})
+    for token in runs.commands.vco.tokens.values():
+        token.rights -= {CREATE_EDGE}
+    _ = runs.save("msp")
+    ran = change(runs, "renew", "store-1")
+    assert ran == (0, f"Edge store-1  pending  {RENEWED}\n", "")
+
+
+def test_a_token_that_cannot_update_edges_is_passed_over_for_a_renewal(
+    runs: Runs,
+) -> None:
+    hold(runs, {"store-1": activation("PENDING")})
+    update = Right("UPDATE", "EDGE")
+    for token in runs.commands.vco.tokens.values():
+        token.rights -= {update}
+    _ = runs.save("msp")
+    ran = change(runs, "renew", "store-1")
+    assert (ran.status, ran.err) == (
+        0,
+        f"token: {PARTNER}, because\n  {OWN}: lacks {update}\n",
+    )

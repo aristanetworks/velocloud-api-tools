@@ -4,6 +4,7 @@ from typing import Any, Final
 
 import pytest
 from activation_helpers import (
+    EXPIRED,
     KEY,
     PAST,
     SECOND_KEY,
@@ -39,7 +40,7 @@ def runs(runs: Runs) -> Runs:
     ("stored", "line"),
     [
         (activation("PENDING"), f"pending  key {KEY}  until 2099-01-28"),
-        (activation("PENDING", expires=PAST), "pending  key expired on 2020-12-01"),
+        (activation("PENDING", expires=PAST), f"pending  {EXPIRED}"),
         (activation("ACTIVATED"), "activated"),
         (
             activation("REACTIVATION_PENDING"),
