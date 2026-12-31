@@ -23,7 +23,7 @@ from httpx2.websockets import (
     WebSocketDisconnect,
 )
 
-from pyvelo.client._hidden_secrets import refuse_hidden_secrets
+from pyvelo.client._hidden_secrets import refuse_hidden_secrets, text_or_hidden
 from pyvelo.client.exceptions import (
     VcoReadOnlyError,
     VcoWebSocketConnectionError,
@@ -313,7 +313,7 @@ class VcoWebSocket:
         if ws is not self._ws:
             raise VcoWebSocketDisconnectedError("WebSocket changed before send")
         payload = {"action": action, "data": data, "token": self._token}
-        content = json.dumps(payload, default=str)
+        content = json.dumps(payload, default=text_or_hidden)
         refuse_hidden_secrets(_method_name(action), content)
         logger.info("Sending action=%s", action)
         logger.debug("Sending payload: %s", data)

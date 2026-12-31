@@ -17,6 +17,7 @@ from pyvelo.core.json import (
     map_nodes,
     map_scalars,
     merged,
+    path_text,
 )
 
 NESTED: Final[Json] = {
@@ -48,6 +49,22 @@ def test_each_scalar_and_empty_container_is_a_leaf_with_its_path() -> None:
         (("d",), {}),
         (("e", "f", 0, 0), "y"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ((), ""),
+        (("a", "b", 0, "c"), "a.b[0].c"),
+        ((1, "a"), "[1].a"),
+    ],
+)
+def test_a_path_is_written_with_points_and_positions(path: JsonPath, text: str) -> None:
+    assert path_text(path) == text
+
+
+def test_the_names_of_a_path_are_written_as_the_caller_says() -> None:
+    assert path_text(("a", 0, "b"), name=str.upper) == "A[0].B"
 
 
 @pytest.mark.parametrize("value", [None, "x", 0, [], {}])

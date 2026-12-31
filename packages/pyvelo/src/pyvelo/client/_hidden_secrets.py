@@ -4,7 +4,7 @@ import json
 from typing import Final
 
 from pyvelo.client.exceptions import VcoHiddenSecretError
-from pyvelo.core.json import Json, JsonPath, json_leaves
+from pyvelo.core.json import Json, json_leaves, path_text
 
 _HIDDEN: Final = "**********"
 """What Pydantic writes for any ``SecretStr`` that is not empty."""
@@ -17,9 +17,10 @@ def refuse_hidden_secrets(method: str, content: str) -> None:
     body: Json = json.loads(content)
     for path, value in json_leaves(body):
         if value == _HIDDEN:
-            raise VcoHiddenSecretError(method, _path_text(path))
+            raise VcoHiddenSecretError(method, path_text(path))
 
 
-def _path_text(path: JsonPath) -> str:
-    steps = [f"[{step}]" if isinstance(step, int) else f".{step}" for step in path]
-    return "".join(steps).removeprefix(".")
+def text_or_hidden(value: object) -> str:
+    """*value* as text, or only the asterisks if a hidden secret is in it."""
+    text = str(value)
+    return _HIDDEN if _HIDDEN in text else text

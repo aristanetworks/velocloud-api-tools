@@ -1,12 +1,15 @@
+import ipaddress
 import uuid
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretBytes, SecretStr
 from pyvelo.client import VcoClient, VcoHiddenSecretError
 from pyvelo.client.schemas.api_token import RefreshApiToken
 from pyvelo.client.schemas.enterprise import InsertEnterpriseService
+from pyvelo.client.websocket import VcoWebSocket
 from pyvelo.core import PaginatedVcoModel, VcoModel
 
 from ._client_support import make_client
@@ -120,9 +123,8 @@ async def test_text_that_is_no_hidden_secret_is_sent(
     ]
 
 
-async def test_a_diagnostic_with_a_hidden_secret_is_refused_and_can_be_sent_again() -> (
-    None
-):
+@asynccontextmanager
+async def _diagnostics() -> AsyncGenerator[tuple[VcoWebSocket, AsyncMock]]:
     socket = AsyncMock()
     socket.receive_text.side_effect = messages_after_token()
 
@@ -134,17 +136,53 @@ async def test_a_diagnostic_with_a_hidden_secret_is_refused_and_can_be_sent_agai
             VcoClient("vco.example.net", "test-token") as client,
             client.websocket() as ws,
         ):
-            with pytest.raises(VcoHiddenSecretError) as caught:
-                _ = await ws.submit_diagnostic(
-                    _LOGICAL_ID,
-                    "PING",
-                    {"key": SecretStr(_SECRET)},  # pyright: ignore[reportArgumentType] (a caller that does not check types)
-                )
-            socket.send_text.assert_not_awaited()
-            _ = await ws.submit_diagnostic(_LOGICAL_ID, "PING", {"key": _SECRET})
+            yield ws, socket
+
+
+def _sent_parameters(socket: AsyncMock) -> JsonObject:
+    socket.send_text.assert_awaited_once()
+    message = parse_json_object(socket.send_text.await_args.args[0])
+    return json_object(json_object(message["data"])["parameters"])
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        SecretStr(_SECRET),
+        SecretBytes(_SECRET.encode()),
+        {SecretStr(_SECRET)},
+        _Request(pre_shared_key=SecretStr(_SECRET)),
+    ],
+    ids=["text", "bytes", "set", "model"],
+)
+async def test_a_diagnostic_with_a_hidden_secret_is_refused_and_can_be_sent_again(
+    hidden: object,
+) -> None:
+    async with _diagnostics() as (ws, socket):
+        with pytest.raises(VcoHiddenSecretError) as caught:
+            _ = await ws.submit_diagnostic(
+                _LOGICAL_ID,
+                "PING",
+                {"key": hidden},  # pyright: ignore[reportArgumentType] (a caller that does not check types)
+            )
+        socket.send_text.assert_not_awaited()
+        _ = await ws.submit_diagnostic(_LOGICAL_ID, "PING", {"key": _SECRET})
 
     assert caught.value.method == "remoteDiagnostics/runDiagnostics"
     assert caught.value.place == "data.parameters.key"
-    socket.send_text.assert_awaited_once()
-    message = parse_json_object(socket.send_text.await_args.args[0])
-    assert json_object(message["data"])["parameters"] == {"key": _SECRET}
+    assert _sent_parameters(socket) == {"key": _SECRET}
+
+
+async def test_a_diagnostic_writes_ids_and_addresses_as_text() -> None:
+    address = ipaddress.ip_address("192.0.2.1")
+    async with _diagnostics() as (ws, socket):
+        _ = await ws.submit_diagnostic(
+            _LOGICAL_ID,
+            "PING",
+            {"id": _LOGICAL_ID, "address": address},  # pyright: ignore[reportArgumentType] (a caller that does not check types)
+        )
+
+    assert _sent_parameters(socket) == {
+        "id": str(_LOGICAL_ID),
+        "address": "192.0.2.1",
+    }
