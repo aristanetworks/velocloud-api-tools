@@ -743,7 +743,6 @@ class ObjectStore:
         return made
 
     def _renew_key(self, params: dict[str, Any]) -> object:
-        """Replace the key whatever the edge's state, as the VCO does."""
         edge_id = self._required(params, "id", "edge/updateEdgeActivationKeyExpires")
         self._write()
         return self._with_new_key(self._edge(edge_id))
@@ -752,8 +751,7 @@ class ObjectStore:
         edge_id = self._required(params, "id", "edge/edgeCancelReactivation")
         self._write()
         edge = self._edge_in(edge_id, "REACTIVATION_PENDING")
-        if edge_id in self._first_keys:
-            edge["activationKey"] = self._first_keys.pop(edge_id)
+        edge["activationKey"] = self._first_keys.pop(edge_id, f"KEY-{edge_id}")
         edge["activationState"] = "ACTIVATED"
         return {"rows": 1}
 

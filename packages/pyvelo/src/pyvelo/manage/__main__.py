@@ -12,7 +12,6 @@ from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.activation import (
-    ACTIVATION_RIGHTS,
     ActivationVerb,
     activations_json,
     activations_text,
@@ -21,6 +20,7 @@ from pyvelo.manage.activation import (
     edges_named,
     failure_lines,
     read_activations,
+    right_for,
 )
 from pyvelo.manage.adopt import adopt
 from pyvelo.manage.command_line import PROGRAM, CommandParser
@@ -31,7 +31,12 @@ from pyvelo.manage.load import Documents, load_documents
 from pyvelo.manage.model import json_schemas
 from pyvelo.manage.observe import ObserveError, observe
 from pyvelo.manage.plan import holds_refusals, plan_offline, render_plan
-from pyvelo.manage.plan_run import BeforeWrites, Planned, plan_unwritten
+from pyvelo.manage.plan_run import (
+    BeforeWrites,
+    OtherEnterpriseError,
+    Planned,
+    plan_unwritten,
+)
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.read import read_snapshot, render_observations
 from pyvelo.manage.rights import Right, lacking
@@ -455,7 +460,7 @@ def _change_activations(
     edges = edges_named(selection, held)
 
     async def rights(_: VcoClientProtocol) -> frozenset[Right]:
-        return ACTIVATION_RIGHTS[verb]
+        return frozenset({right_for(verb)})
 
     with _way(documents, client, trial=rights) as way:
         _tell_other_token(way)
@@ -501,7 +506,7 @@ def _explained(command: Callable[[], int]) -> int:
             " continue\n"
         )
         return NOT_DONE
-    except (StateError, WriteRefused) as error:
+    except (StateError, WriteRefused, OtherEnterpriseError) as error:
         sys.stdout.write(f"refused: {error}\n")
         return REFUSED
     except SelectionRefused as refused:

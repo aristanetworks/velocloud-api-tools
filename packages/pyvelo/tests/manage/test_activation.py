@@ -130,7 +130,7 @@ def test_more_edges_than_a_page_take_one_call_a_page(runs: Runs) -> None:
     [
         (
             ("edge", "ut1-spoke-1", "model"),
-            "Edge ut1-spoke-1 model: name the edge without a field",
+            'Edge ut1-spoke-1 model: write "edge NAME" for each edge, without a field',
         ),
         (
             ("profile", "ut1-spoke"),
@@ -187,8 +187,9 @@ def test_the_state_of_another_enterprise_is_refused(runs: Runs) -> None:
     hold(runs, {"store-1": activation("PENDING")})
     runs.fake.enterprise = OTHER_LOGICAL_ID
     ran = show(runs, "edge", "store-1")
-    assert (ran.status, ran.out) == (1, "")
-    assert "this state belongs to another enterprise" in ran.err
+    assert (ran.status, ran.err) == (3, "")
+    assert ran.out.startswith("refused: ")
+    assert "this state belongs to another enterprise" in ran.out
     assert runs.fake.count(EDGES) == 0
 
 

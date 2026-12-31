@@ -122,6 +122,10 @@ def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedul
     )
 
 
+class OtherEnterpriseError(ObserveError):
+    """The state belongs to another enterprise than the one the target names."""
+
+
 async def checked_enterprise(
     target: Target, client: VcoClientProtocol, store: Store
 ) -> int:
@@ -130,7 +134,7 @@ async def checked_enterprise(
     try:
         store.assign_enterprise(found.logical_id)
     except StateError as error:
-        raise ObserveError(f"{target.name}: {error}") from error
+        raise OtherEnterpriseError(f"{target.name}: {error}") from error
     return found.enterprise_id
 
 

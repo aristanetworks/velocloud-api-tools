@@ -11,7 +11,7 @@ from typing import Final, Literal, NamedTuple
 import httpx2
 from pydantic import MISSING, SecretStr
 
-from pyvelo.client.connection_errors import connection_error
+from pyvelo.client.connection_errors import connection_error, host_of
 from pyvelo.client.enums.edge import ActivationState, EdgeField
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import (
@@ -54,6 +54,8 @@ class EdgeActivation(NamedTuple):
     key: SecretStr | None
     expires: datetime | None
     """When the key stops working, or did; None unless the edge is waiting."""
+    held_key: SecretStr | None
+    """The key the VCO holds, also one that no device can use; never shown."""
 
 
 def _every_edge(state: State) -> dict[str, int]:
@@ -64,7 +66,7 @@ def _naming_problem(one: Named, edges: Mapping[str, int]) -> str | None:
     if one.key.kind != "Edge":
         return f"{one.key.label}: only an edge has an activation key"
     if one.path:
-        return f"{one.label}: name the edge without a field"
+        return f'{one.label}: write "edge NAME" for each edge, without a field'
     if one.key.name not in edges:
         return f"{one.key.label}: {_NO_ID}"
     return None
@@ -141,27 +143,24 @@ def _activation(
     name: str, row: GetEnterpriseEdgesItem | None, now: datetime
 ) -> EdgeActivation:
     if row is None:
-        return EdgeActivation(name, None, None, None)
+        return EdgeActivation(name, None, None, None, None)
     if not isinstance(row.activation_state, str):
         raise ObserveError(f"cannot read edge {name!r}: it has no activation state")
     state = ActivationState(row.activation_state)
-    if state not in _WAITING or not isinstance(row.activation_key, str):
-        return EdgeActivation(name, state, None, None)
-    key = SecretStr(row.activation_key)
+    held = row.activation_key
+    key = SecretStr(held) if isinstance(held, str) else None
+    if state not in _WAITING or key is None:
+        return EdgeActivation(name, state, None, None, key)
     expires = row.activation_key_expires
     if not isinstance(expires, datetime):
-        return EdgeActivation(name, state, key, None)
-    return EdgeActivation(name, state, key if expires > now else None, expires)
+        return EdgeActivation(name, state, key, None, key)
+    return EdgeActivation(name, state, key if expires > now else None, expires, key)
 
 
 type ActivationVerb = Literal["reactivate", "cancel", "renew"]
 
-_CREATE_EDGE: Final = frozenset({Right("CREATE", "EDGE")})
-ACTIVATION_RIGHTS: Final[Mapping[ActivationVerb, frozenset[Right]]] = {
-    "reactivate": _CREATE_EDGE,
-    "cancel": _CREATE_EDGE,
-    "renew": frozenset({Right("UPDATE", "EDGE")}),
-}
+_CREATE_EDGE: Final = Right("CREATE", "EDGE")
+_UPDATE_EDGE: Final = Right("UPDATE", "EDGE")
 
 
 class _Action(NamedTuple):
@@ -183,6 +182,8 @@ class _Change(NamedTuple):
 
     send: Callable[[VcoClientProtocol, int, int], Awaitable[object]]
     """Sends the call for an edge ID and an enterprise ID."""
+    right: Right
+    """What a token needs for the call."""
     has_effect: Callable[[EdgeActivation, EdgeActivation], bool]
     """Whether the edge, as read before and after the call, shows that it worked."""
     actions: Mapping[ActivationState | None, _Action]
@@ -213,12 +214,21 @@ def _renew(
     )
 
 
+def _device_came(before: EdgeActivation, after: EdgeActivation) -> bool:
+    # A cancel gives an edge its first key back; an activation leaves the key it used.
+    return (
+        before.state in _WAITING
+        and after.state is ActivationState.ACTIVATED
+        and after.held_key == before.held_key
+    )
+
+
 def _waits_with_a_key(_: EdgeActivation, after: EdgeActivation) -> bool:
     return after.state is ActivationState.REACTIVATION_PENDING and after.key is not None
 
 
-def _is_activated(_: EdgeActivation, after: EdgeActivation) -> bool:
-    return after.state is ActivationState.ACTIVATED
+def _has_its_first_key(before: EdgeActivation, after: EdgeActivation) -> bool:
+    return after.state is ActivationState.ACTIVATED and not _device_came(before, after)
 
 
 def _has_a_new_key(before: EdgeActivation, after: EdgeActivation) -> bool:
@@ -226,6 +236,9 @@ def _has_a_new_key(before: EdgeActivation, after: EdgeActivation) -> bool:
 
 
 _NO_EFFECT: Final = "the VCO took the call, but the edge does not show it"
+_DEVICE_CAME: Final = (
+    "a device was activated with the key first, and the edge has that device now"
+)
 _SEND: Final = _Action("send")
 _GONE: Final = _Action("refuse", "it is not in the VCO")
 _RENEW_HINT: Final = "activation renew makes a new one"
@@ -235,6 +248,7 @@ _NOT_WAITING: Final = _Action("tell", "it was not waiting for a reactivation")
 _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
     "reactivate": _Change(
         _request,
+        _CREATE_EDGE,
         _waits_with_a_key,
         {
             ActivationState.ACTIVATED: _SEND,
@@ -252,7 +266,8 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
     ),
     "cancel": _Change(
         _cancel,
-        _is_activated,
+        _CREATE_EDGE,
+        _has_its_first_key,
         {
             ActivationState.ACTIVATED: _NOT_WAITING,
             ActivationState.REACTIVATION_PENDING: _SEND,
@@ -263,6 +278,7 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
     ),
     "renew": _Change(
         _renew,
+        _UPDATE_EDGE,
         _has_a_new_key,
         {
             ActivationState.ACTIVATED: _Action(
@@ -277,6 +293,11 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
         },
     ),
 }
+
+
+def right_for(verb: ActivationVerb) -> Right:
+    """What a token needs for *verb*."""
+    return _CHANGES[verb].right
 
 
 class ActivationsChanged(NamedTuple):
@@ -340,7 +361,9 @@ async def change_activations(  # noqa: PLR0913 (what is read, and what is done t
             "\n".join([str(error), *failure_lines(failed), told_sent])
         ) from error
     failures = {
-        one.name: failed.get(one.name, _NO_EFFECT)
+        one.name: _DEVICE_CAME
+        if _device_came(earlier, one)
+        else failed.get(one.name, _NO_EFFECT)
         for earlier, one in zip(before, after, strict=True)
         if one.name not in unsent
         and not change.has_effect(earlier, one)
@@ -351,8 +374,7 @@ async def change_activations(  # noqa: PLR0913 (what is read, and what is done t
 
 def _failure_told(error: Exception) -> str:
     if isinstance(error, httpx2.RequestError):
-        host = error.request.url.netloc.decode("ascii")
-        return told(connection_error(host, error))
+        return told(connection_error(host_of(error.request.url), error))
     return told(error)
 
 

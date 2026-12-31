@@ -4,8 +4,8 @@ from typing import Final, get_args
 
 import pytest
 from activation_helpers import EXPIRED, FUTURE, KEY, PAST, SECOND_KEY, activation, hold
+from execute_helpers import sent_since
 from fake_vco import CANCEL_REACTIVATION, EDGES, RENEW_KEY, REQUEST_REACTIVATION
-from lab_replay import is_write
 from lab_vco import OTHER_LOGICAL_ID
 from pyvelo.core.json import Json
 from pyvelo.manage.activation import ActivationVerb
@@ -22,6 +22,7 @@ UNTIL: Final = "until 2099-01-28"
 NEW_UNTIL: Final = "until 2099-02-27"
 ACTIVATED: Final = activation("ACTIVATED")
 WAITING: Final = activation("REACTIVATION_PENDING")
+DEVICE_CAME: Final = {"activationState": "ACTIVATED"}
 NOT_ACTIVATED: Final = "refused: Edge store-1: it was never activated"
 NOT_RENEWED: Final = "refused: Edge store-1: it is not waiting for a device"
 RENEWED: Final = f"key {NEW_KEY}  {NEW_UNTIL}"
@@ -36,10 +37,6 @@ def change(runs: Runs, verb: str, *names: str) -> Ran:
     return runs.commands.manage(
         "activation", verb, str(runs.folder), "--state", str(runs.state), *words
     )
-
-
-def changes_sent(runs: Runs) -> list[tuple[str, dict[str, Json]]]:
-    return [(method, params) for method, params in runs.fake.calls if is_write(method)]
 
 
 @pytest.fixture
@@ -222,7 +219,7 @@ def test_what_each_verb_does_in_each_state(  # noqa: PLR0913 (a cell of the tabl
         del runs.fake.store.edges[700]
     before = contents(runs.state)
     assert change(runs, verb, "store-1") == (status, out, "")
-    assert changes_sent(runs) == ([] if sent is None else [sent])
+    assert sent_since(runs.fake) == ([] if sent is None else [sent])
     assert runs.fake.count(EDGES) == (1 if sent is None else 2)
     assert contents(runs.state) == before
 
@@ -235,7 +232,7 @@ def test_one_edge_that_is_refused_stops_all(runs: Runs, verb: str) -> None:
     assert (ran.status, ran.err) == (3, "")
     gone = f"refused: Edge store-3: it is not in the VCO\n{NOTHING_SENT}"
     assert ran.out.endswith(gone)
-    assert changes_sent(runs) == []
+    assert sent_since(runs.fake) == []
 
 
 def test_one_edge_that_cannot_be_reactivated_stops_all(runs: Runs) -> None:
@@ -244,7 +241,7 @@ def test_one_edge_that_cannot_be_reactivated_stops_all(runs: Runs) -> None:
     assert ran.status == 3
     assert "Edge store-2: it was never activated" in ran.out
     assert NOTHING_SENT in ran.out
-    assert changes_sent(runs) == []
+    assert sent_since(runs.fake) == []
 
 
 def test_an_edge_that_waits_already_is_told_beside_one_that_is_sent(runs: Runs) -> None:
@@ -273,12 +270,39 @@ def test_a_lost_answer_still_ends_with_the_key(runs: Runs) -> None:
     assert (ran.status, ran.err) == (0, "")
     assert runs.fake.store.edges[700]["activationKey"] == NEW_KEY
     assert f"key {NEW_KEY}" in ran.out
-    assert len(changes_sent(runs)) == 1
+    assert len(sent_since(runs.fake)) == 1
 
 
 def test_a_lost_answer_to_a_cancel_is_no_failure(runs: Runs) -> None:
     hold(runs, {"store-1": WAITING})
     runs.commands.vco.failing(CANCEL_REACTIVATION, "lost")
+    assert change(runs, "cancel", "store-1") == (0, "Edge store-1  activated\n", "")
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_device_that_comes_before_the_cancel_is_a_failure(
+    runs: Runs, *, lost: bool
+) -> None:
+    hold(runs, {"store-1": WAITING})
+    edge = runs.fake.store.edges[700]
+    runs.fake.edit_before_next(CANCEL_REACTIVATION, partial(edge.update, DEVICE_CAME))
+    if lost:
+        runs.commands.vco.failing(CANCEL_REACTIVATION, "lost")
+    assert change(runs, "cancel", "store-1") == (
+        1,
+        "Edge store-1  activated\n",
+        (
+            "Edge store-1: a device was activated with the key first, and the edge has"
+            " that device now\n"
+        ),
+    )
+
+
+def test_a_cancel_by_somebody_else_in_between_is_no_failure(runs: Runs) -> None:
+    hold(runs, {"store-1": WAITING})
+    edge = runs.fake.store.edges[700]
+    theirs = activation("ACTIVATED", SECOND_KEY)
+    runs.fake.edit_before_next(CANCEL_REACTIVATION, partial(edge.update, theirs))
     assert change(runs, "cancel", "store-1") == (0, "Edge store-1  activated\n", "")
 
 
@@ -390,7 +414,7 @@ def test_a_failed_second_read_names_the_edges_that_a_call_was_sent_for(
         "activation reactivate was sent for Edge store-1, Edge store-3; run"
         " activation show for their state"
     )
-    assert len(changes_sent(runs)) == 2
+    assert len(sent_since(runs.fake)) == 2
 
 
 def test_the_state_of_another_enterprise_is_refused_before_any_change(
@@ -399,9 +423,10 @@ def test_the_state_of_another_enterprise_is_refused_before_any_change(
     hold(runs, {"store-1": ACTIVATED})
     runs.fake.enterprise = OTHER_LOGICAL_ID
     ran = change(runs, "reactivate", "store-1")
-    assert (ran.status, ran.out) == (1, "")
-    assert "this state belongs to another enterprise" in ran.err
-    assert changes_sent(runs) == []
+    assert (ran.status, ran.err) == (3, "")
+    assert ran.out.startswith("refused: ")
+    assert "this state belongs to another enterprise" in ran.out
+    assert sent_since(runs.fake) == []
 
 
 def test_a_token_without_the_right_is_passed_over(runs: Runs) -> None:
@@ -452,15 +477,29 @@ def test_the_verbs_refuse_all(
     assert runs.commands.vco.arrived == []
 
 
-@pytest.mark.parametrize("failing", [None, REQUEST_REACTIVATION, EDGES])
+@pytest.mark.parametrize(
+    ("verb", "stored", "failing"),
+    [
+        ("reactivate", ACTIVATED, None),
+        ("reactivate", ACTIVATED, REQUEST_REACTIVATION),
+        ("reactivate", ACTIVATED, EDGES),
+        ("renew", WAITING, None),
+        ("renew", WAITING, RENEW_KEY),
+        ("renew", WAITING, EDGES),
+    ],
+)
 def test_keys_reach_standard_output_only(
-    runs: Runs, caplog: pytest.LogCaptureFixture, failing: str | None
+    runs: Runs,
+    caplog: pytest.LogCaptureFixture,
+    verb: str,
+    stored: dict[str, str],
+    failing: str | None,
 ) -> None:
-    hold(runs, {"store-1": ACTIVATED, "store-2": ACTIVATED})
+    hold(runs, {"store-1": stored, "store-2": stored})
     if failing is not None:
         runs.fake.fail_next(failing, nth=2)
-    ran = change(runs, "reactivate", "store-1", "store-2")
-    assert len(changes_sent(runs)) == 2
+    ran = change(runs, verb, "store-1", "store-2")
+    assert len(sent_since(runs.fake)) == 2
     keys = [KEY, NEW_KEY, "KEY-2-701"]
     kept = b"".join(content for content, _ in contents(runs.state).values()).decode()
     assert (NEW_KEY in ran.out) == (failing != EDGES)
@@ -519,7 +558,7 @@ def test_an_activated_edge_keeps_its_key(runs: Runs) -> None:
     hold(runs, {"store-1": activation("PENDING"), "store-2": ACTIVATED})
     ran = change(runs, "renew", "store-1", "store-2")
     assert ran.status == 3
-    assert changes_sent(runs) == []
+    assert sent_since(runs.fake) == []
     keys = [edge["activationKey"] for edge in runs.fake.store.edges.values()]
     assert keys == [KEY, KEY]
 
