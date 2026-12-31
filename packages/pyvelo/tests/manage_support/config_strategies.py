@@ -537,14 +537,20 @@ def vlans(
     ids = draw(st.integers(0, 3).flatmap(_vlan_ids))
     names = draw(_vlan_names(ids, {}))
     segment = _one_of(tuple(segments))
+    taken: list[IPv4Network] = []
+    apart = VLAN_ADDRESSES.filter(
+        lambda address: not any(map(address.network.overlaps, taken))
+    )
     found: dict[int, Vlan] = {}
     for name, vlan_id in zip(names, ids, strict=True):
-        shared = draw(BOOLEANS)
+        address = draw(apart) if draw(BOOLEANS) else None
+        if address is not None:
+            taken.append(address.network)
         found[vlan_id] = Vlan(
             name=name,
             segment=draw(segment),
-            addressing=Shared(mode="shared", address=draw(VLAN_ADDRESSES))
-            if shared
+            addressing=Shared(mode="shared", address=address)
+            if address is not None
             else PerEdge(mode="per_edge", prefix_length=draw(VLAN_LENGTHS)),
             dhcp=draw(DHCP),
             ping_response=draw(BOOLEANS),
