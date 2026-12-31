@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Final
 
@@ -9,7 +10,7 @@ SPOKE_FILE: Final = "profiles/ut1-spoke.yaml"
 SPOKE_EDGE_FILES: Final = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
 GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
 GUEST_VLAN: Final = (
-    "  guest:\n    vlan_id: 20\n    segment: Global Segment\n"
+    "  20:\n    name: guest\n    segment: Global Segment\n"
     "    addressing: {mode: per_edge}\n    advertise: true\n"
     "    dhcp: {mode: server, lease: 4h}\n"
 )
@@ -31,29 +32,33 @@ def without_files(root: Path, *files: str) -> Documents:
 
 def add_lab_vlan(root: Path) -> None:
     edit(root, SPOKE_FILE, "models:\n", f"{LAB_VLAN}models:\n")
-    edit(root, SPOKE_FILE, "voice]", "voice, lab]")
+    edit(root, SPOKE_FILE, "30]", "30, 40]")
     for n, file in enumerate(SPOKE_EDGE_FILES, 1):
-        old = f"  guest: {{address: 10.{n}.20.1/24}}\n"
-        edit(root, file, old, f"{old}  lab: {{address: 10.{n}.40.1/24}}\n")
+        old = f"  20: {{address: 10.{n}.20.1/24}}\n"
+        edit(root, file, old, f"{old}  40: {{address: 10.{n}.40.1/24}}\n")
 
 
 def remove_guest_vlan(root: Path, profile: str = SPOKE_FILE) -> None:
     edit(root, profile, GUEST_VLAN, "")
-    edit(root, profile, "[corp, guest, ", "[corp, ")
+    edit(root, profile, "[10, 20, ", "[10, ")
 
 
 def remove_guest_addresses(root: Path, *files: str) -> None:
     for n, file in enumerate(files, 1):
-        edit(root, file, f"  guest: {{address: 10.{n}.20.1/24}}\n", "")
+        edit(root, file, f"  20: {{address: 10.{n}.20.1/24}}\n", "")
 
 
 def make_ge3_access(root: Path) -> None:
     routed = "GE3: {mode: wan, addressing: dhcp, advertise: false}"
-    edit(root, SPOKE_FILE, routed, "GE3: {mode: access, vlan: corp}")
+    edit(root, SPOKE_FILE, routed, "GE3: {mode: access, vlan: 10}")
 
 
 def change_corp_vlan_id(root: Path) -> None:
-    edit(root, SPOKE_FILE, "vlan_id: 10\n", "vlan_id: 11\n")
+    edit(root, SPOKE_FILE, "  10:\n", "  11:\n")
+    edit(root, SPOKE_FILE, "vlan: 10}", "vlan: 11}")
+    edit(root, SPOKE_FILE, "vlans: [10, ", "vlans: [11, ")
+    for file in SPOKE_EDGE_FILES:
+        edit(root, file, "  10: {", "  11: {")
 
 
 def add_spoke_b(root: Path) -> None:
@@ -110,3 +115,19 @@ def two_hubs(tmp_path: Path) -> Documents:
     hub_files(root, "hub-a", "hub-a-1", "hub-b-1")
     hub_files(root, "hub-b", "hub-b-1", "hub-a-1")
     return load(root)
+
+
+def renumber(folder: Path, *, corp: int, guest: int) -> None:
+    ids = {"10": str(corp), "20": str(guest)}
+    for file in (SPOKE_FILE, *SPOKE_EDGE_FILES):
+        text = (folder / file).read_text()
+        text = re.sub(r"(?<![\w./])(10|20)(?![\w./])", lambda m: ids[m[0]], text)
+        _ = (folder / file).write_text(text)
+
+
+def trade_vlans(folder: Path, one: int, two: int, *files: str) -> None:
+    ids = {str(one): str(two), str(two): str(one)}
+    for file in files:
+        text = (folder / file).read_text()
+        text = re.sub(r"(?m)^  (\d+):", lambda m: f"  {ids.get(m[1], m[1])}:", text)
+        _ = (folder / file).write_text(text)

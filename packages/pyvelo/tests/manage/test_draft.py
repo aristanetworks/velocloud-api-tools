@@ -9,10 +9,10 @@ from execute_helpers import (
     U1,
     configuration_named,
     edge_named,
-    first_network,
     ids_of,
     make_port_unreadable,
     make_vlan_unreadable,
+    name_a_rule_too_long,
     record_in,
     sent_since,
     writes,
@@ -732,7 +732,7 @@ async def test_an_object_an_edited_one_names_is_refused_when_it_is_gone(
 async def test_a_reading_that_cannot_be_held_is_refused_with_its_object(
     fake: FakeVco,
 ) -> None:
-    first_network(fake, configuration_named(fake, PROFILE))["name"] = "v" * 1100
+    name_a_rule_too_long(fake, configuration_named(fake, PROFILE))
     async with edit(fake.client()) as draft:
         _ = (await draft.profile(PROFILE)).firewall.add_first("a", action="deny")
         with pytest.raises(

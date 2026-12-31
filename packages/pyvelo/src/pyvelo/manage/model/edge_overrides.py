@@ -9,9 +9,9 @@ from pydantic import Field, model_validator
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
     FieldProblem,
-    Name,
     SortedSet,
     UserModel,
+    VlanId,
     refuse,
 )
 from pyvelo.manage.model.edge_vlans import VlanOverride
@@ -25,6 +25,7 @@ from pyvelo.manage.model.profile import (
     RoutedWan,
     Trunk,
 )
+from pyvelo.manage.model.vlan import VLANS_FIELD
 from pyvelo.manage.ownership import KeysOf, Tagged, TakesOver
 
 _MODE: Final = "mode"
@@ -33,9 +34,9 @@ OWN_PORTS: Final[FieldPath] = ("interfaces",)
 PORT_OVERRIDES: Final[FieldPath] = ("overrides", "interfaces")
 LAGS: Final[FieldPath] = ("lags",)
 VLAN_OVERRIDES: Final[FieldPath] = ("overrides", "vlans")
-VLAN_ADDRESSES: Final[FieldPath] = ("vlans",)
-"""An Edge's addresses for its profile's VLANs."""
 LOCAL_VLANS: Final[FieldPath] = ("local_vlans",)
+VLAN_MAPS: Final = (VLANS_FIELD, VLAN_OVERRIDES, LOCAL_VLANS)
+"""Each map of VLANs in an Edge's file, by its path; a Profile has only the first."""
 PORTS_TAKEN_OVER: Final = (PORT_OVERRIDES, LAGS)
 """Each map of the ports an Edge takes over, by its path."""
 PORTS_STATED: Final[tuple[FieldPath, ...]] = (*PORTS_TAKEN_OVER, OWN_PORTS)
@@ -147,11 +148,11 @@ class EdgeOverrides(UserModel):
     )
     """Ports taken over from the profile, by port name; each left out of interfaces."""
     vlans: Annotated[
-        dict[Name, VlanOverride],
-        KeysOf("profile", ("vlans",), cascade=True),
-        TakesOver(("vlans",)),
-    ] = Field(default_factory=dict[Name, VlanOverride])
-    """Profile VLANs taken over, by VLAN name; each left out of vlans."""
+        dict[VlanId, VlanOverride],
+        KeysOf("profile", VLANS_FIELD, cascade=True),
+        TakesOver(VLANS_FIELD),
+    ] = Field(default_factory=dict[VlanId, VlanOverride])
+    """Profile VLANs taken over, by VLAN ID; each left out of vlans."""
 
 
 def ports_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, PortOverride]:
@@ -159,8 +160,8 @@ def ports_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, PortOverri
     return {} if overrides is None else overrides.interfaces
 
 
-def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, VlanOverride]:
-    """The profile VLANs *overrides* takes over, by VLAN name; empty when none."""
+def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[int, VlanOverride]:
+    """The profile VLANs *overrides* takes over, by VLAN ID; empty when none."""
     return {} if overrides is None else overrides.vlans
 
 

@@ -9,8 +9,8 @@ from pydantic import Field, StringConstraints, model_validator
 from pyvelo.core.base import MAC_ADDRESS
 from pyvelo.manage.model.common import (
     FieldProblem,
+    Name,
     UserModel,
-    VlanId,
     refuse,
     repeated_problem,
 )
@@ -144,5 +144,5 @@ class VlanOverride(EdgeVlan, VlanSettings):
 class LocalVlan(VlanOverride):
     """A VLAN only the Edge has, not on its profile."""
 
-    vlan_id: VlanId
-    """The 802.1Q VLAN ID, 1 to 4094; no profile VLAN's and unique on the Edge."""
+    name: Name
+    """The VLAN's name; in its segment no other VLAN of the Edge has it, in any case."""

@@ -104,9 +104,9 @@ def test_drift_prints_a_conflict_with_its_refusal(
     before = store_text(state)
     assert main(["drift", *common], client=fake.client()) == 3
     assert capsys.readouterr().out == (
-        "refused: Profile ut1-spoke vlans.guest.dhcp: last applied, files and"
+        "refused: Profile ut1-spoke vlans.20.dhcp: last applied, files and"
         " VCO all differ\n"
-        "profiles/ut1-spoke.yaml vlans.guest.dhcp (device settings): last applied"
+        "profiles/ut1-spoke.yaml vlans.20.dhcp (device settings): last applied"
         ' {"lease":"4h","mode":"server","options":[]},'
         ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'

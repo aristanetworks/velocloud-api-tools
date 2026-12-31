@@ -84,10 +84,10 @@ def test_u2_without_an_edges_lab_address_is_refused(
     copied: Callable[[str], Path],
 ) -> None:
     root = copied("u2-1-adds")
-    edit(root, SPOKE_2, "  lab: {address: 10.2.40.1/24}\n", "")
+    edit(root, SPOKE_2, "  40: {address: 10.2.40.1/24}\n", "")
     [problem] = validate(load_documents(root))
     assert problem.file == SPOKE_2
-    assert problem.location == "vlans.lab"
+    assert problem.location == "vlans.40"
 
 
 def test_dropping_a_group_a_rule_uses_is_refused(

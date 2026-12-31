@@ -194,28 +194,28 @@ async def test_a_change_the_run_holds_back_is_planned_as_held_with_its_reason(
     unreadable = "cloud security: no service with logicalId None"
     security = 'segments["Global Segment"].cloud_security'
     why = f"held with {security}: {unreadable} (held)"
-    kept = f"kept while Profile ut1-spoke keeps VLAN guest, whose removal is {why}"
+    kept = f"kept while Profile ut1-spoke keeps VLAN 20, whose removal is {why}"
     fields = (
         "addressing",
         "advertise",
         "dhcp",
         "dns_proxy",
+        "name",
         "ping_response",
         "segment",
-        "vlan_id",
     )
     assert capsys.readouterr().out.splitlines() == [
         "update Profile ut1-spoke",
         f"  ? models.edge6X0.interfaces.GE2: {why}",
         f"  ? {security}: {unreadable} (held)",
-        *(f"  ? vlans.guest.{field}: {why}" for field in fields),
+        *(f"  ? vlans.20.{field}: {why}" for field in fields),
         "update Edge ut1-spoke-1",
-        f"  ? vlans.guest.address: {kept}",
-        f"  ? vlans.guest.fixed: {kept}",
+        f"  ? vlans.20.address: {kept}",
+        f"  ? vlans.20.fixed: {kept}",
         "update Edge ut1-spoke-2",
-        '  + vlans.corp.address = "10.2.11.1/24"',
-        f"  ? vlans.guest.address: {kept}",
-        f"  ? vlans.guest.fixed: {kept}",
+        '  + vlans.10.address = "10.2.11.1/24"',
+        f"  ? vlans.20.address: {kept}",
+        f"  ? vlans.20.fixed: {kept}",
         f"{SPOKE_FILE} {security} (device settings): cannot be read: {unreadable}",
     ]
 

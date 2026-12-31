@@ -1,6 +1,6 @@
 """Writes of a profile's per-family port settings: switched, routed and disabled."""
 
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from typing import Final, Literal
 
 from pyvelo.core.json import Json, dig, is_dict, is_list, merged, same_json
@@ -25,7 +25,7 @@ from pyvelo.manage.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.manage.bindings.vlans_get import networks, vlan_id_of
+from pyvelo.manage.bindings.vlans_get import vlan_names
 from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.model.profile import (
     Access,
@@ -38,6 +38,7 @@ from pyvelo.manage.model.profile import (
     Trunk,
     vlans_carried,
 )
+from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire import TemplateName
 from pyvelo.wire.routed_rows import (
@@ -104,26 +105,22 @@ def _placed(
     return row
 
 
-def _vlan_id(ids: Mapping[str, int], name: str) -> int:
-    if name not in ids:
-        raise PutError(f"VLAN {name} has no row")
-    return ids[name]
+def refuse_missing_vlans(mode: Interface, stored: Container[int]) -> None:
+    """Raise PutError if port *mode* carries a VLAN that is not *stored*."""
+    for vlan_id in vlans_carried(mode):
+        if vlan_id not in stored:
+            raise PutError(f"{vlan_label(vlan_id)} has no row")
 
 
-def set_switched(
-    row: dict[str, Json], mode: Access | Trunk, ids: Mapping[str, int]
-) -> None:
-    """Make switched port row *row*, in place, carry *mode*'s VLANs by their *ids*."""
+def set_switched(row: dict[str, Json], mode: Access | Trunk) -> None:
+    """Make switched port row *row*, in place, carry *mode*'s VLANs."""
     row |= {
         "disabled": False,
         "portMode": mode.mode,
-        "vlanIds": list[Json](
-            sorted(_vlan_id(ids, name) for name in vlans_carried(mode))
-        ),
+        "vlanIds": list[Json](sorted(vlans_carried(mode))),
     }
     if isinstance(mode, Trunk):
-        untagged = mode.untagged
-        row["untaggedVlan"] = "drop" if untagged == "drop" else _vlan_id(ids, untagged)
+        row["untaggedVlan"] = mode.untagged
     else:
         row.pop("untaggedVlan", None)
 
@@ -163,7 +160,7 @@ def _port(  # noqa: PLR0913, PLR0917 (where the row is, and what it becomes)
     family: str,
     port: str,
     mode: Interface,
-    ids: Mapping[str, int],
+    vlans: Container[int],
 ) -> None:
     match mode:
         case Disabled():
@@ -173,7 +170,8 @@ def _port(  # noqa: PLR0913, PLR0917 (where the row is, and what it becomes)
                 raise PutError(f"models.{family} has no row for port {port}")
             row["disabled"] = True
         case Access() | Trunk():
-            set_switched(_placed(block, family, port, mode), mode, ids)
+            refuse_missing_vlans(mode, vlans)
+            set_switched(_placed(block, family, port, mode), mode)
         case Routed():
             _routed(wire, _placed(block, family, port, mode), mode)
 
@@ -182,12 +180,7 @@ def put_models(
     wire: ProfileWire, value: Mapping[str, ModelSettings], ctx: Desired
 ) -> ProfileWire:
     """*wire* with its families' port settings made *value*; other families pruned."""
-    ids = {
-        name: vlan_id
-        for row in networks(wire)
-        if isinstance(name := row.get("name"), str)
-        and (vlan_id := vlan_id_of(row)) is not None
-    }
+    vlans = vlan_names(wire)
     read = INTERFACES.get(wire, ctx.names)
     current = {} if isinstance(read, Unrepresentable) else read
 
@@ -205,6 +198,6 @@ def put_models(
             block, was = as_object(models[family]), current.get(family)
             for port, mode in settings.interfaces.items():
                 if was is None or was.interfaces.get(port) != mode:
-                    _port(wire, block, family, port, mode, ids)
+                    _port(wire, block, family, port, mode, vlans)
 
     return with_module(wire, "deviceSettings", change)

@@ -119,19 +119,14 @@ def override_refusal(
     return take_over_refusal(made) or (hidden_refusal(made) if is_lag else None)
 
 
-def port_vlan_names(wire: EdgeWire) -> dict[int, tuple[str, ...]]:
-    """The VLAN names edge port rows may mean by ID: the profile's and local ones."""
+def port_vlan_names(wire: EdgeWire) -> dict[int, str]:
+    """The names of the VLANs edge port rows may carry: the profile's and local ones."""
     found = {} if wire.profile is None else vlan_names(wire.profile)
     for row in override_networks(wire):
         vlan_id, name = vlan_id_of(row), row.get("name")
         if is_local(row, found) and vlan_id is not None and isinstance(name, str):
-            found[vlan_id] = (name,)
+            found[vlan_id] = name
     return found
-
-
-def vlan_ids(names: Mapping[int, tuple[str, ...]]) -> dict[str, int]:
-    """Index VLAN IDs by the names a port may reference."""
-    return {name: vlan_id for vlan_id, found in names.items() for name in found}
 
 
 def put_switched_override(
@@ -139,14 +134,13 @@ def put_switched_override(
     module: dict[str, Json],
     port: str,
     mode: SwitchedOverride,
-    ids: Mapping[str, int],
 ) -> None:
     """Set the switched row on the working module."""
     family = edge_family_of(wire)
     made = profile_switched_row(wire, family, port)
     if made is None:
         raise PutError(f"the profile has no switched row for port {port}")
-    row = switched_override_row(made, mode, ids)
+    row = switched_override_row(made, mode)
 
     _ = given_back_routed(module, port)
     _ = rewritten(module, SWITCHED, port, row)
@@ -194,14 +188,14 @@ def given_back_other(module: dict[str, Json], port: str) -> bool:
 
 
 def switched_override_row(
-    made: Mapping[str, Json], mode: SwitchedOverride, ids: Mapping[str, int]
+    made: Mapping[str, Json], mode: SwitchedOverride
 ) -> dict[str, Json]:
-    """The take-over row of profile row *made* stating *mode*, VLANs by their *ids*."""
+    """The take-over row of profile row *made* stating *mode*."""
     row = copy_json(dict(made))
     if isinstance(mode, Disabled):
         row["disabled"] = True
     else:
-        set_switched(row, mode, ids)
+        set_switched(row, mode)
     row["override"] = True
     return row
 
@@ -218,7 +212,7 @@ def read_switched_override(
     )
     if isinstance(mode, Unrepresentable):
         return mode
-    expected = switched_override_row(made, mode, vlan_ids(at.vlans))
+    expected = switched_override_row(made, mode)
     return override_change(label, row, expected, ()) or mode
 
 

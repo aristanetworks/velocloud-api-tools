@@ -7,7 +7,7 @@ from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.manage import yaml_edit, yaml_write
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import folder_of
-from pyvelo.manage.model import RESOURCES, Profile, Target
+from pyvelo.manage.model import RESOURCES, Edge, Profile, Target
 from pyvelo.manage.yaml_comments import Key, take_before
 from pyvelo.manage.yaml_write import (
     Replacement,
@@ -47,14 +47,14 @@ segments:
         action: allow
 vlans:
   # corporate
-  corp:
-    vlan_id: 10  # the corp id
+  10:
+    name: corp  # the corp id
     segment: Global Segment
     advertise: true
     addressing: {mode: per_edge}
   # guests
-  guest:
-    vlan_id: 20
+  20:
+    name: guest
     segment: Global Segment
     advertise: true
     addressing: {mode: per_edge}
@@ -117,40 +117,40 @@ def test_the_committed_files_are_found() -> None:
 def test_setting_a_value_keeps_its_comment_and_the_flow_style_around_it() -> None:
     text = _edited(
         {
-            ("vlans", "corp", "vlan_id"): 11,
-            ("vlans", "guest", "addressing"): {
+            ("vlans", "10", "name"): "main",
+            ("vlans", "20", "addressing"): {
                 "mode": "shared",
                 "address": "10.0.0.1/24",
             },
         }
     )
-    assert "    vlan_id: 11  # the corp id\n" in text
+    assert "    name: main  # the corp id\n" in text
     assert "    addressing: {mode: shared, address: 10.0.0.1/24}\n" in text
 
 
 def test_deleting_an_entry_keeps_the_comments_before_and_after_it() -> None:
-    text = _edited({("vlans", "guest"): ABSENT})
-    assert "  guest:" not in text
+    text = _edited({("vlans", "20"): ABSENT})
+    assert "  20:" not in text
     assert text.endswith(
         "    addressing: {mode: per_edge}\n  # guests\n# after vlans\n"
     )
 
 
 def test_deleting_the_first_entry_keeps_the_comments_before_the_next() -> None:
-    text = _edited({("vlans", "corp"): ABSENT})
-    assert "vlans:\n  # corporate\n  # guests\n  guest:\n" in text
+    text = _edited({("vlans", "10"): ABSENT})
+    assert "vlans:\n  # corporate\n  # guests\n  20:\n" in text
 
 
 def test_a_new_entry_goes_last_before_the_comments_that_follow_the_map() -> None:
     new: Json = {
-        "vlan_id": 30,
+        "name": "voice",
         "segment": "Global Segment",
         "addressing": {"mode": "per_edge"},
         "advertise": True,
     }
-    text = _edited({("vlans", "voice"): new})
+    text = _edited({("vlans", "30"): new})
     assert text.endswith(
-        "  voice:\n    vlan_id: 30\n    segment: Global Segment\n"
+        "  30:\n    name: voice\n    segment: Global Segment\n"
         "    addressing: {mode: per_edge}\n    advertise: true\n# after vlans\n"
     )
 
@@ -259,7 +259,7 @@ def test_missing_parents_are_created() -> None:
 
 @pytest.mark.parametrize(
     "path",
-    [("vlans", "voice", "vlan_id"), ("segments", "Other", "firewall", "x")],
+    [("vlans", "30", "name"), ("segments", "Other", "firewall", "x")],
 )
 def test_deleting_under_a_missing_parent_changes_nothing(
     tmp_path: Path, path: FieldPath
@@ -296,6 +296,16 @@ def test_reordering_carries_the_comments_before_each_item() -> None:
     )
 
 
+def test_a_vlan_added_to_an_edge_trunk_is_a_number_in_its_place() -> None:
+    text = (
+        "kind: Edge\noverrides:\n  interfaces:\n"
+        "    GE2: {mode: trunk, vlans: [2, 10]}\n"
+    )
+    vlans = ("overrides", "interfaces", "GE2", "vlans")
+    added = edited_text(text, Edge, {(*vlans, "3"): True, (*vlans, "2"): ABSENT})
+    assert added == text.replace("[2, 10]", "[3, 10]")
+
+
 def test_set_members_are_added_in_sorted_place_and_removed() -> None:
     text = "kind: Target\nname: t\nvco: v\nenterprise: e\nretire:\n  edges: [a, c]\n"
     edges = ("retire", "edges")
@@ -306,13 +316,13 @@ def test_set_members_are_added_in_sorted_place_and_removed() -> None:
 @pytest.mark.parametrize(
     ("edits", "refused", "reason"),
     [
-        ({("vlans", "corp", "colour"): 1}, ("vlans", "corp", "colour"), "no field"),
-        ({("vlans",): {}, ("vlans", "corp"): ABSENT}, ("vlans", "corp"), "also edited"),
+        ({("vlans", "10", "colour"): 1}, ("vlans", "10", "colour"), "no field"),
+        ({("vlans",): {}, ("vlans", "10"): ABSENT}, ("vlans", "10"), "also edited"),
         ({_FW: ["x"]}, _FW, "each item once"),
         ({(*_FW, "x"): "deny"}, (*_FW, "x"), "as a mapping"),
         (
-            {("vlans", "corp", "vlan_id", "x"): 1},
-            ("vlans", "corp", "vlan_id", "x"),
+            {("vlans", "10", "name", "x"): 1},
+            ("vlans", "10", "name", "x"),
             "whole",
         ),
     ],
@@ -338,9 +348,9 @@ def test_a_write_replaces_the_file_and_leaves_no_temporary_file(tmp_path: Path) 
     file = tmp_path / "p.yaml"
     file.write_text(_PROFILE, encoding="utf-8")
     file.chmod(0o640)
-    write_yaml(file, Profile, {("vlans", "guest", "vlan_id"): 21})
+    write_yaml(file, Profile, {("vlans", "20", "name"): "lobby"})
     assert file.read_text(encoding="utf-8") == _PROFILE.replace(
-        "vlan_id: 20", "vlan_id: 21"
+        "name: guest", "name: lobby"
     )
     assert file.stat().st_mode & 0o777 == 0o640
     assert [p.name for p in tmp_path.iterdir()] == ["p.yaml"]
@@ -365,11 +375,11 @@ def test_a_failure_before_any_file_is_replaced_leaves_every_file_as_it_was(
 def test_edits_that_leave_an_invalid_document_are_refused(tmp_path: Path) -> None:
     file = tmp_path / "p.yaml"
     file.write_text(_PROFILE, encoding="utf-8")
-    path = ("vlans", "corp", "vlan_id")
+    path = ("vlans", "10", "name")
     with pytest.raises(WriteRefused) as caught:
         write_yaml(file, Profile, {path: ABSENT})
     assert caught.value.paths == (path,)
-    assert "vlan_id" in caught.value.reason
+    assert "vlans.10.name" in caught.value.reason
     assert file.read_text(encoding="utf-8") == _PROFILE
 
 
@@ -398,12 +408,12 @@ def test_a_written_file_that_reads_back_otherwise_is_refused(
     def elsewhere(root: dict[Key, object], *_: object) -> None:
         vlans = root["vlans"]
         assert isinstance(vlans, CommentedMap)
-        vlans["guest"]["vlan_id"] = 22
+        vlans[20]["name"] = "elsewhere"
 
     monkeypatch.setattr(yaml_write, "apply_edits", elsewhere)
     with pytest.raises(WriteRefused) as caught:
-        write_yaml(file, Profile, {("vlans", "guest", "vlan_id"): 21})
-    assert caught.value.paths == (("vlans", "guest", "vlan_id"),)
+        write_yaml(file, Profile, {("vlans", "20", "name"): "lobby"})
+    assert caught.value.paths == (("vlans", "20", "name"),)
     assert file.read_text(encoding="utf-8") == _PROFILE
     assert [p.name for p in tmp_path.iterdir()] == ["p.yaml"]
 
@@ -420,15 +430,15 @@ def test_an_edit_that_lands_on_another_node_is_refused(
         model: type[BaseModel],
         edits: Mapping[FieldPath, Value],
     ) -> None:
-        moved = {("vlans", "guest", *p[2:]): v for p, v in edits.items()}
+        moved = {("vlans", "20", *p[2:]): v for p, v in edits.items()}
         apply_edits(root, model, moved)
 
     monkeypatch.setattr(yaml_write, "apply_edits", misplaced)
     with pytest.raises(WriteRefused) as caught:
-        write_yaml(file, Profile, {("vlans", "corp", "vlan_id"): 11})
+        write_yaml(file, Profile, {("vlans", "10", "name"): "office"})
     assert set(caught.value.paths) == {
-        ("vlans", "corp", "vlan_id"),
-        ("vlans", "guest", "vlan_id"),
+        ("vlans", "10", "name"),
+        ("vlans", "20", "name"),
     }
     assert file.read_text(encoding="utf-8") == _PROFILE
 
@@ -448,11 +458,11 @@ def test_an_edit_that_drops_a_comment_outside_the_edited_nodes_is_refused(
         apply_edits(root, model, edits)
         vlans = root["vlans"]
         assert isinstance(vlans, CommentedMap)
-        _ = take_before(vlans, "guest")
+        _ = take_before(vlans, 20)
 
     monkeypatch.setattr(yaml_write, "apply_edits", dropping)
     with pytest.raises(WriteRefused, match="drop a comment line"):
-        write_yaml(file, Profile, {("vlans", "corp", "vlan_id"): 11})
+        write_yaml(file, Profile, {("vlans", "10", "name"): "office"})
     assert file.read_text(encoding="utf-8") == _PROFILE
 
 

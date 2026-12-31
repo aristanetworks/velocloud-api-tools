@@ -119,8 +119,8 @@ def test_edge_identity() -> None:
         model="edge6X0",
         licence=str(licence[0]["name"]),
         vlans={
-            "corp": EdgeVlan(address=IPv4Interface("10.1.10.1/24")),
-            "guest": EdgeVlan(address=IPv4Interface("10.1.20.1/24")),
+            10: EdgeVlan(address=IPv4Interface("10.1.10.1/24")),
+            20: EdgeVlan(address=IPv4Interface("10.1.20.1/24")),
         },
         interfaces=dict.fromkeys(lan_ports("edge6X0"), EdgeInterface()),
         high_availability=NoHighAvailability(mode="none"),

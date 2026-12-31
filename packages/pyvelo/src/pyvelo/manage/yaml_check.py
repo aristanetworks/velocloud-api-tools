@@ -95,7 +95,7 @@ def _set(document: dict[str, Json], steps: Sequence[PathStep], value: Value) -> 
         if last.segment in names:
             del node[names.index(last.segment)]
         if not isinstance(value, Absent):
-            node.append(last.segment if last.role == "member" else value)
+            node.append(last.written if last.role == "member" else value)
 
 
 def node_at(document: Value, steps: Sequence[PathStep]) -> Value:

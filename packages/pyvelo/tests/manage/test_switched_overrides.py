@@ -74,17 +74,13 @@ CASES: Final = [
 ]
 MODES: Final = TypeAdapter[PortOverride](PortOverride)
 CAMS: Final = LocalVlan.model_validate(
-    {"vlan_id": 40, "address": "10.1.40.1/26", "advertise": True}
+    {"name": "cams", "address": "10.1.40.1/26", "advertise": True}
 )
-TRUNK: Final = Trunk(mode="trunk", vlans=("corp", "guest"), untagged="corp")
+TRUNK: Final = Trunk(mode="trunk", vlans=(10, 20), untagged=10)
 
 
 def context(case: Case) -> RowContext:
-    return RowContext({int(i): (name,) for i, name in case["vlans"].items()}, {})
-
-
-def ids(case: Case) -> dict[str, int]:
-    return {name: int(i) for i, name in case["vlans"].items()}
+    return RowContext({int(i): name for i, name in case["vlans"].items()}, {})
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["case"] for c in CASES])
@@ -92,7 +88,7 @@ def test_a_switched_take_over_reads_and_is_rebuilt_as_stored(case: Case) -> None
     found = read_switched_override("port", case["edge"], case["profile"], context(case))
     assert found == MODES.validate_python(case["reads"])
     assert isinstance(found, Access | Trunk | Disabled)
-    assert switched_override_row(case["profile"], found, ids(case)) == case["edge"]
+    assert switched_override_row(case["profile"], found) == case["edge"]
 
 
 def test_a_stored_row_with_override_false_still_reads_as_a_take_over() -> None:
@@ -146,10 +142,8 @@ def test_a_take_over_writes_the_profile_row_and_lists_each_vlans_ports() -> None
 
 def test_a_trunk_names_a_local_vlan_and_lists_it_on_the_vlan() -> None:
     wire, edge = spoke()
-    trunk = Trunk(mode="trunk", vlans=("cams", "corp"))
-    stated = taking_over(edge, GE2=trunk).model_copy(
-        update={"local_vlans": {"cams": CAMS}}
-    )
+    trunk = Trunk(mode="trunk", vlans=(10, 40))
+    stated = taking_over(edge, GE2=trunk).model_copy(update={"local_vlans": {40: CAMS}})
     after = written_at(STAGE, wire, stated)
     assert row_named(rows_at(lan(after), "interfaces"), "GE2")["vlanIds"] == [10, 40]
     assert ports_by_vlan(after)[40] == ["GE2"]
@@ -210,7 +204,7 @@ def test_a_capability_change_or_wireless_row_holds_only_its_port() -> None:
             " supported yet"
         ),
     }
-    assert found["GE2"] == Trunk(mode="trunk", vlans=("corp", "guest", "voice"))
+    assert found["GE2"] == Trunk(mode="trunk", vlans=(10, 20, 30))
 
 
 def test_a_held_port_leaves_the_rest_of_the_edge_readable() -> None:
@@ -247,8 +241,8 @@ def test_a_write_that_releases_a_held_port_rewrites_it() -> None:
 
 TAKE_OVER_GE2: Final = (
     "overrides:\n  interfaces:\n"
-    "    GE2: {mode: trunk, vlans: [cams, corp], untagged: corp}\n"
-    "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true}\n"
+    "    GE2: {mode: trunk, vlans: [40, 10], untagged: 10}\n"
+    "local_vlans:\n  40: {name: cams, address: 10.2.40.1/26, advertise: true}\n"
 )
 GE2_INHERITED: Final = "  GE2: {}\n"
 
@@ -304,8 +298,8 @@ async def test_a_profile_port_change_under_a_switched_take_over_converges(
     edit(
         folder,
         SPOKE_FILE,
-        "GE1: {mode: access, vlan: corp}",
-        "GE1: {mode: access, vlan: guest}",
+        "GE1: {mode: access, vlan: 10}",
+        "GE1: {mode: access, vlan: 20}",
     )
     docs = load(folder)
     assert (await run(fake, docs, state)).ok
@@ -327,7 +321,7 @@ async def test_switching_a_disabled_routed_port_is_refused_before_any_call(
     docs = stated(
         folder,
         remove="  GE3: {}\n",
-        add="overrides:\n  interfaces:\n    GE3: {mode: access, vlan: corp}\n",
+        add="overrides:\n  interfaces:\n    GE3: {mode: access, vlan: 10}\n",
     )
     sent = len(writes(fake))
     report = await run(fake, docs, state)
@@ -339,18 +333,16 @@ async def test_switching_a_disabled_routed_port_is_refused_before_any_call(
 
 
 GE2_GUEST: Final = (
-    "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [corp, guest]}\n"
+    "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [10, 20]}\n"
 )
-GUEST_OVERRIDE: Final = (
-    "  vlans:\n    guest: {address: 10.2.20.1/24, advertise: true}\n"
-)
+GUEST_OVERRIDE: Final = "  vlans:\n    20: {address: 10.2.20.1/24, advertise: true}\n"
 PORT_REFUSAL: Final = (
-    "profiles/ut1-spoke.yaml:vlans.guest: removing VLAN guest (VLAN ID 20) is"
+    "profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
     " refused while port GE2 of edge ut1-spoke-2 carries it in the VCO, which"
     " refuses the change; take it off GE2 on the edge first"
 )
 OVERRIDE_REFUSAL: Final = (
-    "profiles/ut1-spoke.yaml:vlans.guest: removing VLAN guest (VLAN ID 20) is"
+    "profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
     " refused while edge ut1-spoke-2 takes it over in the VCO, which would keep it"
     " as a local VLAN of the edge; give it back on the edge first"
 )
@@ -365,12 +357,12 @@ async def test_removing_a_vlan_an_edge_port_carries_is_refused_before_any_call(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
-    guest = "  guest: {address: 10.2.20.1/24}\n"
+    guest = "  20: {address: 10.2.20.1/24}\n"
     if vlan_override:
         edit(folder, SPOKE_2_FILE, guest, "")
     docs = stated(folder, remove=GE2_INHERITED, add=GE2_GUEST + vlan_override)
     assert (await run(fake, docs, state)).ok
-    edit(folder, SPOKE_2_FILE, "[corp, guest]", "[corp]")
+    edit(folder, SPOKE_2_FILE, "[10, 20]", "[10]")
     if vlan_override:
         edit(folder, SPOKE_2_FILE, vlan_override, "")
     remove_guest_vlan(folder)
@@ -384,9 +376,9 @@ async def test_removing_a_vlan_an_edge_port_carries_is_refused_before_any_call(
 
 def test_replacing_a_local_vlan_on_a_trunk_uses_the_original_port_read() -> None:
     wire, edge = spoke()
-    trunk = Trunk(mode="trunk", vlans=("cams", "corp"))
+    trunk = Trunk(mode="trunk", vlans=(10, 40))
     initial = taking_over(edge, GE2=trunk).model_copy(
-        update={"local_vlans": {"cams": CAMS}}
+        update={"local_vlans": {40: CAMS}}
     )
     before = written_at(STAGE, wire, initial)
     target = taking_over(edge, GE2=TRUNK)
@@ -408,7 +400,7 @@ async def test_removing_a_local_vlan_and_retargeting_its_trunk_converges(
         SPOKE_2_FILE,
         TAKE_OVER_GE2,
         "overrides:\n  interfaces:\n"
-        "    GE2: {mode: trunk, vlans: [corp, guest], untagged: corp}\n",
+        "    GE2: {mode: trunk, vlans: [10, 20], untagged: 10}\n",
     )
     docs = load(folder)
     assert (await run(fake, docs, state)).ok
@@ -418,15 +410,15 @@ async def test_removing_a_local_vlan_and_retargeting_its_trunk_converges(
     assert await converged(fake, docs, state)
 
 
-def test_renumbering_a_local_vlan_updates_an_unchanged_trunk() -> None:
+def test_a_trunk_follows_a_local_vlan_that_gets_another_id() -> None:
     wire, edge = spoke()
-    trunk = Trunk(mode="trunk", vlans=("cams", "corp"))
-    initial = taking_over(edge, GE2=trunk).model_copy(
-        update={"local_vlans": {"cams": CAMS}}
+    initial, target = (
+        taking_over(edge, GE2=Trunk(mode="trunk", vlans=(10, vlan_id))).model_copy(
+            update={"local_vlans": {vlan_id: CAMS}}
+        )
+        for vlan_id in (40, 50)
     )
     before = written_at(STAGE, wire, initial)
-    renumbered = CAMS.model_copy(update={"vlan_id": 50})
-    target = initial.model_copy(update={"local_vlans": {"cams": renumbered}})
     after = written_at(STAGE, before, target)
     assert row_named(rows_at(lan(after), "interfaces"), "GE2")["vlanIds"] == [10, 50]
     assert ports_by_vlan(after)[50] == ["GE2"]

@@ -6,12 +6,12 @@ from enum import IntEnum
 from ipaddress import IPv4Network, IPv6Network
 from typing import Final, NamedTuple
 
+from pyvelo.manage.model.common import VLAN_IDS
 from pyvelo.manage.model.rule_match import Side
 from pyvelo.view.reach import NOT_UNDERSTOOD, Network, Reach, Span
 from pyvelo.view.rule_table import RuleItem
 from pyvelo.view.vlans import EdgeVlan
 
-_LAST_VLAN: Final = 4094
 _V4: Final = 4
 _VERSIONS: Final = frozenset({_V4, 6})
 
@@ -24,8 +24,10 @@ class VlanNumber:
 
     def __post_init__(self) -> None:
         """Refuse a number no VLAN has."""
-        if not 1 <= self.number <= _LAST_VLAN:
-            raise ValueError(f"VLAN number is {self.number}; give 1 to {_LAST_VLAN}")
+        if self.number not in VLAN_IDS:
+            raise ValueError(
+                f"VLAN number is {self.number}; give {VLAN_IDS[0]} to {VLAN_IDS[-1]}"
+            )
 
 
 type RuleSide = VlanNumber | IPv4Network | IPv6Network

@@ -42,7 +42,8 @@ class Unrepresentable:
 
 
 type Read[T] = T | Unrepresentable
-type PerKey[T] = Read[Mapping[str, Read[T]]]
+type PerKeyOf[K, T] = Read[Mapping[K, Read[T]]]
+type PerKey[T] = PerKeyOf[str, T]
 
 
 _T_co = TypeVar("_T_co", covariant=True)
@@ -57,18 +58,19 @@ class FieldRead(Generic[_T_co]):  # noqa: UP046 (explicit covariance for mixed r
 
 
 @dataclass(frozen=True)
-class KeyReads[T]:
+class KeyReads[K, T]:
     """The keys of a per-key result that read, and those held, with why."""
 
-    value: dict[str, T]
+    value: dict[K, T]
     held: Mapping[str, str]
+    """Why each key is held, by the key as a field path writes it."""
 
 
-def by_key[T](found: Mapping[str, Read[T]]) -> KeyReads[T]:
+def by_key[K, T](found: Mapping[K, Read[T]]) -> KeyReads[K, T]:
     """The keys *found* reads, and those it cannot, with why."""
     return KeyReads(
         {k: v for k, v in found.items() if not isinstance(v, Unrepresentable)},
-        {k: v.reason for k, v in found.items() if isinstance(v, Unrepresentable)},
+        {str(k): v.reason for k, v in found.items() if isinstance(v, Unrepresentable)},
     )
 
 
@@ -183,7 +185,7 @@ class KeyedBinding[W, T]:
         return keyed_field(self.get(wire, names))
 
 
-def keyed_field[T](found: PerKey[T]) -> FieldRead[Read[dict[str, T]]]:
+def keyed_field[K, T](found: PerKeyOf[K, T]) -> FieldRead[Read[dict[K, T]]]:
     """Keep readable values and the reason for each held key."""
     if isinstance(found, Unrepresentable):
         return FieldRead(found, {})

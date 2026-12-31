@@ -16,7 +16,7 @@ from pyvelo.manage.bindings.helpers import (
     unread_key,
 )
 from pyvelo.manage.flatten import render_value
-from pyvelo.manage.model.common import PORTS_NOT_LISTED
+from pyvelo.manage.model.common import PORTS_NOT_LISTED, UntaggedVlan
 from pyvelo.manage.model.profile import (
     Access,
     Interface,
@@ -140,23 +140,16 @@ class _Routed(TypedDict):
 class RowContext:
     """VLAN names by VLAN ID and segment names by segment ID, for reading port rows."""
 
-    vlans: dict[int, tuple[str, ...]]
+    vlans: Mapping[int, str]
     segments: dict[int, str]
 
 
-def _vlan_list(label: str, ids: Json, at: RowContext) -> Read[tuple[str, ...]]:
+def _vlan_list(label: str, ids: Json, at: RowContext) -> Read[tuple[int, ...]]:
     if not is_list(ids):
         return Unrepresentable(f"{label}: vlanIds is {ids!r}, not a list")
-    names = [() if (n := whole(i)) is None else at.vlans.get(n, ()) for i in ids]
-    if unknown := [str(i) for i, name in zip(ids, names, strict=True) if not name]:
+    found = [n for i in ids if (n := whole(i)) is not None and n in at.vlans]
+    if unknown := [str(i) for i in ids if whole(i) not in at.vlans]:
         return Unrepresentable(f"{label}: vlanIds {', '.join(unknown)} name no VLAN")
-    if clash := next(
-        ((i, n) for i, n in zip(ids, names, strict=True) if len(n) > 1), None
-    ):
-        return Unrepresentable(
-            f"{label}: vlanIds {clash[0]} is the ID of VLANs {', '.join(clash[1])}"
-        )
-    found = [n for name in names for n in name[:1]]
     if len(set(found)) < len(found):
         return Unrepresentable(f"{label}: vlanIds {ids} lists a VLAN twice")
     return tuple(found)
@@ -200,24 +193,18 @@ def read_switched(
 
 
 def _untagged(
-    label: str, value: Json, vlans: tuple[str, ...], at: RowContext
-) -> Read[str]:
+    label: str, value: Json, vlans: tuple[int, ...], at: RowContext
+) -> Read[UntaggedVlan]:
     if value == "drop":
         return "drop"
-    names = () if (number := whole(value)) is None else at.vlans.get(number, ())
-    match names:
-        case ():
-            return Unrepresentable(f"{label}: untaggedVlan {value} names no VLAN")
-        case (name,) if name in vlans:
-            return name
-        case (name,):
-            return Unrepresentable(
-                f"{label}: untaggedVlan {value} is {name}, not one of the trunk's VLANs"
-            )
-        case _:
-            return Unrepresentable(
-                f"{label}: untaggedVlan {value} is the ID of VLANs {', '.join(names)}"
-            )
+    vlan_id = whole(value)
+    if vlan_id is None or (name := at.vlans.get(vlan_id)) is None:
+        return Unrepresentable(f"{label}: untaggedVlan {value} names no VLAN")
+    if vlan_id not in vlans:
+        return Unrepresentable(
+            f"{label}: untaggedVlan {value} is {name}, not one of the trunk's VLANs"
+        )
+    return vlan_id
 
 
 def wire_overlay(port: RoutedPort) -> Json:

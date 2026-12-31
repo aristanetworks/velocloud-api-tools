@@ -44,7 +44,7 @@ from schedule_documents import DEFAULTED, DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE, planned_from
 from state_helpers import assigned, owned, unfinished
 
-GUEST_DHCP: Final[FieldPath] = ("vlans", "guest", "dhcp")
+GUEST_DHCP: Final[FieldPath] = ("vlans", "20", "dhcp")
 
 
 def _server(lease: str) -> dict[str, Json]:

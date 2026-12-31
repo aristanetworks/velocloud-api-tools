@@ -101,7 +101,7 @@ def test_a_lag_that_cannot_be_is_refused(one: Mapping[str, Json], problem: str) 
 
 
 def test_a_lag_is_no_switched_port() -> None:
-    [problem] = refusals({"LAG1": {"mode": "access", "vlan": "corp"}})
+    [problem] = refusals({"LAG1": {"mode": "access", "vlan": 10}})
     assert "does not match any of the expected tags: 'wan', 'lan', 'disabled'" in (
         problem
     )

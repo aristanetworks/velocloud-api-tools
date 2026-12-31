@@ -15,7 +15,9 @@ from pyvelo.manage.flatten import (
     FieldPath,
     is_model,
     item_type,
+    key_type,
     marked,
+    name_order,
     render_path,
     shape_of,
     tagged_field,
@@ -47,11 +49,19 @@ class PathStep:
     """The shape of the node the segment names; members and items are whole."""
     core: object
     """What that node is annotated as, less its markers."""
+    written: str | int
+    """The segment as a new entry of a YAML file has it: a VLAN ID is a number."""
 
     @property
     def empty(self) -> Json:
         """A new empty node of this step's shape: a mapping or a list."""
         return {} if isinstance(self.shape, Granular | Tagged | KeyedMap) else []
+
+    def is_after(self, member: str) -> bool:
+        """Whether this member of a set comes after *member*: numbers go by value."""
+        if isinstance(self.written, int):
+            return name_order(self.segment) > name_order(member)
+        return self.segment > member
 
 
 class PathRefused(ValueError):  # noqa: N818 (a refusal, not a failure)
@@ -142,8 +152,11 @@ def _member_tagged(annotation: object, tag: str) -> object | None:
 def without_tags(annotation: object, path: FieldPath) -> FieldPath:
     """*path*, a Pydantic error's in a value annotated *annotation*, as a file has it.
 
-    Pydantic adds the tag of a union's member after each union value.
+    Pydantic adds the tag of a union's member after each union value, and [key] after
+    a key it refuses.
     """
+    if path[-1:] == ("[key]",):
+        path = path[:-1]
     kept: list[str] = []
     for part in path:
         if (member := _member_tagged(annotation, part)) is not None:
@@ -152,6 +165,16 @@ def without_tags(annotation: object, path: FieldPath) -> FieldPath:
         kept.append(part)
         annotation = _below(annotation, part)
     return tuple(kept)
+
+
+def _written(annotation: object, text: str) -> str | int:
+    number = unwrap(annotation)[0] is int and text.isdecimal()
+    return int(text) if number else text
+
+
+def written_key(annotation: object, name: str) -> str | int:
+    """How a YAML file writes key *name* of a map annotated *annotation*."""
+    return _written(key_type(unwrap(annotation)[0]), name)
 
 
 def item_model(steps: Sequence[PathStep]) -> type[BaseModel] | None:
@@ -168,7 +191,7 @@ def setting_text(model: type[BaseModel], path: FieldPath) -> str:
     text = "".join(
         f".{name}"
         if n >= len(steps) or steps[n].role == "field"
-        else f"[{json.dumps(name, ensure_ascii=False)}]"
+        else f"[{json.dumps(steps[n].written, ensure_ascii=False)}]"
         for n, name in enumerate(path)
     )
     return text.removeprefix(".")
@@ -197,6 +220,7 @@ def _steps(model: type[BaseModel], path: FieldPath) -> Iterator[PathStep]:
     shape: Shape = Granular()
     for segment in path:
         role: Role
+        written: str | int = segment
         match shape:
             case Granular() if is_model(core):
                 info = core.model_fields.get(segment)
@@ -213,15 +237,17 @@ def _steps(model: type[BaseModel], path: FieldPath) -> Iterator[PathStep]:
                 core, shape = shape_of(info.annotation, info.metadata)
                 role = "field"
             case KeyedMap():
+                written = written_key(core, segment)
                 core, shape = shape_of(item_type(core))
                 role = "entry"
             case Set():
+                written = _written(item_type(core), segment)
                 core, shape, role = str, Atomic(), "member"
             case Ordered():
                 core, shape, role = item_type(core), Atomic(), "item"
             case _:
                 raise PathRefused(path, "it lies under a value written whole")
-        yield PathStep(segment, role, shape, core)
+        yield PathStep(segment, role, shape, core, written)
 
 
 def is_order(steps: Sequence[PathStep], value: Value) -> bool:

@@ -53,6 +53,9 @@ _RANGE_TAG: Final = "<range>"
 _WHOLE_TAG: Final = "<whole>"
 
 GLOBAL_SEGMENT: Final = "Global Segment"
+VLAN_IDS: Final = range(1, 4095)
+VLAN_ID_PATTERN: Final = "^([1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-4])$"
+"""The digits of a VLAN ID, 1 to 4094, as a regular expression."""
 PROBLEMS: Final = "config_problems"
 
 type FieldProblem = tuple[FieldPath, str]
@@ -94,6 +97,39 @@ def _family(value: str) -> str:
             f" write one of {', '.join(sorted(SUPPORTED_FAMILIES))}"
         )
     return value
+
+
+def _vlan_id_in(value: object) -> int | None:
+    """The VLAN ID that *value* is: a whole number or its plain digits; else None."""
+    if isinstance(value, str):
+        return int(value) if re.fullmatch(VLAN_ID_PATTERN, value) else None
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value in VLAN_IDS else None
+
+
+def _not_a_vlan_id(value: object, *, other: str | None = None) -> ValueError:
+    """The refusal of *value* where a VLAN ID, or the word *other*, is written."""
+    either = "" if other is None else f"{other} or "
+    shown = str(value).lower() if isinstance(value, bool) else str(value)
+    return ValueError(
+        f"{shown} is not {either}a VLAN ID;"
+        f" write {either}a number from {VLAN_IDS[0]} to {VLAN_IDS[-1]}"
+    )
+
+
+def _vlan_id(value: object) -> int:
+    if (number := _vlan_id_in(value)) is None:
+        raise _not_a_vlan_id(value)
+    return number
+
+
+def _untagged_vlan(value: object) -> int | Literal["drop"]:
+    if value == "drop":
+        return "drop"
+    if (number := _vlan_id_in(value)) is None:
+        raise _not_a_vlan_id(value, other="drop")
+    return number
 
 
 def _duration(value: object) -> timedelta:
@@ -146,7 +182,7 @@ class SortedEntries(AfterValidator):
     """Marks a list whose order does not count; it sorts it and refuses repeats."""
 
 
-def sorted_entries[T, K: (str, IPv4Network, tuple[int, ...])](
+def sorted_entries[T, K: (str, int, IPv4Network, tuple[int, ...])](
     key: Callable[[T], K], text: Callable[[T], str]
 ) -> SortedEntries:
     """A check that sorts a tuple by *key* and refuses an entry listed twice."""
@@ -181,7 +217,12 @@ type Family = Annotated[
     WithJsonSchema({"type": "string", "enum": sorted(SUPPORTED_FAMILIES)}),
 ]
 type Asn = Annotated[int, Field(ge=1, le=4294967295)]
-type VlanId = Annotated[int, Field(ge=1, le=4094)]
+type VlanId = Annotated[
+    int, Field(ge=VLAN_IDS[0], le=VLAN_IDS[-1]), BeforeValidator(_vlan_id)
+]
+"""An 802.1Q VLAN ID, as a number or its plain digits."""
+type UntaggedVlan = Annotated[Literal["drop"] | VlanId, BeforeValidator(_untagged_vlan)]
+"""The VLAN that a trunk's untagged frames belong to, or drop."""
 type Duration = Annotated[
     timedelta,
     PlainValidator(_duration),
@@ -195,7 +236,7 @@ type Duration = Annotated[
         }
     ),
 ]
-type SortedSet[T: (str, IPv4Network)] = Annotated[
+type SortedSet[T: (str, int, IPv4Network)] = Annotated[
     tuple[T, ...], sorted_entries(lambda member: member, str), Set()
 ]
 

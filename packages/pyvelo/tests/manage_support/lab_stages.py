@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from pyvelo.core.json import Json
-from pyvelo.manage.bindings.base import Names, PerKey, Unrepresentable
+from pyvelo.manage.bindings.base import Names, PerKeyOf, Unrepresentable
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, snapshot_from_json
 
@@ -153,7 +153,7 @@ def readable[T](found: T | Unrepresentable) -> T:
     return found
 
 
-def readable_keys[T](found: PerKey[T]) -> dict[str, T]:
+def readable_keys[K, T](found: PerKeyOf[K, T]) -> dict[K, T]:
     keys = readable(found)
     held = {k: v for k, v in keys.items() if isinstance(v, Unrepresentable)}
     assert not held, held

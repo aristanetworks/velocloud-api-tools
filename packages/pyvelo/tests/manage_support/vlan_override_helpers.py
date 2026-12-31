@@ -1,17 +1,20 @@
 import json
+from collections.abc import Callable, Iterator
+from copy import deepcopy
 from pathlib import Path, PurePosixPath
 from typing import Final
 
 from execute_helpers import device_settings_row, edge_configuration, ids_of
 from fake_vco import FakeVco
 from fake_vco_seed import Row
+from fill_helpers import row_named
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
-from schedule_helpers import SPOKE, SPOKE_2, edit, load
+from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, edit, load
 
-GUEST: Final = "  guest: {address: 10.2.20.1/24}\n"
+GUEST: Final = "  20: {address: 10.2.20.1/24}\n"
 GUEST_OVERRIDE: Final = (
-    "overrides:\n  vlans:\n    guest:\n      address: 10.2.20.1/25\n"
+    "overrides:\n  vlans:\n    20:\n      address: 10.2.20.1/25\n"
     "      advertise: true\n"
     "      dhcp: {mode: server, lease: 4h}\n"
 )
@@ -45,15 +48,51 @@ def spoke_2_vlan(fake: FakeVco, state: Path, vlan_id: int) -> Row:
     return next(row for row in rows if row["vlanId"] == vlan_id)
 
 
+def _spoke_settings(fake: FakeVco, state: Path) -> Iterator[Row]:
+    yield device_settings_row(fake, ids_of(state)[SPOKE])["data"]
+    for edge in (SPOKE_1, SPOKE_2):
+        yield edge_device_settings(fake, state, edge)
+
+
+def in_the_vco(fake: FakeVco, state: Path, change: Callable[[list[Row]], None]) -> None:
+    for data in _spoke_settings(fake, state):
+        change(data["lan"]["networks"])
+
+
+def add_beside_voice(
+    vlan_id: int, name: str, *, segment_id: int = 0
+) -> Callable[[list[Row]], None]:
+    own = {"vlanId": vlan_id, "name": name, "segmentId": segment_id}
+
+    def add(networks: list[Row]) -> None:
+        voice = deepcopy(row_named(networks, "voice"))
+        networks.append(voice | own | {"cidrIp": "172.16.77.1"})
+
+    return add
+
+
+def add_branch_segment(fake: FakeVco, state: Path) -> None:
+    for data in _spoke_settings(fake, state):
+        named = data["segments"][0]["segment"]
+        branch = named | {"segmentId": 1, "name": "Branch", "type": "REGULAR"}
+        data["segments"].append({"segment": branch})
+
+
 def stated(folder: Path, *, remove: str = "", add: str = "") -> Documents:
     if remove:
         edit(folder, SPOKE_2_FILE, remove, "")
-    with (folder / SPOKE_2_FILE).open("a") as file:
-        _ = file.write(add)
+    append(folder, add)
     return load(folder)
 
 
-def ui_add_edge_only(fake: FakeVco, state: Path) -> None:
+def append(folder: Path, text: str) -> None:
+    with (folder / SPOKE_2_FILE).open("a") as file:
+        _ = file.write(text)
+
+
+def ui_add_edge_only(
+    fake: FakeVco, state: Path, *, name: str = "edgeonly", vlan_id: int = 50
+) -> None:
     last = json.loads(_UI_ROWS.read_text().splitlines()[-1])
     row = next(row for row in last["edge"] if row["name"] == "edgeonly")
-    spoke_2_networks(fake, state).append(row)
+    spoke_2_networks(fake, state).append(row | {"name": name, "vlanId": vlan_id})

@@ -96,7 +96,7 @@ def test_new_profile_drops_vlan_1_and_moves_its_ports_in_one_write(
     assert {step.phase for step in result.steps} == {"build"}
     settings = result.steps[3]
     assert isinstance(settings, Write)
-    corporate = [c for c in settings.changes if c.path[:2] == ("vlans", "Corporate")]
+    corporate = [c for c in settings.changes if c.path[:2] == ("vlans", "1")]
     assert corporate
     assert all(c.desired is ABSENT for c in corporate)
     ports = {c.path[3] for c in settings.changes if c.path[:1] == ("models",)}
@@ -130,7 +130,7 @@ def test_adding_and_removing_a_vlan_together(before: Documents, root: Path) -> N
     for step in result.steps[1:]:
         assert isinstance(step, Write)
         assert step.changes
-        assert all(c.path[:2] == ("vlans", "lab") for c in step.changes)
+        assert all(c.path[:2] == ("vlans", "40") for c in step.changes)
 
 
 def test_adding_a_vlan_skips_an_edge_whose_vlans_are_held(
@@ -141,7 +141,7 @@ def test_adding_a_vlan_skips_an_edge_whose_vlans_are_held(
     assert rendered(result.steps) == [PROFILE_WRITE, EDGE_WRITES[0]]
     assert [(h.resource, h.change.path, h.change.reason) for h in result.held] == [
         (SPOKE_2, ("vlans", name, leaf), "r")
-        for name in ("corp", "guest", "lab")
+        for name in ("10", "20", "40")
         for leaf in ("address", "fixed")
     ]
 
@@ -154,7 +154,7 @@ def test_vlan_id_change_skips_an_edge_whose_vlans_are_held(
     assert rendered(result.steps) == [PROFILE_WRITE, EDGE_WRITES[0]]
     assert [(h.resource, h.change.path, h.change.reason) for h in result.held] == [
         (SPOKE_2, ("vlans", name, leaf), "r")
-        for name in ("corp", "guest")
+        for name in ("11", "20")
         for leaf in ("address", "fixed")
     ]
 
@@ -165,7 +165,16 @@ def test_vlan_id_change_on_a_trunk_rewrites_the_edges(
     change_corp_vlan_id(root)
     result = scheduled(load(root), observed(before))
     assert rendered(result.steps) == [PROFILE_WRITE, *EDGE_WRITES]
-    assert [w.changes for w in result.steps[1:] if isinstance(w, Write)] == [(), ()]
+    for n, step in enumerate(result.steps[1:], 1):
+        assert isinstance(step, Write)
+        assert {c.path: c.desired for c in step.changes} == {
+            ("vlans", "11", "address"): f"10.{n}.10.1/24",
+            ("vlans", "11", "fixed"): [],
+        }
+        assert step.resent == {
+            ("vlans", "20", "address"): f"10.{n}.20.1/24",
+            ("vlans", "20", "fixed"): [],
+        }
 
 
 def test_moving_an_edge_to_another_profile(root: Path) -> None:
@@ -183,10 +192,10 @@ def test_moving_an_edge_to_another_profile(root: Path) -> None:
         (),
         "build",
         resent={
-            ("vlans", "corp", "address"): "10.1.10.1/24",
-            ("vlans", "corp", "fixed"): [],
-            ("vlans", "guest", "address"): "10.1.20.1/24",
-            ("vlans", "guest", "fixed"): [],
+            ("vlans", "10", "address"): "10.1.10.1/24",
+            ("vlans", "10", "fixed"): [],
+            ("vlans", "20", "address"): "10.1.20.1/24",
+            ("vlans", "20", "fixed"): [],
         },
     )
 
@@ -199,7 +208,7 @@ def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused(root: Path) ->
     remove_guest_addresses(root, SPOKE_EDGE_FILES[0])
     assert refusal_text(load(root), observed(before)) == (
         "step 1 (assign Edge ut1-spoke-1 to ut1-spoke-b): Edge ut1-spoke-1 vlans"
-        " names guest, which Profile ut1-spoke-b vlans lacks after this step"
+        " names 20, which Profile ut1-spoke-b vlans lacks after this step"
     )
 
 

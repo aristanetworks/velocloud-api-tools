@@ -53,10 +53,10 @@ def edge_at(stage: str, name: str) -> Edge:
 def documents_with_corp_prefix(length: int) -> Documents:
     base = load_documents(HUB_AND_SPOKES)
     spoke = profile_at("10-vlans", "ut1-spoke")
-    corp = spoke.vlans["corp"]
+    corp = spoke.vlans[10]
     vlans = {
         **spoke.vlans,
-        "corp": corp.model_copy(
+        10: corp.model_copy(
             update={
                 "addressing": corp.addressing.model_copy(
                     update={"prefix_length": length}
@@ -82,8 +82,10 @@ def messages(problems: object) -> list[str]:
 @pytest.mark.parametrize("length", [8, 15, 31, 32])
 def test_a_vlan_prefix_outside_the_checked_range_is_refused(length: int) -> None:
     found = list(unsupported(documents_with_corp_prefix(length)))
-    assert messages(found) == [f"VLAN corp: a /{length} prefix is not supported yet"]
-    assert found[0].location == "vlans.corp.addressing.prefix_length"
+    assert messages(found) == [
+        f"VLAN 10 (corp): a /{length} prefix is not supported yet"
+    ]
+    assert found[0].location == "vlans.10.addressing.prefix_length"
 
 
 @pytest.mark.parametrize("length", [16, 24, 30])
@@ -94,13 +96,13 @@ def test_a_vlan_prefix_in_the_checked_range_passes(length: int) -> None:
 def test_a_shared_vlan_prefix_outside_the_checked_range_is_refused() -> None:
     docs = documents_with_corp_prefix(24)
     spoke = docs.profiles["ut1-spoke"]
-    shared = spoke.vlans["voice"]
+    shared = spoke.vlans[30]
     assert shared.addressing.mode == "shared"
     address = IPv4Interface(f"{shared.addressing.address.ip}/31")
     moved = shared.model_copy(
         update={"addressing": shared.addressing.model_copy(update={"address": address})}
     )
-    changed = spoke.model_copy(update={"vlans": {**spoke.vlans, "voice": moved}})
+    changed = spoke.model_copy(update={"vlans": {**spoke.vlans, 30: moved}})
     only = Documents(
         target=docs.target,
         address_groups={},
@@ -110,13 +112,13 @@ def test_a_shared_vlan_prefix_outside_the_checked_range_is_refused() -> None:
         files={},
     )
     assert messages(list(unsupported(only))) == [
-        "VLAN voice: a /31 prefix is not supported yet"
+        "VLAN 30 (voice): a /31 prefix is not supported yet"
     ]
 
 
 def test_validate_reports_an_unsupported_prefix() -> None:
     problems = validate(documents_with_corp_prefix(31))
-    assert "VLAN corp: a /31 prefix is not supported yet" in messages(problems)
+    assert "VLAN 10 (corp): a /31 prefix is not supported yet" in messages(problems)
 
 
 def test_the_lab_documents_refuse_nothing() -> None:
@@ -344,36 +346,36 @@ def spoke_2_with(**update: object) -> Documents:
 
 
 CAMS: Final = LocalVlan(
-    vlan_id=40, address=IPv4Interface("10.2.40.1/26"), advertise=True
+    name="cams", address=IPv4Interface("10.2.40.1/26"), advertise=True
 )
 
 
 def test_an_edge_vlan_address_outside_the_checked_range_is_refused() -> None:
     narrow = CAMS.model_copy(update={"address": IPv4Interface("10.2.40.1/31")})
-    docs = spoke_2_with(local_vlans={"cams": narrow})
+    docs = spoke_2_with(local_vlans={40: narrow})
     assert messages(list(unsupported(docs))) == [
-        "VLAN cams: a /31 prefix is not supported yet"
+        "VLAN 40 (cams): a /31 prefix is not supported yet"
     ]
 
 
 @pytest.mark.parametrize("model", ["edge6X0", "edge510"])
 def test_overriding_a_shared_vlan_is_refused(model: str) -> None:
     voice = VlanOverride(address=IPv4Interface("172.16.30.1/24"), advertise=True)
-    docs = spoke_2_with(model=model, overrides=EdgeOverrides(vlans={"voice": voice}))
-    shared = "VLAN voice is shared on profile ut1-spoke; overriding a shared VLAN"
+    docs = spoke_2_with(model=model, overrides=EdgeOverrides(vlans={30: voice}))
+    shared = "VLAN 30 (voice) is shared on profile ut1-spoke; overriding a shared VLAN"
     assert messages(list(unsupported(docs))) == [f"{shared} is not supported yet"]
 
 
 GUEST_TAKEN: Final = EdgeOverrides(
-    vlans={"guest": VlanOverride(address=IPv4Interface("10.2.20.1/24"), advertise=True)}
+    vlans={20: VlanOverride(address=IPv4Interface("10.2.20.1/24"), advertise=True)}
 )
 
 
 @pytest.mark.parametrize(
     ("update", "refused"),
     [
-        ({"overrides": GUEST_TAKEN}, "while overriding guest"),
-        ({"local_vlans": {"cams": CAMS}}, "with local VLANs cams"),
+        ({"overrides": GUEST_TAKEN}, "while overriding VLAN 20"),
+        ({"local_vlans": {40: CAMS}}, "with local VLANs 40 (cams)"),
     ],
 )
 def test_moving_an_edge_with_overrides_or_local_vlans_is_refused(
@@ -387,10 +389,10 @@ def test_moving_an_edge_with_overrides_or_local_vlans_is_refused(
 
 def test_moving_an_edge_whose_vco_has_a_local_vlan_the_file_drops_is_refused() -> None:
     desired = edge_at("17-spoke-edges", "ut1-spoke-2")
-    observed = desired.model_copy(update={"local_vlans": {"cams": CAMS}})
+    observed = desired.model_copy(update={"local_vlans": {40: CAMS}})
     moved = desired.model_copy(update={"profile": "ut1-hub"})
     [problem] = messages(list(unsupported_changes(moved, observed, held=())))
-    assert "turning off the overrides of cams" in problem
+    assert "turning off the overrides of VLAN 40" in problem
 
 
 @pytest.mark.parametrize("field", ["overrides", "local_vlans"])
@@ -407,7 +409,7 @@ def test_moving_an_edge_whose_vco_overrides_cannot_be_read_at_all_is_refused(
 @pytest.mark.parametrize(
     ("port", "override", "mode"),
     [
-        ("GE3", Trunk(mode="trunk", vlans=("corp",)), "trunk"),
+        ("GE3", Trunk(mode="trunk", vlans=(10,)), "trunk"),
         ("GE3", Disabled(mode="disabled"), "disabled"),
         ("GE1", GE4_DHCP, "wan"),
     ],
@@ -427,7 +429,7 @@ def test_overriding_a_port_across_switched_and_routed_is_refused(
 
 @pytest.mark.parametrize(
     "override",
-    [Trunk(mode="trunk", vlans=("corp", "guest")), Disabled(mode="disabled")],
+    [Trunk(mode="trunk", vlans=(10, 20)), Disabled(mode="disabled")],
 )
 def test_overriding_a_switched_port_as_switched_is_supported(
     override: PortOverride,
@@ -438,7 +440,7 @@ def test_overriding_a_switched_port_as_switched_is_supported(
 
 def test_the_vlans_that_stop_a_move_sort_digits_as_numbers() -> None:
     edge = edge_at("17-spoke-edges", "ut1-spoke-2")
-    with_vlans = edge.model_copy(update={"local_vlans": {"10": CAMS, "2": CAMS}})
+    with_vlans = edge.model_copy(update={"local_vlans": {10: CAMS, 2: CAMS}})
     moved = edge.model_copy(update={"profile": "ut1-hub"})
     [problem] = messages(list(unsupported_changes(moved, with_vlans, held=())))
-    assert "turning off the overrides of 2, 10 is" in problem
+    assert "turning off the overrides of VLAN 2, VLAN 10 is" in problem

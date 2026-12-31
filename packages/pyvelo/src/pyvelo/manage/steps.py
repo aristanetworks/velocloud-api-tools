@@ -32,6 +32,7 @@ from pyvelo.manage.life import NOT_YET_RECORDED
 from pyvelo.manage.location import Location
 from pyvelo.manage.model import Resource, ResourceKey
 from pyvelo.manage.model.common import NAME
+from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.operations import Operation, Refused, phase_of
 from pyvelo.manage.operations.record import Phase
 from pyvelo.manage.operations.rename import RENAMES
@@ -128,16 +129,17 @@ class HoldCause(StrEnum):
 
 
 class WaitedVlan(NamedTuple):
-    """A profile VLAN that still has its name and VLAN ID, as a change of it is held."""
+    """A profile VLAN that the VCO still has as it was, as a change of it is held."""
 
-    name: str
     vlan_id: int
-    change: Literal["removal", "new VLAN ID"]
+    name: str
+    segment: str
+    change: Literal["removal", "new name"]
 
     @override
     def __str__(self) -> str:
-        """The VLAN with its VLAN ID."""
-        return f"{self.name} (VLAN ID {self.vlan_id})"
+        """The VLAN as text names it."""
+        return vlan_label(self.vlan_id, self.name)
 
 
 class KeptWith(NamedTuple):

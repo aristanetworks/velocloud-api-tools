@@ -50,7 +50,7 @@ def test_write_problems_names_the_differing_paths() -> None:
     assert isinstance(seen.value, Profile)
     value = with_guest_lease(seen.value, 12)
     assert write_problems(seen, value, "deviceSettings", preserved=()) == (
-        "vlans.guest.dhcp",
+        "vlans.20.dhcp",
     )
     assert write_problems(seen, value, "QOS", preserved=()) == ()
 

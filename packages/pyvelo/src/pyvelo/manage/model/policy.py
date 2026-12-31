@@ -18,6 +18,7 @@ from pydantic import AfterValidator, Field, model_validator
 
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
+    VLAN_IDS,
     EdgeName,
     FieldProblem,
     Name,
@@ -103,7 +104,7 @@ class Steering(UserModel):
     """The links to steer to, by group; every mode but auto needs this or port."""
     port: str | None = None
     """The link to steer to, by the profile's port name, such as GE3."""
-    subinterface: Annotated[int, Field(ge=1, le=4094)] | None = None
+    subinterface: Annotated[int, Field(ge=VLAN_IDS[0], le=VLAN_IDS[-1])] | None = None
     """With a port, for direct traffic: its subinterface to steer to, by ID."""
     loss_pct: _Percent | None = None
     """With error correction: the packet loss, in percent, that turns it on."""

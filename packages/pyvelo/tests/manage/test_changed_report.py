@@ -222,9 +222,7 @@ async def test_a_setting_removed_by_another_objects_write_is_printed(
     assert report.ok
     found = changed(report)
     assert found.index("Profile ut1-spoke") < found.index(f"Edge {SPOKE_1.name}")
-    assert any(
-        "vlans.guest" in line for line in found[found.index("Edge ut1-spoke-1") :]
-    )
+    assert any("vlans.20" in line for line in found[found.index("Edge ut1-spoke-1") :])
 
 
 @pytest.mark.parametrize(

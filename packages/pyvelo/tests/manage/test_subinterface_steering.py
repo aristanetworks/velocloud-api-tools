@@ -125,7 +125,7 @@ async def test_a_new_profile_steering_to_a_subinterface_is_refused(
 @pytest.mark.parametrize(
     "port",
     [
-        "      GE3: {mode: access, vlan: corp}\n",
+        "      GE3: {mode: access, vlan: 10}\n",
         "      GE3: {mode: disabled}\n",
     ],
     ids=["switched", "disabled"],
@@ -322,7 +322,7 @@ async def test_a_port_with_subinterfaces_is_not_made_switched(tmp_path: Path) ->
     fake, state = await u1_applied(tmp_path)
     give(fake, subinterface(100, disabled=True), subinterface(200))
     files = copy_hub_and_spokes(tmp_path)
-    edit(files, SPOKE_FILE, GE3, "      GE3: {mode: access, vlan: corp}\n")
+    edit(files, SPOKE_FILE, GE3, "      GE3: {mode: access, vlan: 10}\n")
     since = len(fake.calls)
     report = await run(fake, load(files), state)
     assert report.refused is not None
@@ -334,7 +334,7 @@ async def test_a_port_with_subinterfaces_is_not_made_switched(tmp_path: Path) ->
 
 
 OFF_GE4: Final = GE3.replace("GE3", "GE4"), DISABLED.replace("GE3", "GE4")
-ACCESS: Final = "      GE3: {mode: access, vlan: corp}\n"
+ACCESS: Final = "      GE3: {mode: access, vlan: 10}\n"
 
 
 async def test_a_port_made_routed_in_the_vco_does_not_stop_other_changes(
@@ -487,7 +487,7 @@ async def test_a_port_change_that_deletes_no_edge_subinterface_is_written(
 
 
 GE1_OFF: Final = (
-    "      GE1: {mode: access, vlan: corp}\n",
+    "      GE1: {mode: access, vlan: 10}\n",
     "      GE1: {mode: disabled}\n",
 )
 

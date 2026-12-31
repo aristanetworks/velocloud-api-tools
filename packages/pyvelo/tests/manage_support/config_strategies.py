@@ -1,6 +1,6 @@
 import functools
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -11,7 +11,13 @@ from hypothesis import assume
 from hypothesis import strategies as st
 from pyvelo.manage.bindings.rules_get import Traffic
 from pyvelo.manage.model import AddressGroup, Edge, Profile, ServiceGroup, Target
-from pyvelo.manage.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, lan_ports
+from pyvelo.manage.model.common import (
+    GLOBAL_SEGMENT,
+    IpProtocol,
+    PortRange,
+    UntaggedVlan,
+    lan_ports,
+)
 from pyvelo.manage.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
 from pyvelo.manage.model.edge import Bgp, EdgeSegment, FilterRule, Neighbor
 from pyvelo.manage.model.edge_overrides import (
@@ -77,7 +83,7 @@ from pyvelo.wire.dhcp_options import (
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 from pyvelo.wire.routed_rows import WanOverlay
 
-VLAN_NAMES = ("a.b", "x y", "Voice & Data: [1]")
+VLAN_NAMES = ("a.b", "x y", "Voice & Data: [1]", "100")
 RULE_NAMES = ("r1", "r.2", " #r 3 ", "r/4 (é): '&'")
 GROUP_NAMES = ("g1", "g.2", "g 3")
 SERVICE_GROUP_NAMES = ("s1", "s.2")
@@ -513,21 +519,29 @@ def _vlan_ids(count: int) -> st.SearchStrategy[list[int]]:
     return st.lists(VLAN_IDS, min_size=count, max_size=count, unique=True)
 
 
+def _vlan_names(
+    ids: Collection[int], taken: Mapping[int, Vlan]
+) -> st.SearchStrategy[list[str]]:
+    digits = map(str, (*ids, *taken))
+    used = {vlan.name for vlan in taken.values()}
+    free = [n for n in dict.fromkeys((*VLAN_NAMES, *digits)) if n not in used]
+    return st.lists(
+        st.sampled_from(free), min_size=len(ids), max_size=len(ids), unique=True
+    )
+
+
 @st.composite
 def vlans(
-    draw: st.DrawFn,
-    *,
-    vlan_names: Sequence[str] = VLAN_NAMES,
-    segments: Sequence[str] = (GLOBAL_SEGMENT,),
-) -> dict[str, Vlan]:
-    names = draw(_subsets(tuple(vlan_names), max_size=3))
-    ids = draw(_vlan_ids(len(names)))
+    draw: st.DrawFn, *, segments: Sequence[str] = (GLOBAL_SEGMENT,)
+) -> dict[int, Vlan]:
+    ids = draw(st.integers(0, 3).flatmap(_vlan_ids))
+    names = draw(_vlan_names(ids, {}))
     segment = _one_of(tuple(segments))
-    found: dict[str, Vlan] = {}
+    found: dict[int, Vlan] = {}
     for name, vlan_id in zip(names, ids, strict=True):
         shared = draw(BOOLEANS)
-        found[name] = Vlan(
-            vlan_id=vlan_id,
+        found[vlan_id] = Vlan(
+            name=name,
             segment=draw(segment),
             addressing=Shared(mode="shared", address=draw(VLAN_ADDRESSES))
             if shared
@@ -563,7 +577,7 @@ def _routed_wan(draw: st.DrawFn, overlays: tuple[WanOverlay, ...]) -> RoutedWan:
 @functools.cache
 def _port_settings(
     options: tuple[str, ...],
-    vlans: tuple[str, ...],
+    vlan_ids: tuple[int, ...],
     segments: tuple[str, ...],
     kind: str | None,
     overlays: tuple[WanOverlay, ...],
@@ -573,18 +587,18 @@ def _port_settings(
         choices.append(_routed_lan(_one_of(segments)))
     if "ROUTED" in options and kind in {None, "routed_wan"}:
         choices.append(_routed_wan(overlays))
-    if "SWITCHED" in options and vlans and kind in {None, "switched"}:
+    if "SWITCHED" in options and vlan_ids and kind in {None, "switched"}:
         choices.append(
-            st.builds(Access, mode=st.just("access"), vlan=st.sampled_from(vlans))
+            st.builds(Access, mode=st.just("access"), vlan=st.sampled_from(vlan_ids))
         )
-        choices.append(_trunk(vlans))
+        choices.append(_trunk(vlan_ids))
     return st.one_of(choices)
 
 
 @st.composite
-def _trunk(draw: st.DrawFn, vlans: tuple[str, ...]) -> Trunk:
-    carried = draw(_subsets(vlans, min_size=1))
-    untagged = draw(_one_of(("drop", *carried)))
+def _trunk(draw: st.DrawFn, vlan_ids: tuple[int, ...]) -> Trunk:
+    carried = draw(st.lists(st.sampled_from(vlan_ids), min_size=1, unique=True))
+    untagged: UntaggedVlan = draw(st.sampled_from(("drop", *carried)))
     return Trunk(mode="trunk", vlans=tuple(carried), untagged=untagged)
 
 
@@ -601,7 +615,7 @@ def _kind(port: Any) -> str:
 @st.composite
 def models(  # noqa: PLR0913 (keyword-only knobs of one strategy)
     draw: st.DrawFn,
-    vlan_names: Sequence[str],
+    vlan_ids: Sequence[int],
     *,
     families: Sequence[str] | None = None,
     segments: Sequence[str] = (GLOBAL_SEGMENT,),
@@ -615,7 +629,7 @@ def models(  # noqa: PLR0913 (keyword-only knobs of one strategy)
         chosen = ["edge6X0", *extra]
     else:
         chosen = draw(_subsets(tuple(families), min_size=1))
-    names, segment_names = tuple(vlan_names), tuple(segments)
+    ids, segment_names = tuple(vlan_ids), tuple(segments)
 
     def kind(family: str, port: str) -> str | None:
         if current is None or family == "edge6X0":
@@ -628,7 +642,7 @@ def models(  # noqa: PLR0913 (keyword-only knobs of one strategy)
                 port: draw(
                     _port_settings(
                         p.mode_options,
-                        names,
+                        ids,
                         segment_names,
                         kind(family, port),
                         overlays,
@@ -780,7 +794,7 @@ MAYBE_BGP: Final = st.none() | bgp()
 EDGE_NAME: Final = _one_of(EDGE_NAMES)
 
 
-def _apart(own: Mapping[str, EdgeVlan], shared: Sequence[IPv4Network]) -> bool:
+def _apart(own: Mapping[int, EdgeVlan], shared: Sequence[IPv4Network]) -> bool:
     networks = [vlan.address.network for vlan in own.values()]
     pairs = (*itertools.combinations(networks, 2), *itertools.product(networks, shared))
     return not any(one.overlaps(two) for one, two in pairs)
@@ -906,22 +920,15 @@ def local_vlans(
     draw: st.DrawFn,
     segments: Sequence[str],
     *,
-    taken_names: Sequence[str],
-    taken_ids: Sequence[int],
-) -> dict[str, LocalVlan]:
-    free = tuple(n for n in VLAN_NAMES if n not in taken_names)
-    names = draw(_subsets(free, max_size=2))
+    taken: Mapping[int, Vlan],
+) -> dict[int, LocalVlan]:
     ids = draw(
-        st.lists(
-            VLAN_IDS.filter(lambda i: i not in taken_ids),
-            min_size=len(names),
-            max_size=len(names),
-            unique=True,
-        )
+        st.lists(VLAN_IDS.filter(lambda i: i not in taken), max_size=2, unique=True)
     )
+    names = draw(_vlan_names(ids, taken))
     return {
-        name: LocalVlan.model_validate(
-            {**dict(draw(vlan_override(segments))), "vlan_id": vlan_id}
+        vlan_id: LocalVlan.model_validate(
+            {**dict(draw(vlan_override(segments))), "name": name}
         )
         for name, vlan_id in zip(names, ids, strict=True)
     }

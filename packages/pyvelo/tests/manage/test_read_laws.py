@@ -149,10 +149,10 @@ EXPECTED: Final[Mapping[Entry, Json | Mark | Absent]] = {
     (SPOKE, segment("firewall")): ["block-x", "AllowAny"],
     (SPOKE, segment("firewall", "AllowAny")): ALLOW_ANY,
     **policy_entries(SPOKE, "critical-app"),
-    (SPOKE_2, ("vlans", "guest", "address")): ABSENT,
-    (SPOKE_2, ("vlans", "guest", "fixed")): ABSENT,
+    (SPOKE_2, ("vlans", "20", "address")): ABSENT,
+    (SPOKE_2, ("vlans", "20", "fixed")): ABSENT,
     **{
-        (SPOKE_2, ("overrides", "vlans", "guest", field)): value
+        (SPOKE_2, ("overrides", "vlans", "20", field)): value
         for field, value in SPOKE_2_GUEST.items()
     },
     **{

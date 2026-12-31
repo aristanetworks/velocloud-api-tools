@@ -59,7 +59,7 @@ def _profile_rename(name: str, to: str) -> UiEdit:
     return lambda fake, state: ui_rename_profile(fake.store, ids_of(state)[key], to)
 
 
-ADDRESS: Final = ("edge", "ut1-spoke-1", "vlans.corp.address")
+ADDRESS: Final = ("edge", "ut1-spoke-1", "vlans.10.address")
 DRIFT_COMMANDS: Final[Mapping[str, tuple[str, ...]]] = {
     "drift-0": ("drift",),
     "drift-1": ("drift",),

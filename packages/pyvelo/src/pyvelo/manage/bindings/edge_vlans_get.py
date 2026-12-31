@@ -14,7 +14,7 @@ from pyvelo.manage.bindings.vlan_override_rows import (
 )
 from pyvelo.manage.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
 from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
-from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
+from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan, numbered_vlan
 from pyvelo.manage.snapshot import EdgeWire
 
 
@@ -35,10 +35,10 @@ def _differs(
     raw: dict[str, Json],
     made: dict[str, Json],
     segments: Mapping[int, str],
-    vlan: tuple[str, Vlan],
+    expected: tuple[int, Vlan],
 ) -> Unrepresentable | None:
     own: tuple[str, ...] = ()
-    if isinstance(vlan[1].addressing, PerEdge):
+    if isinstance(expected[1].addressing, PerEdge):
         own = OWN_KEYS if raw.get("cidrIp") is not None else ("cidrIp", "cidrPrefix")
     # A profile write leaves the edge's bindEdgeAddress; the VCO goes by the profile's.
     row = _with(raw, made, *own, "bindEdgeAddress", "interfaces", "override", "fixedIp")
@@ -47,7 +47,7 @@ def _differs(
         # Without the profile's block, only override false inherits from the profile.
         if is_dict(inner) and (is_dict(made_inner) or inner.get("override") is False):
             row[key] = _with(inner, as_object(made_inner), "override")
-    if read_vlan(row, segments) == vlan:
+    if read_vlan(row, segments) == expected:
         return None
     return Unrepresentable(f"{label}: the row differs from the profile's")
 
@@ -95,9 +95,8 @@ def _own(
 
 
 class ProfileVlan(NamedTuple):
-    """A profile VLAN as an edge's rows refer to it: name, VLAN and stored row."""
+    """A profile VLAN as an edge's rows refer to it, and its stored row."""
 
-    name: str
     vlan: Vlan
     made: dict[str, Json]
 
@@ -108,11 +107,6 @@ class ProfileVlans(NamedTuple):
     by_id: Mapping[int, ProfileVlan]
     segments: Mapping[int, str]
 
-    def of(self, row: Mapping[str, Json]) -> ProfileVlan | None:
-        """The profile VLAN edge row *row* is for, matched by VLAN ID, if any."""
-        vlan_id = vlan_id_of(row)
-        return None if vlan_id is None else self.by_id.get(vlan_id)
-
 
 def profile_vlans(wire: EdgeWire, names: Names) -> Read[ProfileVlans] | None:
     """The VLANs of the edge's profile; None for an edge with no profile."""
@@ -121,36 +115,36 @@ def profile_vlans(wire: EdgeWire, names: Names) -> Read[ProfileVlans] | None:
     vlans = VLANS.get(wire.profile, names)
     if isinstance(vlans, Unrepresentable):
         return Unrepresentable(f"the profile's VLANs cannot be read: {vlans.reason}")
-    made = {row.get("vlanId"): row for row in networks(wire.profile)}
+    made = {vlan_id_of(row): row for row in networks(wire.profile)}
     by_id = {
-        vlan.vlan_id: ProfileVlan(name, vlan, made[vlan.vlan_id])
-        for name, vlan in vlans.items()
+        vlan_id: ProfileVlan(vlan, made[vlan_id]) for vlan_id, vlan in vlans.items()
     }
     return ProfileVlans(by_id, segment_ids(wire.profile))
 
 
 def _edge_vlan(
     raw: dict[str, Json], found: ProfileVlans
-) -> Read[tuple[str, EdgeVlan | None]]:
+) -> Read[tuple[int, EdgeVlan | None]]:
     label = f"VLAN {raw.get('vlanId')}"
     row = typed(label, raw, _EdgeNetwork)
     if isinstance(row, Unrepresentable):
         return row
-    if row["vlanId"] not in found.by_id:
+    vlan_id = row["vlanId"]
+    if vlan_id not in found.by_id:
         return Unrepresentable(f"{label}: the profile has no such VLAN")
-    name, vlan, made = found.by_id[row["vlanId"]]
-    label = f"{label} {name!r}"
+    vlan, made = found.by_id[vlan_id]
+    label = f"{label} {vlan.name!r}"
     if problem := overrides(label, row.get("override", False)) or _differs(
-        label, raw, made, found.segments, (name, vlan)
+        label, raw, made, found.segments, (vlan_id, vlan)
     ):
         return problem
     own = _own(label, raw, row, vlan, made)
-    return own if isinstance(own, Unrepresentable) else (name, own)
+    return own if isinstance(own, Unrepresentable) else (vlan_id, own)
 
 
 def edge_vlans(
     wire: EdgeWire, profile: Read[ProfileVlans] | None
-) -> Read[dict[str, EdgeVlan]]:
+) -> Read[dict[int, EdgeVlan]]:
     """The edge's own values on its profile's VLANs; one bad row holds them all.
 
     Rows with `override` true are the edge's overrides and local VLANs.
@@ -160,24 +154,26 @@ def edge_vlans(
         return Unrepresentable("the edge has VLAN rows but no profile") if rows else {}
     if isinstance(profile, Unrepresentable):
         return profile
-    seen: set[str] = set()
-    addressed: dict[str, EdgeVlan] = {}
+    seen: set[int] = set()
+    addressed: dict[int, EdgeVlan] = {}
     for raw in rows:
         if raw.get("override") is True:
-            if (taken := profile.of(raw)) is not None:
-                seen.add(taken.name)
+            if (taken := vlan_id_of(raw)) is not None:
+                seen.add(taken)
             continue
         read = _edge_vlan(raw, profile)
         if isinstance(read, Unrepresentable):
             return read
-        name, own = read
-        if name in seen:
-            return Unrepresentable(f"VLAN {raw['vlanId']} {name!r}: listed twice")
-        seen.add(name)
+        vlan_id, own = read
+        if vlan_id in seen:
+            name = profile.by_id[vlan_id].vlan.name
+            return Unrepresentable(f"VLAN {vlan_id} {name!r}: listed twice")
+        seen.add(vlan_id)
         if own is not None:
-            addressed[name] = own
-    if missing := sorted({v.name for v in profile.by_id.values()} - seen):
-        return Unrepresentable(_not_carried(missing))
+            addressed[vlan_id] = own
+    if missing := sorted(profile.by_id.keys() - seen):
+        names = [numbered_vlan(n, profile.by_id[n].vlan.name) for n in missing]
+        return Unrepresentable(_not_carried(names))
     return addressed
 
 

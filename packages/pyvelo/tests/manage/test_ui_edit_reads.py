@@ -69,7 +69,7 @@ def test_a_ui_vlan_address_edit_reads_as_that_address_alone() -> None:
         Action.DRIFT,
         (
             FieldChange(
-                ("vlans", "corp", "address"),
+                ("vlans", "10", "address"),
                 FieldOutcome.DRIFT,
                 "10.121.10.1/24",
                 "10.121.10.1/24",

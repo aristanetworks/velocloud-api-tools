@@ -195,19 +195,19 @@ async def test_changes_that_may_not_be_the_cause_are_not_said_to_be_rolled_back(
     edit(
         made.folder,
         SPOKE_FILE,
-        "GE1: {mode: access, vlan: corp}",
-        "GE1: {mode: access, vlan: voice}",
+        "GE1: {mode: access, vlan: 10}",
+        "GE1: {mode: access, vlan: 30}",
     )
     text = await refused(made)
     assert "models.edge6X0.interfaces.GE1.vlan: the run would leave" in text
     assert "one or more of these changes made in the VCO may be the cause: " in text
-    assert "vlans.corp.dhcp" in text
-    assert "vlans.voice" in text
+    assert "vlans.10.dhcp" in text
+    assert "vlans.30" in text
     assert "roll" not in text
 
 
 @pytest.mark.parametrize("read", [True, False], ids=["all read", "one field unread"])
-async def test_a_vlan_id_used_twice_names_the_changed_vlans_as_possible_causes(
+async def test_a_vlan_name_used_twice_names_the_changed_vlans_as_possible_causes(
     tmp_path: Path, *, read: bool
 ) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -218,15 +218,13 @@ async def test_a_vlan_id_used_twice_names_the_changed_vlans_as_possible_causes(
     settings = device_settings_row(fake, ids_of(state)[SPOKE])
     networks = settings["data"]["lan"]["networks"]
     row_named(networks, "corp")["dhcp"]["leaseTimeSeconds"] = 3600
-    row_named(networks, "voice")["vlanId"] = 40
-    ports = spoke_profile_family(fake, state)["lan"]["interfaces"]
-    row_named(ports, "GE2")["vlanIds"] = [10, 20, 40]
+    row_named(networks, "voice")["name"] = "lab"
     add_lab_vlan(made.folder)
     text = await refused(made)
-    assert "Profile ut1-spoke vlans: the run would leave" in text
-    assert "VLAN ID 40 is used by" in text
-    assert "may be the cause: vlans.corp.dhcp" in text
-    assert "vlans.voice.vlan_id (files 30, VCO 40)" in text
+    assert "Profile ut1-spoke vlans.40.name: the run would leave" in text
+    assert "VLAN 30 and VLAN 40 are both named lab in Global Segment" in text
+    assert "may be the cause: vlans.10.dhcp" in text
+    assert "vlans.30.name (files voice, VCO lab)" in text
     assert "roll" not in text
 
 

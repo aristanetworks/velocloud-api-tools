@@ -42,7 +42,7 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import NAME
 from schedule_helpers import HUB_AND_SPOKES, SPOKE, SPOKE_1, load
 
-ADDRESS: Final = ("vlans", "corp", "address")
+ADDRESS: Final = ("vlans", "10", "address")
 EDGE_FILE: Final = "edges/ut1-spoke-1.yaml"
 MOVED: Final = ResourceKey("Profile", "spoke-elsewhere")
 
@@ -133,16 +133,16 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
     assert chain.unwritten("drift") == (
         5,
         (
-            f"{EDGE_FILE} vlans.corp.address (device settings): last applied and files"
+            f"{EDGE_FILE} vlans.10.address (device settings): last applied and files"
             " 10.1.10.1/24, VCO 10.1.10.5/24\n"
         ),
     )
     before = store_text(chain.folder)
     text = (chain.folder / EDGE_FILE).read_text()
-    named = ("edge", SPOKE_1.name, "vlans.corp.address")
+    named = ("edge", SPOKE_1.name, "vlans.10.address")
     assert chain.unwritten("adopt", *named) == (
         0,
-        f"adopted {EDGE_FILE}: vlans.corp.address\n",
+        f"adopted {EDGE_FILE}: vlans.10.address\n",
     )
     assert (chain.folder / EDGE_FILE).read_text() == text.replace(
         "10.1.10.1/24", "10.1.10.5/24"
@@ -161,10 +161,10 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
         0,
         (
             "update Edge ut1-spoke-1\n"
-            '  + vlans.corp.address = "10.1.10.5/24"\n'
+            '  + vlans.10.address = "10.1.10.5/24"\n'
             "build\n  1. write Edge ut1-spoke-1 device settings\n"
             "changed\n  Edge ut1-spoke-1\n"
-            "    ~ vlans.corp.address: 10.1.10.9/24 -> 10.1.10.5/24\n"
+            "    ~ vlans.10.address: 10.1.10.9/24 -> 10.1.10.5/24\n"
         ),
     )
     assert [(m, p["id"]) for m, p in sent] == [(UPDATE, settings["id"])]

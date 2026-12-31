@@ -27,6 +27,7 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import LAGS, PORTS_TAKEN_OVER, members_at
 from pyvelo.manage.model.profile import ROUTED_MODES, SWITCHED_MODES
+from pyvelo.manage.model.vlan import VLANS_FIELD, VlanName
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen, held_in, observed_flat
 from pyvelo.manage.schedule_cascade import kept_with_others
@@ -60,6 +61,18 @@ def ports_overridden(paths: Iterable[FieldPath]) -> dict[str, FieldPath]:
         for at in PORTS_TAKEN_OVER
         if (port := entry_of(path, at)) is not None
     }
+
+
+def vlan_names_at(vlans: FieldPath, leaves: Leaves) -> dict[int, VlanName]:
+    """The name and segment of each VLAN of the map at *vlans*, by VLAN ID."""
+    found: dict[int, VlanName] = {}
+    for path, name in leaves.items():
+        *at, field = path
+        if field == "name" and path[:-2] == vlans and isinstance(name, str):
+            segment = leaves.get((*at, "segment"))
+            if isinstance(segment, str):
+                found[int(at[-1])] = VlanName(name, segment)
+    return found
 
 
 class PortRow(NamedTuple):
@@ -129,22 +142,15 @@ class ProfileAfter:
         block = {} if self.wire is None else stored_models(self.wire).get(family)
         return is_access_row(named_row(rows_at(block, *SWITCHED), port))
 
-    def untagged(self, family: str, port: str) -> Json:
-        """The untagged VLAN that the run's settings give a trunk *port*, or None."""
-        return self._written(family, port).get("untagged")
+    def stored_vlans(self) -> dict[int, VlanName]:
+        """Each VLAN's name and segment by ID before the run, as far as it is read."""
+        return vlan_names_at(VLANS_FIELD, self.before)
 
-    def vlans(self) -> dict[str, int] | None:
-        """Each VLAN's ID by name after the run; None if it leaves them as stored."""
+    def vlans(self) -> dict[int, VlanName] | None:
+        """Each VLAN's name and segment by ID after the run; None if left as stored."""
         if self.device_settings_held:
             return None
-        found: dict[str, int] = {}
-        for path, value in self.after.items():
-            match path, value:
-                case ("vlans", name, "vlan_id"), int(vlan_id):
-                    found[name] = vlan_id
-                case _:
-                    pass
-        return found
+        return vlan_names_at(VLANS_FIELD, self.after)
 
     def _written_mode(self, family: str, port: str) -> Json:
         """The mode the run's settings give *port*, or None without the port."""

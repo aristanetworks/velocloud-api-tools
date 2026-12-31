@@ -10,18 +10,18 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 
 from pyvelo.manage import supported
-from pyvelo.manage.compare import Action, FieldOutcome, ResourceComparison
+from pyvelo.manage.compare import Action, FieldOutcome
 from pyvelo.manage.compliance import (
     Compliance,
     completing_steps,
     stateless_decisions,
 )
-from pyvelo.manage.defaults import with_defaults
-from pyvelo.manage.flatten import FieldPath, render_path
-from pyvelo.manage.life import Life
+from pyvelo.manage.flatten import FieldPath, entry_of, render_path
 from pyvelo.manage.load import Documents
-from pyvelo.manage.markers import references
-from pyvelo.manage.model import ResourceKey, Wanted
+from pyvelo.manage.markers import map_keys, references
+from pyvelo.manage.model import Edge, Resource, ResourceKey, Wanted
+from pyvelo.manage.model.edge_overrides import VLAN_MAPS
+from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.operations import needs
 from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.plan import (
@@ -31,15 +31,16 @@ from pyvelo.manage.plan import (
     refuses_whole,
     resource_order,
 )
-from pyvelo.manage.read import Seen, held_in, observed_flats
+from pyvelo.manage.read import Seen, held_in
 from pyvelo.manage.referrers import Foreign
-from pyvelo.manage.safety import ScheduleRefused, check_steps, schedule_inputs
+from pyvelo.manage.safety import ScheduleRefused, check_steps
 from pyvelo.manage.schedule_cascade import (
     Found,
     add_rewrites,
-    covered,
-    kept_with_others,
+    inputs_of,
+    less_covered,
     seen_value,
+    steps_alone,
 )
 from pyvelo.manage.snapshot import NOTHING_READ
 from pyvelo.manage.steps import (
@@ -48,7 +49,6 @@ from pyvelo.manage.steps import (
     ResourceSteps,
     Step,
     creation_steps,
-    steps_for,
 )
 from pyvelo.manage.write_order import in_valid_order
 from pyvelo.wire.fills import newest_fill
@@ -197,7 +197,25 @@ def _without_role_calls(steps: ResourceSteps) -> ResourceSteps:
     )
 
 
-def _plan_problems(plan: Plan) -> Iterator[str]:
+def _states_vlan(files: Documents, value: Resource, vlan_id: str) -> bool:
+    """Whether *value*, or the profile of an edge, has VLAN *vlan_id* in the files."""
+    profile = files.profiles.get(value.profile) if isinstance(value, Edge) else None
+    return any(vlan_id in map_keys(v, at) for v in (value, profile) for at in VLAN_MAPS)
+
+
+def _way_out(files: Documents, key: ResourceKey, path: FieldPath) -> str:
+    """How to settle a conflict in a VLAN that the files no longer have, or nothing."""
+    vlan_id = next((v for at in VLAN_MAPS if (v := entry_of(path, at))), None)
+    value = files.get(key)
+    if vlan_id is None or value is None or _states_vlan(files, value, vlan_id):
+        return ""
+    return (
+        f"; put {vlan_label(int(vlan_id))} back in the files, settle it with adopt or"
+        " rollback, then remove it or change its ID"
+    )
+
+
+def _plan_problems(plan: Plan, files: Documents) -> Iterator[str]:
     for comparison in plan.resources:
         if refuses_whole(comparison):
             yield f"{comparison.key.label}: {comparison.reason}"
@@ -205,7 +223,8 @@ def _plan_problems(plan: Plan) -> Iterator[str]:
         for change in comparison.changes:
             if change.outcome is FieldOutcome.CONFLICT:
                 where = f"{comparison.key.label} {render_path(change.path)}"
-                yield f"{where}: last applied, files and VCO all differ"
+                way_out = _way_out(files, comparison.key, change.path)
+                yield f"{where}: last applied, files and VCO all differ{way_out}"
 
 
 def _refuse_steps(found: Found) -> None:
@@ -227,25 +246,9 @@ def schedule(
     Hub role calls are only for the profiles in *takes_roles*; None is every profile.
     """
     if holds_refusals(plan):
-        _refuse(_plan_problems(plan))
-    defaulted = with_defaults(desired, observed_flats(observed))
-    inputs = schedule_inputs(plan, defaulted)
+        _refuse(_plan_problems(plan, desired))
+    inputs = inputs_of(plan, desired, observed)
     comparisons, wanted = inputs.comparisons, inputs.wanted
-    kept = kept_with_others(comparisons, wanted, observed)
-    inputs = inputs._replace(kept=kept)
-
-    def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
-        own = steps_for(
-            c,
-            wanted.get(c.key),
-            observed.get(c.key),
-            set(paths),
-            kept.get(c.key, ()),
-        )
-        if takes_roles is None or c.key in takes_roles:
-            return own
-        return _without_role_calls(own)
-
     _refuse(
         f"{key.label}: {problem.message}"
         for key, c in comparisons.items()
@@ -257,14 +260,12 @@ def schedule(
             held=held_in(observed, key),
         )
     )
-    found: Found = {key: steps(c) for key, c in comparisons.items()}
-    for key in wanted.keys() - comparisons.keys():
-        same = ResourceComparison(key, Action.NONE, (), Life.RECORDED)
-        if (own := steps(same)) != ResourceSteps():
-            found[key] = own
+    found = steps_alone(inputs, observed)
     _refuse_steps(found)
-    for key, paths in covered(found, comparisons, wanted, observed).items():
-        found[key] = steps(comparisons[key], paths)
+    found = less_covered(found, inputs, observed)
+    if takes_roles is not None:
+        for key in found.keys() - takes_roles:
+            found[key] = _without_role_calls(found[key])
     rewritten = add_rewrites(found, comparisons, wanted, observed)
     for key, own in found.items():
         seen = observed.get(key)

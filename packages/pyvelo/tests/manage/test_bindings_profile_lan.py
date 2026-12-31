@@ -32,16 +32,16 @@ WAN: Final = RoutedWan(mode="wan", addressing="dhcp", advertise=False)
 DAY: Final = DhcpServer(mode="server", lease=timedelta(hours=24))
 PER_EDGE: Final = PerEdge(mode="per_edge", prefix_length=24)
 STAGE_10_VLANS: Final = {
-    "Corporate": Vlan(vlan_id=1, addressing=PER_EDGE, dhcp=DAY, advertise=True),
-    "corp": Vlan(vlan_id=10, addressing=PER_EDGE, dhcp=DAY, advertise=True),
-    "guest": Vlan(
-        vlan_id=20,
+    1: Vlan(name="Corporate", addressing=PER_EDGE, dhcp=DAY, advertise=True),
+    10: Vlan(name="corp", addressing=PER_EDGE, dhcp=DAY, advertise=True),
+    20: Vlan(
+        name="guest",
         addressing=PER_EDGE,
         dhcp=DhcpServer(mode="server", lease=timedelta(hours=4)),
         advertise=True,
     ),
-    "voice": Vlan(
-        vlan_id=30,
+    30: Vlan(
+        name="voice",
         addressing=Shared(mode="shared", address=IPv4Interface("172.16.30.1/24")),
         dhcp=DAY,
         advertise=False,
@@ -49,7 +49,7 @@ STAGE_10_VLANS: Final = {
 }
 
 
-def read_vlans(stage: str, name: str) -> Read[dict[str, Vlan]]:
+def read_vlans(stage: str, name: str) -> Read[dict[int, Vlan]]:
     return VLANS.get(*profile_at(stage, name))
 
 
@@ -89,7 +89,7 @@ def test_stage_10_vlans_read() -> None:
 
 def test_stage_14_drops_corporate_and_keeps_the_others() -> None:
     assert read_vlans("14-delete-vlan1", "ut1-spoke") == {
-        k: v for k, v in STAGE_10_VLANS.items() if k != "Corporate"
+        k: v for k, v in STAGE_10_VLANS.items() if k != 1
     }
 
 
@@ -102,7 +102,7 @@ def test_per_edge_vlan_with_a_25_netmask_reads_its_prefix_length() -> None:
     found = VLANS.get(*changed("10-vlans", "ut1-spoke", netmask_25))
     assert found == {
         **STAGE_10_VLANS,
-        "corp": STAGE_10_VLANS["corp"].model_copy(
+        10: STAGE_10_VLANS[10].model_copy(
             update={"addressing": PerEdge(mode="per_edge", prefix_length=25)}
         ),
     }
@@ -124,7 +124,7 @@ def test_check_10_vlans_read_at_every_prefix() -> None:
         *profile_at("10-vlan-pool-prefixes.1-profile-pools", "chk-10-p", WRITE_CHECKS)
     )
     assert not isinstance(found, Unrepresentable), found
-    assert {name: vlan.addressing for name, vlan in found.items()} == {
+    assert {vlan.name: vlan.addressing for vlan in found.values()} == {
         "Corporate": PerEdge(mode="per_edge", prefix_length=24),
         **{
             f"chk{n}": PerEdge(mode="per_edge", prefix_length=n)
@@ -186,15 +186,15 @@ def test_every_stage_10_vlan_row_holds_only_values_pyvelo_reads() -> None:
 
 def test_stage_12_ge2_is_a_trunk() -> None:
     assert read_models("12-ge2-trunk", "ut1-spoke") == edge6x0(
-        GE1=Access(mode="access", vlan="Corporate"),
-        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="drop"),
+        GE1=Access(mode="access", vlan=1),
+        GE2=Trunk(mode="trunk", vlans=(10, 20, 30), untagged="drop"),
     )
 
 
 def test_stage_13_ge1_moves_to_corp() -> None:
     assert read_models("13-ge1-off-vlan1", "ut1-spoke") == edge6x0(
-        GE1=Access(mode="access", vlan="corp"),
-        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="drop"),
+        GE1=Access(mode="access", vlan=10),
+        GE2=Trunk(mode="trunk", vlans=(10, 20, 30), untagged="drop"),
     )
 
 
@@ -220,8 +220,8 @@ def test_a_true_in_vlan_ids_names_no_vlan() -> None:
 
 def test_stage_33_ge2_trunk_sends_untagged_frames_to_voice() -> None:
     assert read_models("33-trunk-native-vlan", "ut1-spoke") == edge6x0(
-        GE1=Access(mode="access", vlan="corp"),
-        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="voice"),
+        GE1=Access(mode="access", vlan=10),
+        GE2=Trunk(mode="trunk", vlans=(10, 20, 30), untagged=30),
     )
 
 
@@ -246,15 +246,18 @@ def test_a_trunk_untagged_on_an_unknown_vlan_id_is_unrepresentable() -> None:
     )
 
 
-def test_a_trunk_untagged_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
+def test_a_trunk_untagged_on_a_vlan_id_stored_twice_reads_by_its_id() -> None:
     def change(data: Any) -> None:
         row(data["lan"]["networks"], "guest")["vlanId"] = 30
-        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["vlanIds"] = [10]
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["vlanIds"] = [10, 30]
 
-    assert INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change)) == (
-        Unrepresentable(
-            "models.edge6X0 port GE2: untaggedVlan 30 is the ID of VLANs guest, voice"
-        )
+    wire, names = changed("33-trunk-native-vlan", "ut1-spoke", change)
+    assert INTERFACES.get(wire, names) == edge6x0(
+        GE1=Access(mode="access", vlan=10),
+        GE2=Trunk(mode="trunk", vlans=(10, 30), untagged=30),
+    )
+    assert VLANS.get(wire, names) == Unrepresentable(
+        "VLAN 30 is listed twice: as guest and as voice"
     )
 
 
@@ -282,8 +285,8 @@ def test_stage_02_lists_every_family_but_edge1000_with_its_wired_and_sfp_ports()
     assert (
         found["edge6X0"]
         == edge6x0(
-            GE1=Access(mode="access", vlan="Corporate"),
-            GE2=Access(mode="access", vlan="Corporate"),
+            GE1=Access(mode="access", vlan=1),
+            GE2=Access(mode="access", vlan=1),
         )["edge6X0"]
     )
 
@@ -326,8 +329,8 @@ def test_wireless_rows_are_not_read() -> None:
         *changed("14-delete-vlan1", "ut1-spoke", no_wireless)
     )
     assert found == edge6x0(
-        GE1=Access(mode="access", vlan="corp"),
-        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="drop"),
+        GE1=Access(mode="access", vlan=10),
+        GE2=Trunk(mode="trunk", vlans=(10, 20, 30), untagged="drop"),
     )
 
 
@@ -569,18 +572,81 @@ def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:
         row(data["lan"]["networks"], "guest")["vlanId"] = 10
 
     assert VLANS.get(*changed("10-vlans", "ut1-spoke", guest_on_10)) == (
-        Unrepresentable("vlan 'guest': VLAN ID 10 is also VLAN 'corp'")
+        Unrepresentable("VLAN 10 is listed twice: as corp and as guest")
     )
 
 
-def test_a_port_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
+def add_second_segment(data: Any) -> None:
+    data["segments"].append({"segment": {"segmentId": 1, "name": "Second"}})
+
+
+def test_one_vlan_id_in_two_segments_is_unrepresentable() -> None:
+    def lab_on_10(data: Any) -> None:
+        add_second_segment(data)
+        row(data["lan"]["networks"], "guest").update(name="lab", vlanId=10, segmentId=1)
+
+    assert VLANS.get(*changed("10-vlans", "ut1-spoke", lab_on_10)) == (
+        Unrepresentable("VLAN 10 is listed twice: as corp and as lab")
+    )
+
+
+def test_one_name_in_two_segments_reads_as_two_vlans() -> None:
+    def corp_twice(data: Any) -> None:
+        add_second_segment(data)
+        row(data["lan"]["networks"], "guest").update(name="corp", segmentId=1)
+
+    assert VLANS.get(*changed("10-vlans", "ut1-spoke", corp_twice)) == {
+        **STAGE_10_VLANS,
+        20: STAGE_10_VLANS[20].model_copy(update={"name": "corp", "segment": "Second"}),
+    }
+
+
+def test_one_name_twice_in_a_segment_is_unrepresentable() -> None:
+    def corp_twice(data: Any) -> None:
+        row(data["lan"]["networks"], "guest")["name"] = "Corp"
+
+    assert VLANS.get(*changed("10-vlans", "ut1-spoke", corp_twice)) == (
+        Unrepresentable(
+            "VLAN 10 and VLAN 20 are both named corp in Global Segment;"
+            " give each its own name"
+        )
+    )
+
+
+def test_an_access_port_reads_the_id_of_a_vlan_named_like_another_id() -> None:
+    def named_20(data: Any) -> None:
+        networks = data["lan"]["networks"]
+        networks.remove(row(networks, "guest"))
+        row(networks, "corp")["name"] = "20"
+        interfaces = data["models"]["edge6X0"]["lan"]["interfaces"]
+        row(interfaces, "GE2")["vlanIds"] = [10, 30]
+
+    wire, names = changed("13-ge1-off-vlan1", "ut1-spoke", named_20)
+    found = INTERFACES.get(wire, names)
+    assert found == edge6x0(
+        GE1=Access(mode="access", vlan=10),
+        GE2=Trunk(mode="trunk", vlans=(10, 30), untagged="drop"),
+    )
+
+
+@pytest.mark.parametrize("vlan_id", [0, 4095])
+def test_a_vlan_row_with_no_vlan_id_is_unrepresentable(vlan_id: int) -> None:
+    def outside(data: Any) -> None:
+        row(data["lan"]["networks"], "corp")["vlanId"] = vlan_id
+
+    assert VLANS.get(*changed("10-vlans", "ut1-spoke", outside)) == (
+        Unrepresentable(f"vlan 'corp': vlanId {vlan_id} is no VLAN ID")
+    )
+
+
+def test_a_port_on_a_vlan_id_stored_twice_reads_by_its_id() -> None:
     def corp_on_1(data: Any) -> None:
         row(data["lan"]["networks"], "corp")["vlanId"] = 1
 
-    assert INTERFACES.get(*changed("10-vlans", "ut1-spoke", corp_on_1)) == (
-        Unrepresentable(
-            "models.edge1000qat port GE1: vlanIds 1 is the ID of VLANs Corporate, corp"
-        )
+    wire, names = changed("10-vlans", "ut1-spoke", corp_on_1)
+    assert INTERFACES.get(wire, names) == read_models("10-vlans", "ut1-spoke")
+    assert VLANS.get(wire, names) == Unrepresentable(
+        "VLAN 1 is listed twice: as Corporate and as corp"
     )
 
 
@@ -590,9 +656,8 @@ def test_a_vlan_reads_a_numeric_name_and_a_shared_text_prefix() -> None:
         row(data["lan"]["networks"], "voice")["cidrPrefix"] = "24"
 
     found = VLANS.get(*changed("10-vlans", "ut1-spoke", spelled))
-    expected = {**STAGE_10_VLANS, "7": STAGE_10_VLANS["corp"]}
-    del expected["corp"]
-    assert found == expected
+    corp = STAGE_10_VLANS[10].model_copy(update={"name": "7"})
+    assert found == {**STAGE_10_VLANS, 10: corp}
 
 
 def test_a_port_reads_whatever_disabled_states_when_it_is_not_true() -> None:

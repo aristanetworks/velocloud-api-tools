@@ -33,9 +33,7 @@ CHECKS: Final[tuple[Check, ...]] = (
     reads_nothing(port_take_over_problems),
     reads_nothing(port_use_problems),
     reads_nothing(_profile_problems),
-    reads_nothing(
-        lambda run: profile_vlan_problems(run.documents, run.snapshot, run.after)
-    ),
+    reads_nothing(profile_vlan_problems),
     reads_nothing(shared_vlan_problems),
     reads_nothing(kept_vlan_problems),
     stranding_problems,

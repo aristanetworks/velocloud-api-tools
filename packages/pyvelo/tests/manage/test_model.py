@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 from datetime import timedelta
 from ipaddress import IPv4Network
 from typing import Annotated, Any, Final, Literal, cast, get_args
@@ -10,7 +11,7 @@ from model_problems import problems
 from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticCustomError
 from pyvelo.core.json import Json, is_dict
-from pyvelo.manage.flatten import flatten
+from pyvelo.manage.flatten import flatten, render_path
 from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model import (
     RESOURCES,
@@ -36,7 +37,7 @@ from pyvelo.manage.model.policy import (
     PolicyRoutes,
     Steering,
 )
-from pyvelo.manage.model.profile import Interface, RoutedLan, RoutedWan, Trunk
+from pyvelo.manage.model.profile import Access, Interface, RoutedLan, RoutedWan, Trunk
 from pyvelo.manage.model.target import LIST_FIELDS, NamedObjects
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge
 from pyvelo.manage.ownership import Kind
@@ -82,16 +83,14 @@ def test_hub_and_spokes_file_validates(name: str) -> None:
 
 def test_spoke_profile_reads_as_written() -> None:
     profile = Profile.model_validate(load("profiles/ut1-spoke.yaml"))
-    assert profile.vlans["guest"].dhcp == DhcpServer(
-        mode="server", lease=timedelta(hours=4)
-    )
+    assert profile.vlans[20].dhcp == DhcpServer(mode="server", lease=timedelta(hours=4))
     trunk = profile.models["edge6X0"].interfaces["GE2"]
     assert trunk.model_dump(mode="json") == {
         "mode": "trunk",
-        "vlans": ["corp", "guest", "voice"],
+        "vlans": [10, 20, 30],
         "untagged": "drop",
     }
-    assert flatten(profile).leaves[("vlans", "corp", "dhcp")] == {
+    assert flatten(profile).leaves[("vlans", "10", "dhcp")] == {
         "mode": "server",
         "lease": "24h",
         "options": [],
@@ -125,12 +124,97 @@ def test_json_schemas_never_allow_or_suggest_null() -> None:
     }
 
 
-def test_duplicate_vlan_id_refused() -> None:
-    data = load("profiles/ut1-spoke.yaml")
-    data["vlans"]["guest"]["vlan_id"] = 10
-    message = refused(Profile, data)
-    assert "vlans" in message
-    assert "corp, guest" in message
+def test_json_schemas_state_the_vlan_ids_a_map_may_have_as_keys() -> None:
+    schemas = json_schemas()
+    for kind, *at in (
+        ("Profile", "properties", "vlans"),
+        ("Edge", "properties", "vlans"),
+        ("Edge", "properties", "local_vlans"),
+        ("Edge", "$defs", "EdgeOverrides", "properties", "vlans"),
+    ):
+        vlans = schema_at(schemas[kind], *at)
+        assert is_dict(vlans)
+        assert "propertyNames" not in vlans
+        assert vlans["additionalProperties"] is False
+        patterns = vlans["patternProperties"]
+        assert is_dict(patterns)
+        [pattern] = patterns
+        taken = [n for n in range(5001) if re.search(pattern, str(n))]
+        assert taken == list(range(1, 4095))
+        assert not re.search(pattern, "010")
+
+
+NO_VLAN_ID: Final = "is not a VLAN ID; write a number from 1 to 4094"
+
+
+@pytest.mark.parametrize(
+    "value", [True, "corp", "010", "1_0", 10.0, 0, 4095, "5000", "10\n", "\u0661"]
+)
+def test_what_is_no_vlan_id_is_refused(value: object) -> None:
+    with pytest.raises(ValidationError, match=NO_VLAN_ID):
+        _ = Access.model_validate({"mode": "access", "vlan": value})
+
+
+def vlan(name: str, segment: str = "Global Segment") -> dict[str, Json]:
+    return {
+        "name": name,
+        "segment": segment,
+        "addressing": {"mode": "per_edge"},
+        "advertise": True,
+    }
+
+
+def with_vlans(**vlans: Json) -> dict[str, Json]:
+    keyed = {key.removeprefix("v"): each for key, each in vlans.items()}
+    return {"kind": "Profile", "name": "p", "vlans": keyed}
+
+
+def test_vlans_are_keyed_by_their_id_as_a_number() -> None:
+    profile = Profile.model_validate(with_vlans(v10=vlan("corp")))
+    [vlan_id] = profile.vlans
+    assert (vlan_id, type(vlan_id)) == (10, int)
+    dumped = profile.model_dump(mode="json")
+    assert list(dumped["vlans"]) == ["10"]
+    assert Profile.model_validate(dumped) == profile
+
+
+@pytest.mark.parametrize("key", ["corp", "010", "4095"])
+def test_a_vlan_under_a_key_that_is_no_vlan_id_is_one_problem_at_its_path(
+    key: str,
+) -> None:
+    data = with_vlans() | {"vlans": {key: vlan("corp")}}
+    assert problems(Profile, data) == [
+        f"{render_path(('vlans', key))}: {key} {NO_VLAN_ID}"
+    ]
+
+
+@pytest.mark.parametrize("name", [None, ""], ids=["left out", "empty"])
+def test_a_vlan_needs_a_name(name: str | None) -> None:
+    stated: Json = {
+        k: v for k, v in (vlan("") | {"name": name}).items() if v is not None
+    }
+    [problem] = problems(Profile, with_vlans(v10=stated))
+    assert problem.startswith("vlans.10.name: ")
+
+
+@pytest.mark.parametrize(("first", "second"), [("corp", "CORP"), ("CORP", "corp")])
+def test_one_vlan_name_twice_in_a_segment_is_refused(first: str, second: str) -> None:
+    data = with_vlans(v20=vlan(second), v10=vlan(first))
+    assert problems(Profile, data) == [
+        (
+            f"vlans.20.name: VLAN 10 and VLAN 20 are both named {first} in Global"
+            " Segment; give each its own name"
+        )
+    ]
+
+
+def test_one_vlan_name_in_two_segments_is_accepted() -> None:
+    data = with_vlans(v10=vlan("corp"), v20=vlan("corp", "Guest"))
+    data["segments"] = {"Guest": {}}
+    assert [v.name for v in Profile.model_validate(data).vlans.values()] == [
+        "corp",
+        "corp",
+    ]
 
 
 def test_unknown_port_in_model_section_refused() -> None:
@@ -175,26 +259,49 @@ def test_routed_mode_on_a_switched_only_port_refused() -> None:
 
 def test_trunk_naming_unknown_vlan_refused() -> None:
     data = load("profiles/ut1-spoke.yaml")
-    data["models"]["edge6X0"]["interfaces"]["GE2"]["vlans"] = ["corp", "lab"]
+    data["models"]["edge6X0"]["interfaces"]["GE2"]["vlans"] = [10, 40]
     message = refused(Profile, data)
     assert "models.edge6X0.interfaces.GE2.vlans" in message
-    assert "lab" in message
+    assert "unknown VLAN 40;" in message
 
 
 def test_untagged_outside_trunk_vlans_refused() -> None:
     data = load("profiles/ut1-spoke.yaml")
     data["models"]["edge6X0"]["interfaces"]["GE2"] = {
         "mode": "trunk",
-        "vlans": ["corp", "voice"],
-        "untagged": "guest",
+        "vlans": [10, 30],
+        "untagged": 20,
     }
     message = refused(Profile, data)
-    assert "models.edge6X0.interfaces.GE2.trunk\n  untagged: 'guest'" in message
+    assert "models.edge6X0.interfaces.GE2.trunk\n  untagged: 20 is not" in message
 
 
-def test_an_untagged_vlan_that_is_no_name_is_one_problem() -> None:
-    trunk = {"mode": "trunk", "vlans": ["corp"], "untagged": 5}
-    assert problems(Trunk, trunk) == ["untagged: Input should be a valid string"]
+@pytest.mark.parametrize(
+    ("untagged", "problem"),
+    [
+        (
+            "corp",
+            "corp is not drop or a VLAN ID; write drop or a number from 1 to 4094",
+        ),
+        (40, "40 is not one of the trunk's vlans; write drop or one of 10, 20"),
+    ],
+)
+def test_an_untagged_vlan_the_trunk_cannot_have_is_one_problem(
+    untagged: Json, problem: str
+) -> None:
+    trunk: Json = {"mode": "trunk", "vlans": [10, 20], "untagged": untagged}
+    assert problems(Trunk, trunk) == [f"untagged: {problem}"]
+
+
+def test_a_trunk_lists_its_vlans_in_the_order_of_their_ids() -> None:
+    trunk = Trunk.model_validate({"mode": "trunk", "vlans": [10, 2, "30"]})
+    assert trunk.vlans == (2, 10, 30)
+
+
+def test_a_vlan_listed_twice_on_a_trunk_is_refused() -> None:
+    assert problems(Trunk, {"mode": "trunk", "vlans": [10, "10"]}) == [
+        "vlans: listed more than once: 10; list each once"
+    ]
 
 
 def test_repeated_firewall_rule_name_within_a_segment_refused() -> None:
@@ -327,13 +434,13 @@ def test_per_edge_vlan_states_its_prefix_length() -> None:
     assert PerEdge(mode="per_edge").prefix_length == 24
     data = load("profiles/ut1-spoke.yaml")
     for length in (0, 33):
-        data["vlans"]["corp"]["addressing"]["prefix_length"] = length
+        data["vlans"][10]["addressing"]["prefix_length"] = length
         assert "prefix_length" in refused(Profile, data)
 
 
 def test_zero_lease_refused() -> None:
     data = load("profiles/ut1-spoke.yaml")
-    data["vlans"]["corp"]["dhcp"]["lease"] = 0
+    data["vlans"][10]["dhcp"]["lease"] = 0
     assert "lease" in refused(Profile, data)
 
 
@@ -809,7 +916,7 @@ def test_refuse_carries_each_problem_with_its_path() -> None:
 
 
 def _path_like(_value: int) -> int:
-    raise ValueError("vlans.corp: not a path")
+    raise ValueError("vlans.10: not a path")
 
 
 class _Probe(UserModel):
@@ -820,7 +927,7 @@ def test_a_message_that_reads_like_a_path_stays_in_the_message() -> None:
     with pytest.raises(ValidationError) as caught:
         _Probe(a=1)
     assert validation_problems(caught.value, None, _Probe) == [
-        Problem(None, "a", "vlans.corp: not a path")
+        Problem(None, "a", "vlans.10: not a path")
     ]
 
 

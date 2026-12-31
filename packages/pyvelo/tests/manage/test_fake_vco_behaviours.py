@@ -480,6 +480,42 @@ def test_an_edge_write_with_an_address_that_does_not_fit_is_refused_as_the_vco_d
     assert [entry["code"] for entry in answer["data"]["error"]] == [code]
 
 
+def with_cams(name: str, segment_id: int) -> Callable[[Row], None]:
+    def change(data: Row) -> None:
+        edge_only_50(data)
+        own = {"name": name, "segmentId": segment_id, "cidrIp": "10.2.50.1"}
+        vlans(data)[50] |= own
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("name", "segment_id", "accepted"),
+    [("Guest", 0, False), ("Guest", 1, True), ("cams", 0, True)],
+)
+def test_an_edge_write_with_two_vlans_of_one_name_in_a_segment_is_refused(
+    name: str, segment_id: int, *, accepted: bool
+) -> None:
+    fake, start = FakeVco("34-cbh-off"), found("34-cbh-off")
+    edge = module(start, "edges", "ut1-spoke-2")
+    before = copy.deepcopy(held(fake, edge["configurationId"])["data"])
+    data = copy.deepcopy(before)
+    with_cams(name, segment_id)(data)
+    answer = save(fake, edge, data, edge["refs"])
+    assert ("result" in answer) is accepted
+    if not accepted:
+        assert "SEN00000005" in answer["error"]["message"]
+        assert held(fake, edge["configurationId"])["data"] == before
+
+
+def test_a_profile_write_that_gives_a_local_vlans_name_is_accepted() -> None:
+    _, after, answer = spoke_profile_write(
+        "ut1-spoke-2", with_cams("guests", 0), renamed_guest
+    )
+    assert "result" in answer
+    assert after[20]["name"] == after[50]["name"] == "guests"
+
+
 def test_a_profile_vlan_rename_renames_an_edge_override_row_as_the_vco_does() -> None:
     before, after, answer = spoke_profile_write("ut1-spoke-2", unchanged, renamed_guest)
     assert "result" in answer

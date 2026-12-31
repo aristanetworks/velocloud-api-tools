@@ -12,8 +12,9 @@ from typing import Final
 
 import pytest
 from lab_vco import LOGICAL_ID
+from pyvelo.core.json import Json
 from pyvelo.manage import state_files
-from pyvelo.manage.flatten import Leaves
+from pyvelo.manage.flatten import Leaves, parse_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import (
     EMPTY,
@@ -27,8 +28,15 @@ from pyvelo.manage.state import (
 )
 from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
-from pyvelo.manage.state_text import leaves_text
-from schedule_helpers import GROUP, HUB, SPOKE
+from pyvelo.manage.state_text import (
+    BadLineError,
+    json_text,
+    key_text,
+    leaves_of,
+    leaves_text,
+    sending_of,
+)
+from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_2
 from state_helpers import (
     HELD_EDGE,
     NEW,
@@ -50,6 +58,7 @@ from state_helpers import (
 
 VALUES: Final = flat({("a",): 1})
 SPOKE_FILE: Final = "lab/resources/profiles/ut1-spoke.yaml"
+SPOKE_2_FILE: Final = "lab/resources/edges/ut1-spoke-2.yaml"
 
 
 def opened(root: Path) -> State:
@@ -374,14 +383,14 @@ def test_layout(tmp_path: Path) -> None:
 
 
 def test_a_resource_file_is_one_sorted_line_per_leaf(tmp_path: Path) -> None:
-    address = ("vlans", "corp", "address")
+    address = ("vlans", "10", "address")
     written(
         tmp_path,
         lambda s: s.set_id(SPOKE, 1),
         lambda s: s.record(SPOKE, flat({("zone",): "z", address: "10.1.10.1/24"})),
     )
     text = (tmp_path / SPOKE_FILE).read_text()
-    assert text == 'vlans.corp.address: "10.1.10.1/24"\nzone: "z"\n'
+    assert text == 'vlans.10.address: "10.1.10.1/24"\nzone: "z"\n'
 
 
 def test_forgetting_everything_leaves_only_the_enterprise(tmp_path: Path) -> None:
@@ -548,6 +557,128 @@ def test_a_refused_file_is_named(
     path.write_text(text)
     with pytest.raises(StateError, match=re.escape(f"lab/{name}{reason}")):
         _ = read(tmp_path)
+
+
+VLANS_BY_NAME: Final[tuple[tuple[str, Json], ...]] = (
+    ("vlans.guest.segment", "Global Segment"),
+    ("local_vlans.cams.advertise", True),
+    ("overrides.vlans.guest.address", "10.1.20.1/25"),
+    ('vlans["my: lab"].segment', "Global Segment"),
+    ('vlans["100"].address', "10.0.0.1/24"),
+    ('local_vlans["100"].advertise', True),
+    ('overrides.vlans["100"].fixed', []),
+    ("vlans.100.vlan_id", 100),
+    ("local_vlans.100.vlan_id", 100),
+    ("overrides.vlans.100.vlan_id", 100),
+    ("models.edge6X0.interfaces.GE1", {"mode": "access", "vlan": "corp"}),
+    (
+        "models.edge6X0.interfaces.GE2",
+        {"mode": "trunk", "untagged": "drop", "vlans": ["100"]},
+    ),
+    (
+        "models.edge6X0.interfaces.GE2",
+        {"mode": "trunk", "untagged": "corp", "vlans": []},
+    ),
+    ("models.edge6X0.interfaces.GE1", {"mode": "access", "vlan": "drop"}),
+    (
+        "models.edge6X0.interfaces.GE2",
+        {"mode": "trunk", "untagged": "drop", "vlans": ["drop"]},
+    ),
+    ("overrides.interfaces.GE1.vlan", "voice"),
+    ("overrides.interfaces.GE1.vlan", "drop"),
+    ("overrides.interfaces.GE2.untagged", "corp"),
+    ("overrides.interfaces.GE2.vlans.corp", True),
+    ('overrides.interfaces.GE2.vlans["100"]', True),
+)
+BY_NAME: Final = "recorded with VLAN names as keys, which this version does not read"
+
+
+def two_recorded(store: Store) -> None:
+    recorded(store)
+    store.set_id(SPOKE_2, 2)
+    store.record(SPOKE_2, VALUES)
+
+
+@pytest.mark.parametrize("file", [SPOKE_FILE, SPOKE_2_FILE], ids=["profile", "edge"])
+@pytest.mark.parametrize(("line", "value"), VLANS_BY_NAME)
+def test_a_line_that_records_vlans_by_name_is_refused(
+    tmp_path: Path, line: str, value: Json, file: str
+) -> None:
+    message = f"{line}: {BY_NAME}"
+    with pytest.raises(BadLineError, match=f"^{re.escape(message)}$"):
+        _ = leaves_of({line: value})
+    with pytest.raises(BadLineError, match=f"^{re.escape(message)}$"):
+        _ = sending_of({"fields": [], "leaves": {line: value}})
+    written(tmp_path, two_recorded)
+    text = f"a: 1\n{key_text(line)}: {json_text(value)}\n"
+    _ = (tmp_path / file).write_text(text)
+    with pytest.raises(StateError, match=f"^{re.escape(f'{file}:2: {message}')}$"):
+        _ = stored(tmp_path)
+
+
+BY_NAME_LINE: Final = 'vlans.guest.segment: "Global Segment"\n'
+SAVED_BY_NAME: Final[Mapping[str, tuple[str, str]]] = {
+    "building/profiles/ut1-spoke.yaml": (
+        BY_NAME_LINE,
+        "building/profiles/ut1-spoke.yaml:1",
+    ),
+    "sending/profiles/ut1-spoke.yaml": (
+        'fields: []\nleaves: {"vlans.guest.segment": "Global Segment"}\n',
+        "sending/profiles/ut1-spoke.yaml",
+    ),
+    "saving.json": (
+        json.dumps({"files": {"building/profiles/ut1-spoke.yaml": BY_NAME_LINE}}),
+        "building/profiles/ut1-spoke.yaml:1",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SAVED_BY_NAME)
+@pytest.mark.parametrize("read", READERS.values(), ids=READERS)
+def test_a_state_in_flight_that_records_vlans_by_name_is_refused(
+    tmp_path: Path, read: Callable[[Path], State], name: str
+) -> None:
+    text, shown = SAVED_BY_NAME[name]
+    written(tmp_path, building)
+    _ = (tmp_path / "lab" / name).write_text(text)
+    before = contents(tmp_path)
+    message = f"lab/{shown}: vlans.guest.segment: {BY_NAME}"
+    with pytest.raises(StateError, match=f"^{re.escape(message)}$"):
+        _ = read(tmp_path)
+    assert contents(tmp_path) == before
+
+
+@pytest.mark.parametrize("field", ["vlans.guest", 'local_vlans["100"].address'])
+def test_a_step_in_flight_with_a_field_of_a_vlan_by_name_is_refused(field: str) -> None:
+    with pytest.raises(BadLineError, match=f"^{re.escape(f'{field}: {BY_NAME}')}$"):
+        _ = sending_of({"fields": [field], "leaves": {}})
+
+
+VLANS_BY_ID: Final[Mapping[str, Json]] = {
+    "vlans.10.address": "10.1.10.1/24",
+    "vlans.10.name": "corp",
+    "local_vlans.40.name": "cams",
+    "overrides.vlans.20.advertise": True,
+    "models.edge6X0.interfaces.GE1": {"mode": "access", "vlan": 10},
+    "models.edge6X0.interfaces.GE2": {
+        "mode": "trunk",
+        "untagged": "drop",
+        "vlans": [10, 20],
+    },
+    "models.edge6X0.interfaces.GE3": {"mode": "wan", "description": "corp"},
+    "overrides.interfaces.GE1.vlan": 30,
+    "overrides.interfaces.GE2.untagged": "drop",
+    "overrides.interfaces.GE2.vlans.10": True,
+    "overrides.interfaces.GE3.untagged": 10,
+    "wan_links.isp.vlan": 100,
+}
+
+
+def test_lines_that_record_vlans_by_id_are_read() -> None:
+    leaves = {parse_path(line): value for line, value in VLANS_BY_ID.items()}
+    assert leaves_of(VLANS_BY_ID) == leaves
+    sending = sending_of({"fields": [*VLANS_BY_ID], "leaves": {**VLANS_BY_ID}})
+    assert sending == Sending(frozenset(leaves), leaves)
 
 
 @needs_permissions

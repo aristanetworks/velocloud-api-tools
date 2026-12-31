@@ -60,7 +60,7 @@ def test_references_of_an_edge(root: Path) -> None:
 
 
 def test_dangling_ignores_completeness(root: Path) -> None:
-    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    edit(root, SPOKE_2, "  20: {address: 10.2.20.1/24}\n", "")
     docs = load_documents(root)
     assert dangling(docs) == ()
     assert len(validate(docs)) == 1
@@ -108,14 +108,13 @@ def test_unknown_profile(root: Path) -> None:
 
 
 def test_edge_vlan_unknown_to_its_profile(root: Path) -> None:
-    edit(root, SPOKE_2, "  guest:", "  lobby:")
+    edit(root, SPOKE_2, "  20:", "  25:")
     problems = found(root)
     assert (
         Problem(
             SPOKE_2,
             "vlans",
-            "lobby is not one of profile ut1-spoke's vlans;"
-            " name one of: corp, guest, voice",
+            "25 is not one of profile ut1-spoke's vlans; name one of: 10, 20, 30",
         )
         in problems
     )
@@ -123,31 +122,31 @@ def test_edge_vlan_unknown_to_its_profile(root: Path) -> None:
 
 def test_dangling_profile_reports_only_the_reference(root: Path) -> None:
     edit(root, SPOKE_2, "profile: ut1-spoke", "profile: nope")
-    edit(root, SPOKE_2, "  guest:", "  lobby:")
+    edit(root, SPOKE_2, "  20:", "  25:")
     [problem] = found(root)
     assert problem.location == "profile"
 
 
 def test_per_edge_vlan_without_an_address(root: Path) -> None:
-    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    edit(root, SPOKE_2, "  20: {address: 10.2.20.1/24}\n", "")
     assert found(root) == (
         Problem(
             SPOKE_2,
-            "vlans.guest",
-            "VLAN guest is per-edge on profile ut1-spoke, and GE2 carries it;"
+            "vlans.20",
+            "VLAN 20 (guest) is per-edge on profile ut1-spoke, and GE2 carries it;"
             " state its address (the VCO refuses the edge's settings without one)",
         ),
     )
 
 
 def test_per_edge_vlan_on_no_port_without_an_address(root: Path) -> None:
-    edit(root, SPOKE, "vlans: [corp, guest, voice]", "vlans: [corp, voice]")
-    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    edit(root, SPOKE, "vlans: [10, 20, 30]", "vlans: [10, 30]")
+    edit(root, SPOKE_2, "  20: {address: 10.2.20.1/24}\n", "")
     assert found(root) == (
         Problem(
             SPOKE_2,
-            "vlans.guest",
-            "VLAN guest is per-edge on profile ut1-spoke; state its address",
+            "vlans.20",
+            "VLAN 20 (guest) is per-edge on profile ut1-spoke; state its address",
         ),
     )
 
@@ -173,15 +172,15 @@ def test_fixed_ips_need_the_profile_vlans_dhcp_server(
     edit(
         root,
         SPOKE_1,
-        "corp: {address: 10.1.10.1/24}",
-        "corp: {address: 10.1.10.1/24, fixed: [{mac: 00:00:5e:00:53:01,"
+        "10: {address: 10.1.10.1/24}",
+        "10: {address: 10.1.10.1/24, fixed: [{mac: 00:00:5e:00:53:01,"
         " address: 10.1.10.20}]}",
     )
     assert found(root) == tuple(
         Problem(
             SPOKE_1,
-            "vlans.corp.fixed",
-            f"VLAN corp's DHCP is {mode} on profile ut1-spoke;"
+            "vlans.10.fixed",
+            f"VLAN 10 (corp)'s DHCP is {mode} on profile ut1-spoke;"
             " fixed IPs need the DHCP server, so remove them",
         )
         for mode in refused
@@ -192,14 +191,14 @@ def test_shared_vlan_with_an_address(root: Path) -> None:
     edit(
         root,
         SPOKE_2,
-        "guest: {address: 10.2.20.1/24}",
-        "voice: {address: 1.1.1.1/24}\n  guest: {address: 10.2.20.1/24}",
+        "20: {address: 10.2.20.1/24}",
+        "30: {address: 1.1.1.1/24}\n  20: {address: 10.2.20.1/24}",
     )
     assert found(root) == (
         Problem(
             SPOKE_2,
-            "vlans.voice",
-            "VLAN voice is shared on profile ut1-spoke; remove its address",
+            "vlans.30",
+            "VLAN 30 (voice) is shared on profile ut1-spoke; remove its address",
         ),
     )
 
@@ -274,7 +273,7 @@ def test_a_backhaul_hub_must_be_a_hub(root: Path) -> None:
 
 
 def test_check_raises_every_problem(root: Path) -> None:
-    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    edit(root, SPOKE_2, "  20: {address: 10.2.20.1/24}\n", "")
     docs = load_documents(root)
     with pytest.raises(DocumentError) as caught:
         check(docs)
@@ -320,13 +319,13 @@ def test_vlan_segment_other_than_global(root: Path) -> None:
     edit(
         root,
         SPOKE,
-        "    vlan_id: 20\n    segment: Global Segment",
-        "    vlan_id: 20\n    segment: Branch",
+        "    name: guest\n    segment: Global Segment",
+        "    name: guest\n    segment: Branch",
     )
     assert found(root) == (
         Problem(
             SPOKE,
-            "vlans.guest.segment",
+            "vlans.20.segment",
             "segment Branch: only Global Segment is supported in this version",
         ),
     )
@@ -709,9 +708,9 @@ def test_an_override_with_a_user_defined_overlay_needs_a_link(root: Path) -> Non
 
 
 GUEST_OVERRIDE: Final = (
-    "overrides:\n  vlans:\n    guest: {address: 10.2.20.1/25, advertise: true}\n"
+    "overrides:\n  vlans:\n    20: {address: 10.2.20.1/25, advertise: true}\n"
 )
-GUEST_ADDRESS: Final = "  guest: {address: 10.2.20.1/24}\n"
+GUEST_ADDRESS: Final = "  20: {address: 10.2.20.1/24}\n"
 
 
 def test_a_vlan_taken_over_needs_no_address_in_vlans(root: Path) -> None:
@@ -722,22 +721,32 @@ def test_a_vlan_taken_over_needs_no_address_in_vlans(root: Path) -> None:
 
 def test_a_vlan_both_inherited_and_taken_over_is_refused(root: Path) -> None:
     (root / SPOKE_2).write_text((root / SPOKE_2).read_text() + GUEST_OVERRIDE)
-    with pytest.raises(DocumentError, match=r"overrides\.vlans\.guest: guest is also"):
+    with pytest.raises(DocumentError, match=r"overrides\.vlans\.20: VLAN 20 is also"):
         load_documents(root)
 
 
-LOCAL_GUEST: Final = "guest: {vlan_id: 40, address: 10.2.40.1/24, advertise: true}"
-LOCAL_20: Final = "cams: {vlan_id: 20, address: 10.2.40.1/24, advertise: true}"
+LOCAL_GUEST: Final = "40: {name: Guest, address: 10.2.40.1/24, advertise: true}"
+LOCAL_20: Final = "20: {name: cams, address: 10.2.40.1/24, advertise: true}"
 
 
 @pytest.mark.parametrize(
     ("local", "where", "problem"),
     [
-        (LOCAL_GUEST, "local_vlans.guest", "profile ut1-spoke has a VLAN named guest;"),
+        (
+            LOCAL_GUEST,
+            "local_vlans.40.name",
+            (
+                "profile ut1-spoke has VLAN 20 (guest) in Global Segment;"
+                " name the local VLAN otherwise"
+            ),
+        ),
         (
             LOCAL_20,
-            "local_vlans.cams.vlan_id",
-            "profile ut1-spoke's VLAN guest has VLAN ID 20;",
+            "local_vlans.20",
+            (
+                "profile ut1-spoke has VLAN 20 (guest); give the local VLAN another ID,"
+                " or take the profile's over in overrides.vlans"
+            ),
         ),
     ],
 )
@@ -747,38 +756,67 @@ def test_a_local_vlan_the_profile_has_is_refused(
     (root / SPOKE_2).write_text(
         (root / SPOKE_2).read_text() + f"local_vlans:\n  {local}\n"
     )
-    [refused] = found(root)
-    assert (refused.file, refused.location) == (SPOKE_2, where)
-    assert refused.message.startswith(problem)
+    assert found(root) == (Problem(SPOKE_2, where, problem),)
+
+
+def test_two_local_vlans_of_one_name_are_refused(root: Path) -> None:
+    (root / SPOKE_2).write_text(
+        (root / SPOKE_2).read_text()
+        + "local_vlans:\n  40: {name: cams, address: 10.2.40.1/24, advertise: true}\n"
+        "  41: {name: Cams, address: 10.2.41.1/24, advertise: true}\n"
+    )
+    with pytest.raises(DocumentError) as caught:
+        load_documents(root)
+    assert caught.value.problems == (
+        Problem(
+            SPOKE_2,
+            "local_vlans.41.name",
+            "local VLAN 40 and local VLAN 41 are both named cams in Global Segment;"
+            " give each its own name",
+        ),
+    )
+
+
+def test_a_profile_port_on_an_unknown_vlan_is_refused(root: Path) -> None:
+    edit(root, SPOKE, "GE1: {mode: access, vlan: 10}", "GE1: {mode: access, vlan: 25}")
+    with pytest.raises(DocumentError) as caught:
+        load_documents(root)
+    assert caught.value.problems == (
+        Problem(
+            SPOKE,
+            "models.edge6X0.interfaces.GE1.vlan",
+            "unknown VLAN 25; name one of the profile's vlans:"
+            " 10 (corp), 20 (guest), 30 (voice)",
+        ),
+    )
 
 
 def test_a_local_vlan_on_no_profile_vlan_is_valid(root: Path) -> None:
     (root / SPOKE_2).write_text(
         (root / SPOKE_2).read_text()
-        + "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true,"
+        + "local_vlans:\n  40: {name: cams, address: 10.2.40.1/26, advertise: true,"
         " pool: {start: 10, size: 20}, dhcp: {mode: server, lease: 4h}}\n"
     )
     assert found(root) == ()
 
 
 def test_a_switched_override_names_profile_and_local_vlans(root: Path) -> None:
-    override(root, SPOKE_2, "  GE2: {}\n", "GE2: {mode: trunk, vlans: [cams, voice]}")
+    override(root, SPOKE_2, "  GE2: {}\n", "GE2: {mode: trunk, vlans: [30, 40]}")
     with (root / SPOKE_2).open("a") as file:
         file.write(
-            "local_vlans:\n"
-            "  cams: {vlan_id: 40, address: 10.2.40.1/26, advertise: true}\n"
+            "local_vlans:\n  40: {name: cams, address: 10.2.40.1/26, advertise: true}\n"
         )
     assert found(root) == ()
 
 
 def test_a_switched_override_naming_an_unknown_vlan_is_refused(root: Path) -> None:
-    override(root, SPOKE_2, "  GE1: {}\n", "GE1: {mode: access, vlan: cams}")
+    override(root, SPOKE_2, "  GE1: {}\n", "GE1: {mode: access, vlan: 40}")
     assert found(root) == (
         Problem(
             SPOKE_2,
             "overrides.interfaces.GE1.vlan",
-            "unknown VLAN cams; name one of profile ut1-spoke's vlans or local_vlans:"
-            " corp, guest, voice",
+            "unknown VLAN 40; name one of profile ut1-spoke's vlans or local_vlans:"
+            " 10 (corp), 20 (guest), 30 (voice)",
         ),
     )
 

@@ -5,17 +5,17 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 from pyvelo.core.json import ABSENT, Absent, Json
-from pyvelo.manage.bindings.base import PerKey, Unrepresentable
+from pyvelo.manage.bindings.base import PerKeyOf, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_interfaces_put import inherit_port, put_override_port
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.edge_vlans_put import VlanRows
+from pyvelo.manage.bindings.interfaces_put import refuse_missing_vlans
 from pyvelo.manage.bindings.lag_rows import give_back_lag, put_lag
 from pyvelo.manage.bindings.put_helpers import with_module
 from pyvelo.manage.bindings.switched_rows import (
     port_vlan_names,
     reconcile_vlan_ports,
-    vlan_ids,
 )
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.edge_overrides import (
@@ -57,30 +57,30 @@ class LanEdit:
             raise PutError(found.reason)
         return VlanRows(self.original.wire, self.module, found)
 
-    def _entries[T](
+    def _entries[K: (str, int), T](
         self,
         path: FieldPath,
-        before: PerKey[T],
-        wanted: Mapping[str, T],
-    ) -> Iterator[tuple[str, T | Absent]]:
+        before: PerKeyOf[K, T],
+        wanted: Mapping[K, T],
+    ) -> Iterator[tuple[K, T | Absent]]:
         if isinstance(before, Unrepresentable):
             raise PutError(f"{path[0]}: the read holds it: {before.reason}")
         for key in sorted(before.keys() | wanted.keys()):
             if (
                 isinstance(before.get(key), Unrepresentable)
-                and (*path, key) not in self.released
+                and (*path, str(key)) not in self.released
             ):
                 continue
             yield key, wanted.get(key, ABSENT)
 
-    def _changed[T](
+    def _changed[K: (str, int), T](
         self,
         path: FieldPath,
-        before: PerKey[T],
-        wanted: Mapping[str, T],
+        before: PerKeyOf[K, T],
+        wanted: Mapping[K, T],
         *,
         switched_too: bool = False,
-    ) -> Iterator[tuple[str, T | Absent]]:
+    ) -> Iterator[tuple[K, T | Absent]]:
         """The entries whose reading is not the value wanted, or that are switched."""
         for key, want in self._entries(path, before, wanted):
             unchanged = (
@@ -89,7 +89,7 @@ class LanEdit:
             if not unchanged or (switched_too and isinstance(want, SwitchedOverride)):
                 yield key, want
 
-    def addresses(self, value: dict[str, EdgeVlan]) -> None:
+    def addresses(self, value: dict[int, EdgeVlan]) -> None:
         """Write addresses on inherited VLANs."""
         self.rows.addresses(value)
 
@@ -109,16 +109,16 @@ class LanEdit:
             put_lag(self.original.wire, self.module, name, lag)
             self._placed.update(members_of(lag))
 
-    def local(self, value: dict[str, LocalVlan]) -> None:
-        """Add and remove local VLANs before resolving switched port names."""
+    def local(self, value: dict[int, LocalVlan]) -> None:
+        """Add and remove local VLANs before ports carry them."""
         self.rows.local(self._changed(LOCAL_VLANS, self.original.networks.local, value))
 
     def overrides(self, value: EdgeOverrides | None) -> None:
-        """Resolve trunks against updated VLANs, preserving original holds."""
+        """Take over ports and VLANs; a port carries only VLANs the edge then has."""
         wanted = value or EdgeOverrides()
         wire = self.original.wire
         current = replace(wire, modules={**wire.modules, "deviceSettings": self.module})
-        ids = vlan_ids(port_vlan_names(current))
+        vlans = port_vlan_names(current)
         for port, mode in self._changed(
             PORT_OVERRIDES,
             self.original.ports,
@@ -132,11 +132,13 @@ class LanEdit:
                         " neither interfaces nor overrides.interfaces"
                     )
             else:
-                put_override_port(wire, self.module, port, mode, ids)
-        for name, vlan in self._changed(
+                if isinstance(mode, SwitchedOverride):
+                    refuse_missing_vlans(mode, vlans)
+                put_override_port(wire, self.module, port, mode)
+        for vlan_id, vlan in self._changed(
             VLAN_OVERRIDES, self.original.networks.taken, wanted.vlans
         ):
-            self.rows.override(name, vlan)
+            self.rows.override(vlan_id, vlan)
 
 
 type LanStep = Callable[[LanEdit], None]

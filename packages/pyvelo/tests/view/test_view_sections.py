@@ -110,8 +110,8 @@ async def test_a_fact_both_layers_set_is_given_twice_with_labels() -> None:
 
 async def test_the_interfaces_join_the_profiles_port_and_the_edges_values() -> None:
     lines = body(await asked(lab(), "interfaces"))
-    assert "  GE1: access, vlan corp [profile]" in lines
-    assert "  GE2: trunk, vlans corp guest voice [profile]" in lines
+    assert "  GE1: access, vlan 10 [profile]" in lines
+    assert "  GE2: trunk, vlans 10 20 30 [profile]" in lines
     assert "  GE3: wan, addressing dhcp, advertise false [profile]" in lines
     assert sum(line.startswith("  ") for line in lines) == 8
 
@@ -160,7 +160,7 @@ async def test_a_lags_members_are_listed_as_its_members() -> None:
 async def test_the_vlans_join_the_profiles_vlan_and_the_edges_address() -> None:
     lines = body(await asked(lab(), "vlans"))
     assert (
-        "  corp: advertise true, vlan_id 10, addressing per_edge [profile];"
+        "  corp: vlan_id 10, advertise true, addressing per_edge [profile];"
         " address 10.2.10.1/24 [edge]" in lines
     )
     [voice] = [line for line in lines if line.startswith("  voice: ")]

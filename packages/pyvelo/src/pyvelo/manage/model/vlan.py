@@ -1,33 +1,59 @@
 """The VLANs of a profile and how their Edges are addressed."""
 
+from collections.abc import Mapping
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Interface
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, NamedTuple, Protocol
 
 from pydantic import AfterValidator, Field
 
+from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
     GLOBAL_SEGMENT,
     Duration,
+    FieldProblem,
+    Name,
     SegmentName,
     UserModel,
-    VlanId,
     render_duration,
     repeated_problem,
 )
 from pyvelo.manage.model.dhcp_option import DhcpOptions
 
 __all__ = [
+    "VLANS_FIELD",
     "Dhcp",
     "DhcpOff",
     "DhcpRelay",
     "DhcpServer",
+    "NameKey",
+    "NamedVlan",
     "PerEdge",
     "Shared",
     "Vlan",
+    "VlanName",
     "VlanSettings",
+    "name_key",
+    "names_by_id",
+    "numbered_vlan",
     "prefix_length",
+    "same_name_problems",
+    "vlan_label",
 ]
+
+
+VLANS_FIELD: Final[FieldPath] = ("vlans",)
+"""The map of a Profile's VLANs, and of an Edge's addresses for them, by its path."""
+
+
+def numbered_vlan(vlan_id: int, name: str | None = None) -> str:
+    """A VLAN in a list of VLANs: 10 (corp), or 10 with no name."""
+    return str(vlan_id) if name is None else f"{vlan_id} ({name})"
+
+
+def vlan_label(vlan_id: int, name: str | None = None) -> str:
+    """A VLAN as text names it: VLAN 10 (corp), or VLAN 10 with no name."""
+    return f"VLAN {numbered_vlan(vlan_id, name)}"
 
 
 class PerEdge(UserModel):
@@ -114,7 +140,7 @@ Dhcp = DhcpServer | DhcpRelay | DhcpOff
 
 
 class VlanSettings(UserModel):
-    """A VLAN's settings apart from its ID and addressing."""
+    """A VLAN's settings apart from its name and addressing."""
 
     segment: SegmentName = GLOBAL_SEGMENT
     """The segment the VLAN belongs to, by name."""
@@ -131,7 +157,63 @@ class VlanSettings(UserModel):
 class Vlan(VlanSettings):
     """A VLAN on the profile's Edges."""
 
-    vlan_id: VlanId
-    """The 802.1Q VLAN ID, 1 to 4094; unique within the profile."""
+    name: Name
+    """The VLAN's name; no other VLAN of its segment has it, in any case."""
     addressing: Annotated[PerEdge | Shared, Field(discriminator="mode")]
     """Where the Edge's address comes from: per_edge or shared."""
+
+
+class NamedVlan(Protocol):
+    """A VLAN with a name of its own: a profile's or a local one."""
+
+    @property
+    def name(self) -> str:
+        """The VLAN's name."""
+        ...
+
+    @property
+    def segment(self) -> str:
+        """The segment the VLAN belongs to, by name."""
+        ...
+
+
+class VlanName(NamedTuple):
+    """A VLAN's name and the segment it is named in."""
+
+    name: str
+    segment: str
+
+
+def names_by_id(vlans: Mapping[int, NamedVlan]) -> dict[int, str]:
+    """The name of each of *vlans*, by VLAN ID."""
+    return {vlan_id: vlan.name for vlan_id, vlan in vlans.items()}
+
+
+type NameKey = tuple[str, str]
+
+
+def name_key(vlan: NamedVlan) -> NameKey:
+    """What the VCO keeps apart: the segment, and the name without regard to case."""
+    return vlan.segment, vlan.name.casefold()
+
+
+def same_name_problems(
+    at: FieldPath, vlans: Mapping[int, NamedVlan], *, what: str = "VLAN"
+) -> list[FieldProblem]:
+    """A problem for each of *vlans*, a map at *at*, named as an earlier one is."""
+    first: dict[NameKey, int] = {}
+    problems: list[FieldProblem] = []
+    for vlan_id, vlan in sorted(vlans.items()):
+        other = first.setdefault(name_key(vlan), vlan_id)
+        if other != vlan_id:
+            problems.append(
+                (
+                    (*at, str(vlan_id), "name"),
+                    (
+                        f"{what} {other} and {what} {vlan_id} are both named"
+                        f" {vlans[other].name} in {vlan.segment};"
+                        " give each its own name"
+                    ),
+                )
+            )
+    return problems

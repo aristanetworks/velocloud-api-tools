@@ -338,11 +338,11 @@ async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
     docs = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 12))
     report = await run(fake, docs, root)
     assert report.refused == (
-        "refused: Profile ut1-spoke vlans.guest.dhcp: last applied, files and"
+        "refused: Profile ut1-spoke vlans.20.dhcp: last applied, files and"
         " VCO all differ"
     )
     assert render_report(report) == (
-        f"{report.refused}\nprofiles/ut1-spoke.yaml vlans.guest.dhcp"
+        f"{report.refused}\nprofiles/ut1-spoke.yaml vlans.20.dhcp"
         ' (device settings): last applied {"lease":"4h","mode":"server","options":[]},'
         ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'

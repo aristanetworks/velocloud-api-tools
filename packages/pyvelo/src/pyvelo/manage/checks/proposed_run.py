@@ -1,16 +1,27 @@
 """What a check before a run is given."""
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
 from pyvelo.manage.load import Documents
+from pyvelo.manage.local_vlan_waits import KeptVlan, kept_vlans_by_profile
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import Seen
+from pyvelo.manage.safety import ScheduleInputs
+from pyvelo.manage.schedule_cascade import (
+    Found,
+    inputs_of,
+    less_covered,
+    steps_alone,
+)
 from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.steps import ResourceSteps, Write
 
 
 @dataclass(frozen=True)
@@ -24,6 +35,48 @@ class ProposedRun:
     plan: Plan
     after: AfterRun
     edges: EdgeReader
+
+    @cached_property
+    def _inputs(self) -> ScheduleInputs:
+        return inputs_of(self.plan, self.documents, self.seen)
+
+    @cached_property
+    def _steps(self) -> Found:
+        inputs = self._inputs
+        return less_covered(steps_alone(inputs, self.seen), inputs, self.seen)
+
+    def settings_write(self, key: ResourceKey) -> Write | None:
+        """The write of the device settings of *key*, if the run changes any."""
+        steps = self._steps.get(key, ResourceSteps())
+        return next(
+            (
+                step
+                for step in (*steps.build, *steps.remove)
+                if isinstance(step, Write)
+                and step.source == "deviceSettings"
+                and step.changes
+            ),
+            None,
+        )
+
+    def writes_first(self, edge: ResourceKey, profile: ResourceKey) -> bool:
+        """Whether the device settings of *edge* are written before *profile*'s.
+
+        A write that only removes comes after those of the resources that refer to it.
+        """
+        theirs = self.settings_write(profile)
+        if theirs is None or theirs.phase == "build":
+            return False
+        return self.settings_write(edge) is not None
+
+    @cached_property
+    def _kept_vlans(self) -> Mapping[str, Mapping[int, KeptVlan]]:
+        inputs = self._inputs
+        return kept_vlans_by_profile(inputs.comparisons, inputs.wanted, self.seen)
+
+    def kept_vlans(self, profile: str) -> Mapping[int, KeptVlan]:
+        """Each VLAN of *profile* that a held change keeps in the VCO, by VLAN ID."""
+        return self._kept_vlans.get(profile, {})
 
 
 type Check = Callable[[ProposedRun], Awaitable[Iterable[Problem]]]

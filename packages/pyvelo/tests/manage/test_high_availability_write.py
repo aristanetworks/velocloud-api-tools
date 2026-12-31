@@ -42,7 +42,7 @@ from vlan_override_helpers import (
 
 FIELD: Final = ("high_availability",)
 MAC: Final = f"{STATED_PAIR}  unique_lan_mac: true\n"
-GE1: Final = "GE1: {mode: access, vlan: corp}"
+GE1: Final = "GE1: {mode: access, vlan: 10}"
 KEPT_ACCESS: Final = (
     "GE1 joins the edge's high availability pair and must stay an enabled access port;"
     " turn it off (high_availability.mode: none) and apply first"
@@ -168,7 +168,7 @@ async def test_an_edge_overrides_the_port_for_its_pair_in_the_same_write(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    own = "overrides:\n  interfaces:\n    GE2: {mode: access, vlan: corp}\n"
+    own = "overrides:\n  interfaces:\n    GE2: {mode: access, vlan: 10}\n"
     folder = copy_hub_and_spokes(tmp_path)
     docs = stated(folder, remove="  GE2: {}\n", add=f"{own}{ON_GE2}")
     assert (await run(fake, docs, state)).ok
@@ -206,7 +206,7 @@ async def test_an_edge_in_a_cluster_takes_no_mode(tmp_path: Path, wanted: str) -
 @pytest.mark.parametrize(
     "now",
     [
-        "GE1: {mode: trunk, vlans: [corp, guest], untagged: drop}",
+        "GE1: {mode: trunk, vlans: [10, 20], untagged: drop}",
         "GE1: {mode: disabled}",
     ],
 )
@@ -426,7 +426,7 @@ async def test_no_edge_is_made_whose_pair_has_no_port_in_the_vco(
 async def test_an_override_the_pair_needs_is_not_given_up(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
-    own = "overrides:\n  interfaces:\n    GE1: {mode: access, vlan: corp}\n"
+    own = "overrides:\n  interfaces:\n    GE1: {mode: access, vlan: 10}\n"
     docs = stated(folder, remove="  GE1: {}\n", add=f"{own}{STATED_PAIR}")
     assert (await run(fake, docs, state)).ok
     spoke_port(fake, state, "GE1")["disabled"] = True

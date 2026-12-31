@@ -45,8 +45,8 @@ D, C, A, H = (
 )
 STRANGER: Final = ResourceKey("Edge", "stranger")
 HUB_1: Final = ResourceKey("Edge", "ut1-hub 1")
-ADDRESS: Final = ("vlans", "corp", "address")
-GUEST_DHCP: Final = ("vlans", "guest", "dhcp")
+ADDRESS: Final = ("vlans", "10", "address")
+GUEST_DHCP: Final = ("vlans", "20", "dhcp")
 RULES: Final = ("segments", "Global Segment", "firewall")
 RULE: Final = (*RULES, "allow-web")
 
@@ -69,7 +69,7 @@ PLAN: Final = Plan(
             SPOKE,
             change(ADDRESS, D),
             change(GUEST_DHCP, C),
-            change(("vlans", "corp", "segment"), A),
+            change(("vlans", "10", "segment"), A),
             change(RULE, D),
             change(("dns",), H),
         ),
@@ -105,7 +105,7 @@ def parse(*words: str, everything: bool = False) -> Selection:
 
 
 def test_a_selection_is_parsed_as_the_report_names_resources_and_fields() -> None:
-    assert parse("profile", "ut1-spoke", "vlans.corp.address", "edge", "ut1-hub 1") == (
+    assert parse("profile", "ut1-spoke", "vlans.10.address", "edge", "ut1-hub 1") == (
         Named(SPOKE, ADDRESS),
         Named(HUB_1),
     )
@@ -117,7 +117,7 @@ def test_a_selection_is_parsed_as_the_report_names_resources_and_fields() -> Non
 
 
 def test_a_selection_may_lead_with_a_report_lines_file() -> None:
-    assert parse("profiles/ut1-spoke.yaml", "vlans.corp.address", "edge", "x") == (
+    assert parse("profiles/ut1-spoke.yaml", "vlans.10.address", "edge", "x") == (
         Named(SPOKE, ADDRESS),
         Named(ResourceKey("Edge", "x")),
     )
@@ -190,14 +190,14 @@ def test_a_path_inside_a_list_item_is_refused_naming_the_item() -> None:
 
 def test_a_selection_naming_nothing_to_settle_is_refused_naming_each() -> None:
     selection = (
-        Named(SPOKE, ("vlans", "corp", "segment")),
+        Named(SPOKE, ("vlans", "10", "segment")),
         Named(SPOKE, ("dns", "servers")),
         Named(STRANGER),
         Named(SPOKE_1),
         Named(SPOKE, ADDRESS),
     )
     assert refusal(selection) == (
-        "refused: Profile ut1-spoke vlans.corp.segment: no drift or conflict to"
+        "refused: Profile ut1-spoke vlans.10.segment: no drift or conflict to"
         " rollback\n"
         "refused: Profile ut1-spoke dns.servers: cannot be read: held: unreadable;"
         " nothing to rollback\n"

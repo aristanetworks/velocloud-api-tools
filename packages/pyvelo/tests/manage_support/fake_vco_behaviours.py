@@ -439,10 +439,20 @@ def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
     return {"affectedRows": 1, "rows": 1}
 
 
+def _refuse_equal_names(rows: list[Row]) -> None:
+    named: dict[tuple[object, str], object] = {}
+    for row in rows:
+        key = (row.get("segmentId"), str(row.get("name")).casefold())
+        other = named.setdefault(key, row["vlanId"])
+        if other != row["vlanId"]:
+            raise RpcError(-32603, f"SEN00000005 {other} {row['vlanId']} {key}", None)
+
+
 def _on_edge_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     edge_write = new.get("configurationId") in _edge_configurations(store)
     if old is None or new.get("name") != SETTINGS or not edge_write:
         return
+    _refuse_equal_names(_networks(new["data"]))
     unaddressed = [
         row["vlanId"]
         for row in _networks(new["data"])

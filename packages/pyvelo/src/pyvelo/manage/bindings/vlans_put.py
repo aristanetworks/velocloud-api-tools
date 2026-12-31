@@ -19,17 +19,14 @@ from pyvelo.manage.model.vlan import PerEdge, Vlan, prefix_length
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.manage.supported import SUPPORTED_VLAN_PREFIXES
 
-type _Named = tuple[str, Vlan]
 
-
-def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
-    name, vlan = named
+def _patch(wire: ProfileWire, row: dict[str, Json], vlan: Vlan) -> None:
     length = prefix_length(vlan.addressing)
     if length not in SUPPORTED_VLAN_PREFIXES:
-        raise PutError(f"vlan {name!r}: a /{length} prefix is not supported yet")
+        raise PutError(f"vlan {vlan.name!r}: a /{length} prefix is not supported yet")
     pool = dhcp_pool(length)
     row |= {
-        "name": name,
+        "name": vlan.name,
         "segmentId": segment_id(wire, vlan.segment),
         **pool.wire(),
         "pingResponse": vlan.ping_response,
@@ -53,18 +50,18 @@ def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
 
 
 def put_vlans(
-    wire: ProfileWire, value: Mapping[str, Vlan], ctx: Desired
+    wire: ProfileWire, value: Mapping[int, Vlan], ctx: Desired
 ) -> ProfileWire:
     """*wire* with its VLAN rows made *value*; port rows are left as they are."""
     del ctx
     segments = segment_ids(wire)
 
-    def stamp(vlan_id: int, named: _Named) -> dict[str, Json]:
-        per_edge = isinstance(named[1].addressing, PerEdge)
+    def stamp(vlan_id: int, vlan: Vlan) -> dict[str, Json]:
+        per_edge = isinstance(vlan.addressing, PerEdge)
         row = stamped(
             "per_edge_vlan_row" if per_edge else "shared_vlan_row", vlanId=vlan_id
         )
-        _patch(wire, row, named)
+        _patch(wire, row, vlan)
         return row
 
     def change(module: dict[str, Json]) -> None:
@@ -72,10 +69,10 @@ def put_vlans(
         lan["networks"] = list[Json](
             put_keyed(
                 rows_at(lan, "networks"),
-                {vlan.vlan_id: (name, vlan) for name, vlan in value.items()},
+                value,
                 vlan_id_of,
-                lambda row, named: read_vlan(row, segments) == named,
-                lambda row, named: _patch(wire, row, named),
+                lambda row, vlan: read_vlan(row, segments) == (vlan_id_of(row), vlan),
+                lambda row, vlan: _patch(wire, row, vlan),
                 stamp,
                 ordered=False,
             )

@@ -153,7 +153,7 @@ def _plain_lines(document: BaseModel, *, flow: bool) -> list[str]:
     yaml.width = 4096
     dump: Json = document.model_dump(mode="json", exclude_defaults=True)
     stream = StringIO()
-    yaml.dump(node(dump) if flow else dump, stream)
+    yaml.dump(node(dump, type(document)) if flow else dump, stream)
     return stream.getvalue().splitlines()
 
 

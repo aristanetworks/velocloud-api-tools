@@ -18,12 +18,12 @@ from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 
 NO_ADDRESSES: Final = dict.fromkeys(lan_ports("edge6X0"), EdgeInterface())
 SPOKE_1_VLANS: Final = {
-    "corp": EdgeVlan(address=IPv4Interface("10.1.10.1/24")),
-    "guest": EdgeVlan(address=IPv4Interface("10.1.20.1/24")),
+    10: EdgeVlan(address=IPv4Interface("10.1.10.1/24")),
+    20: EdgeVlan(address=IPv4Interface("10.1.20.1/24")),
 }
 SPOKE_2_VLANS: Final = {
-    "corp": EdgeVlan(address=IPv4Interface("10.2.10.1/24")),
-    "guest": EdgeVlan(address=IPv4Interface("10.2.20.1/24")),
+    10: EdgeVlan(address=IPv4Interface("10.2.10.1/24")),
+    20: EdgeVlan(address=IPv4Interface("10.2.20.1/24")),
 }
 HUB_GE4: Final = EdgeInterface(address=IPv4Interface("192.0.2.2/30"))
 
@@ -42,7 +42,7 @@ def row(rows: list[Any], key: str, value: object) -> Any:
     return next(r for r in rows if r[key] == value)
 
 
-def read_vlans(stage: str, name: str) -> Read[dict[str, EdgeVlan]]:
+def read_vlans(stage: str, name: str) -> Read[dict[int, EdgeVlan]]:
     return EdgeLan(*edge_at(stage, name)).addresses
 
 
@@ -61,7 +61,7 @@ def test_a_shared_vlan_copy_on_the_edge_is_not_an_address() -> None:
     assert (voice["cidrIp"], voice["override"]) == ("172.16.30.1", False)
     found = read_vlans("17-spoke-edges", "ut1-spoke-1")
     assert not isinstance(found, Unrepresentable)
-    assert "voice" not in found
+    assert 30 not in found
 
 
 def test_rows_a_profile_write_adds_read_as_no_address_yet() -> None:
@@ -69,7 +69,7 @@ def test_rows_a_profile_write_adds_read_as_no_address_yet() -> None:
         "02-profile-vlan-edge-rows.1-add-vlan-and-change-lease", "chk-2-e", WRITE_CHECKS
     )
     assert EdgeLan(wire, names).addresses == {
-        "corp": EdgeVlan(address=IPv4Interface("10.42.10.1/24"))
+        10: EdgeVlan(address=IPv4Interface("10.42.10.1/24"))
     }
 
 
@@ -91,7 +91,7 @@ def test_spoke_edges_list_every_port_with_no_address() -> None:
 
 def test_an_overridden_edge_vlan_is_left_to_the_overrides() -> None:
     assert read_vlans("18-spoke2-guest-override", "ut1-spoke-2") == {
-        "corp": SPOKE_2_VLANS["corp"]
+        10: SPOKE_2_VLANS[10]
     }
     assert read_vlans("18-spoke2-guest-override", "ut1-spoke-1") == SPOKE_1_VLANS
     observation = read_edge(*edge_at("18-spoke2-guest-override", "ut1-spoke-2"))
@@ -109,7 +109,7 @@ def test_edge_without_a_row_for_a_profile_vlan_holds_vlans() -> None:
         networks.remove(row(networks, "vlanId", 30))
 
     assert held_vlans(no_voice) == {
-        ("vlans",): "the edge does not carry VLAN voice: it has no row for it"
+        ("vlans",): "the edge does not carry VLAN 30 (voice): it has no row for it"
     }
 
 
@@ -119,7 +119,8 @@ def test_edge_without_vlan_rows_holds_vlans() -> None:
 
     assert held_vlans(no_rows) == {
         ("vlans",): (
-            "the edge does not carry VLANs corp, guest, voice: it has no rows for them"
+            "the edge does not carry VLANs 10 (corp), 20 (guest), 30 (voice):"
+            " it has no rows for them"
         )
     }
 
@@ -344,7 +345,7 @@ def test_an_edge_prefix_and_pool_the_profile_lacks_read_as_the_edges() -> None:
     assert wire.profile is not None
     wire = dataclasses.replace(wire, profile=edited(wire.profile, corp_only))
     assert EdgeLan(wire, names).addresses == {
-        "corp": EdgeVlan(
+        10: EdgeVlan(
             address=IPv4Interface("10.42.10.1/25"), pool=Pool(start=13, size=100)
         )
     }

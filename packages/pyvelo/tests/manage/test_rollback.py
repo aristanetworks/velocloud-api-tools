@@ -38,9 +38,9 @@ from schedule_documents import (
 from schedule_helpers import GROUP, HUB_1, SPOKE, SPOKE_2
 from state_helpers import stored
 
-ADDRESS: Final = ("vlans", "corp", "address")
+ADDRESS: Final = ("vlans", "10", "address")
 SEGMENT: Final = "Global Segment"
-GUEST_DHCP: Final = ("vlans", "guest", "dhcp")
+GUEST_DHCP: Final = ("vlans", "20", "dhcp")
 LEASE_8: Final = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 12))
 
 

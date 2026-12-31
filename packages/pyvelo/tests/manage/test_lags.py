@@ -147,7 +147,7 @@ async def test_a_switched_port_that_joins_leaves_its_vlans_until_it_is_back(
     tmp_path: Path,
 ) -> None:
     fake, state = await with_lags_applied(
-        tmp_path, {}, {"GE1": {"mode": "access", "vlan": "guest"}}
+        tmp_path, {}, {"GE1": {"mode": "access", "vlan": 20}}
     )
     assert switched_ports(fake, state) == ["GE1"]
     joined = with_lags(tmp_path, {"LAG1": lag("GE1")})
@@ -557,8 +557,8 @@ async def test_a_lag_is_not_taken_over_from_a_profile_row_it_cannot_copy(
     if edge != "ut1-spoke-2":
         data = yaml.safe_load((folder / SPOKE_2_FILE).read_text())
         vlans = {
-            "corp": {"address": "10.7.10.1/24"},
-            "guest": {"address": "10.7.20.1/24"},
+            10: {"address": "10.7.10.1/24"},
+            20: {"address": "10.7.20.1/24"},
         }
         data |= {"name": edge, "vlans": vlans}
         file = (folder / SPOKE_2_FILE).with_name(f"{edge}.yaml")

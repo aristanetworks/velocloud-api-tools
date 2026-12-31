@@ -297,7 +297,7 @@ async def test_other_drift_still_shows_when_a_stopped_swap_is_finished(
     shorten_guest_lease(fake, configuration_named(fake, SPOKE.name))
     report = await run(fake, documents(AFTER), tmp_path)
     assert not report.ok
-    assert "vlans.guest.dhcp" in render_report(report)
+    assert "vlans.20.dhcp" in render_report(report)
     assert sent(fake, since) == [*SWAP]
 
 
