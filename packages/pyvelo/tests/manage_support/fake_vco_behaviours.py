@@ -40,6 +40,7 @@ EDGE_KEPT: Final = (
     "netmask",
     "baseDhcpAddr",
     "numDhcpAddr",
+    "staticReserved",
     "fixedIp",
 )
 SHARED_KEPT: Final = ("fixedIp",)
