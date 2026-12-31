@@ -5,7 +5,7 @@
 
 from typing import Any
 
-from pydantic import MISSING
+from pydantic import MISSING, SecretStr
 
 from pyvelo.core import (
     VcoModel,
@@ -32,7 +32,7 @@ class ExportMetadataResult(VcoModel):
     job_id: int | None | MISSING = MISSING
     enterprise_id: int | None | MISSING = MISSING
     status: str | None | MISSING = MISSING
-    secret_key: str | None | MISSING = MISSING
+    secret_key: SecretStr | None | MISSING = MISSING
     file_size: int | None | MISSING = MISSING
     hmac: str | None | MISSING = MISSING
     created: VcoTimestamp | None | MISSING = MISSING

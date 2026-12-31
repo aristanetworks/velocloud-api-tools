@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import MISSING, Field
+from pydantic import MISSING, Field, SecretStr
 
 from pyvelo.client.enums.common import PendingActionStatus
 from pyvelo.client.enums.diagnostic_bundles import DiagnosticBundleType
@@ -108,7 +108,7 @@ class DiagnosticBundle(VcoModel):
     status: PendingActionStatus | MISSING = MISSING
     edge_response: dict[str, Any] | None | MISSING = MISSING
     download_url: str | None | MISSING = MISSING
-    download_token: str | None | MISSING = MISSING
+    download_token: SecretStr | None | MISSING = MISSING
     response_data: str | dict[str, Any] | None | MISSING = MISSING
     reason: str | None | MISSING = MISSING
     upload_details: dict[str, Any] | None | MISSING = MISSING

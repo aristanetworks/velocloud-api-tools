@@ -47,6 +47,12 @@ def dig(value: Json, *path: str) -> Json:
     return value
 
 
+def path_text(path: JsonPath, *, name: Callable[[str], str] = str) -> str:
+    """*path* as text, such as ``rules[0].match``, each key as *name* writes it."""
+    steps = [f"[{s}]" if isinstance(s, int) else f".{name(s)}" for s in path]
+    return "".join(steps).removeprefix(".")
+
+
 def whole(value: object) -> int | None:
     """*value* if it is an int and not a bool, else None."""
     return value if isinstance(value, int) and not isinstance(value, bool) else None

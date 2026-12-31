@@ -3,7 +3,7 @@ from typing import Any, Final
 import httpx2
 import pytest
 from manage_testing import MockVcoClient, ObjectStore, RpcError, make_module_json
-from pydantic import RootModel
+from pydantic import RootModel, SecretStr
 from pyvelo.client.enums.edge import ActivationState
 from pyvelo.client.enums.enterprise import (
     EnterpriseServicesParamsWith,
@@ -559,16 +559,21 @@ async def test_a_canceled_reactivation_leaves_the_first_key_and_the_later_expiry
         (edge,) = await client.enterprise.get_enterprise_edges.where(
             EVERY_EDGE_STATE
         ).send(GetEnterpriseEdges(edge_ids=[7]))
-        return edge.activation_state, edge.activation_key, edge.activation_key_expires
+        assert isinstance(edge.activation_key, SecretStr)
+        return (
+            edge.activation_state,
+            edge.activation_key.get_secret_value(),
+            edge.activation_key_expires,
+        )
 
     request, cancel = RequestEdgeReactivation(edge_id=7), CancelEdgeReactivation(id_=7)
     with pytest.raises(VcoError, match="for this operation: ACTIVATED"):
         _ = await client.edge.cancel_edge_reactivation.send(cancel)
     made = await client.edge.request_edge_reactivation.send(request)
-    assert made.activation_key != "FIRST"
+    assert made.activation_key.get_secret_value() != "FIRST"
     assert await activation() == (
         "REACTIVATION_PENDING",
-        made.activation_key,
+        made.activation_key.get_secret_value(),
         made.activation_key_expires,
     )
     with pytest.raises(VcoError, match="for this operation: REACTIVATION_PENDING"):
@@ -586,10 +591,10 @@ async def test_a_renewal_replaces_the_key_in_any_state(state: ActivationState) -
     made = await client.edge.renew_edge_activation_key.send(
         RenewEdgeActivationKey(id_=7)
     )
-    assert made.activation_key != "FIRST"
+    assert made.activation_key.get_secret_value() != "FIRST"
     assert (edge["activationState"], edge["activationKey"]) == (
         state,
-        made.activation_key,
+        made.activation_key.get_secret_value(),
     )
 
 

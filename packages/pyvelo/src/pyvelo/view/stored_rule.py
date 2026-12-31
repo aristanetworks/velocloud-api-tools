@@ -15,6 +15,7 @@ from pyvelo.core.json import (
     is_dict,
     is_list,
     json_leaves,
+    path_text,
     same_json,
 )
 from pyvelo.core.narrowing import is_int
@@ -31,7 +32,7 @@ class Problem(NamedTuple):
     @property
     def field(self) -> str:
         """The field's path as text."""
-        return _path_text(self.path)
+        return path_text(self.path, name=shown_name)
 
     @property
     def full(self) -> str:
@@ -54,11 +55,6 @@ def _inside(value: Json, step: str | int) -> Json | Absent:
     if isinstance(step, str):
         return value.get(step, ABSENT) if is_dict(value) else ABSENT
     return value[step] if is_list(value) and step < len(value) else ABSENT
-
-
-def _path_text(path: JsonPath) -> str:
-    steps = [f"[{s}]" if isinstance(s, int) else f".{shown_name(s)}" for s in path]
-    return "".join(steps).removeprefix(".")
 
 
 @final

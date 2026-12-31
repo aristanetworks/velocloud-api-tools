@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Generator
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import MISSING, ConfigDict, Discriminator, Field
+from pydantic import MISSING, ConfigDict, Discriminator, Field, SecretStr
 
 from pyvelo.core import Alias, VcoModel
 
@@ -18,7 +18,7 @@ from .common import ProviderCategory, RoutingPolicy, TunnelingProtocol, TunnelMo
 
 class RadiusServer(VcoModel):
     port: int
-    secret: str | MISSING = MISSING
+    secret: SecretStr | MISSING = MISSING
     server: str | MISSING = MISSING
     accounting_port: int | Literal[""] | MISSING = MISSING
 
@@ -43,7 +43,7 @@ class TacacsServer(VcoModel):
 
 class TacacsServiceData(VcoModel):
     type_: Annotated[Literal["Tacacs"], Alias("type")] = "Tacacs"
-    shared_secret: str
+    shared_secret: SecretStr
     servers: list[TacacsServer]
 
 
@@ -91,7 +91,7 @@ class LoadSharingMethod(VcoModel):
 
 class DataCenterAuthentication(VcoModel):
     type_: Annotated[Literal["FQDN", "IPv4", "USER_FQDN"], Alias("type")]
-    key: str
+    key: SecretStr
 
 
 class BgpFilter(VcoModel):
@@ -162,7 +162,7 @@ class IaasSubscription(VcoModel):
 
 class AzureVendorSpecificData(VcoModel):
     client_id: str
-    client_secret: str
+    client_secret: SecretStr
     tenant_id: str
     subscription: IaasSubscription
 
@@ -175,9 +175,9 @@ class AzureSubscriptionData(VcoModel):
 class ZscalerVendorSpecificData(VcoModel):
     api_host: str
     api_path: str
-    api_token: str
+    api_token: SecretStr
     domain: str
-    password: str
+    password: SecretStr
     username: str
 
 
@@ -188,9 +188,9 @@ class ZscalerSubscriptionData(VcoModel):
 
 
 class AwsVendorSpecificData(VcoModel):
-    access_key: str
-    secret_key: str
-    session_token: str | MISSING = MISSING
+    access_key: SecretStr
+    secret_key: SecretStr
+    session_token: SecretStr | MISSING = MISSING
 
 
 class AwsSubscriptionData(VcoModel):
@@ -200,7 +200,7 @@ class AwsSubscriptionData(VcoModel):
 
 class SseVendorSpecificData(VcoModel):
     username: str
-    password: str
+    password: SecretStr
     cloud_type: str | MISSING = MISSING
     tenant_id: str | MISSING = MISSING
     expiry: bool | MISSING = MISSING
@@ -262,7 +262,7 @@ class NetflowFilterData(VcoModel):
 
 class LocalUiCredentialsData(VcoModel):
     configuration_id: int | MISSING = MISSING
-    password: str
+    password: SecretStr
     username: str
 
 
@@ -315,7 +315,7 @@ class EdgeHubClusterServiceData(VcoModel):
 
 class BaseCloudSecurityCredentials(VcoModel):
     username: str
-    password: str
+    password: SecretStr
     validated: bool
 
 
@@ -326,7 +326,7 @@ class SymantecCloudSecurityCredentials(BaseCloudSecurityCredentials):
 class ZscalerCloudSecurityCredentials(BaseCloudSecurityCredentials):
     api_host: str | None
     api_path: str
-    api_token: str | MISSING = MISSING
+    api_token: SecretStr | MISSING = MISSING
 
 
 class L7HealthCheck(VcoModel):

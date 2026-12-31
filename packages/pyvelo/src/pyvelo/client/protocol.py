@@ -27,6 +27,7 @@ from anyio import current_effective_deadline, move_on_after
 from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from pyvelo.client._hidden_secrets import refuse_hidden_secrets
 from pyvelo.client._stream_cursor import vco_fingerprint
 from pyvelo.client.attributes import OperationAttributes, helper
 from pyvelo.client.auth import VcoAuth
@@ -194,6 +195,15 @@ async def guard_tls_handshake(request: httpx2.Request) -> None:
             stream = None
 
     _ = request.extensions.setdefault("trace", trace)
+
+
+def _request_text(method: str, request: VcoModel) -> str:
+    """The JSON-RPC request for *method*, refused if it holds a hidden secret."""
+    content = JsonRpcRequest(method=method, params=request).model_dump_json(
+        by_alias=True
+    )
+    refuse_hidden_secrets(method, content)
+    return content
 
 
 def check_rpc_result[T](method: str, response: JsonRpcResponse[T]) -> T:
@@ -474,8 +484,7 @@ class VcoClientProtocol(Protocol):
         response_type = JsonRpcResponse[page_type]
 
         while True:
-            rpc_request = JsonRpcRequest(method=method, params=page_request)
-            content = rpc_request.model_dump_json(by_alias=True)
+            content = _request_text(method, page_request)
             response = await self._send_request(
                 "POST",
                 "/portal/",
@@ -542,8 +551,7 @@ class VcoClientProtocol(Protocol):
         ``VcoOperationError`` and an empty result ``VcoEmptyResultError``.
         """
         self._refuse_writes(method)
-        rpc_request = JsonRpcRequest(method=method, params=request)
-        content = rpc_request.model_dump_json(by_alias=True)
+        content = _request_text(method, request)
         response = await self._send_request(
             "POST",
             "/portal/",
@@ -595,8 +603,7 @@ class VcoClientProtocol(Protocol):
         cursors belongs to :meth:`paged`.
         """
         self._refuse_writes(method)
-        rpc_request = JsonRpcRequest(method=method, params=request)
-        content = rpc_request.model_dump_json(by_alias=True)
+        content = _request_text(method, request)
         response = await self._send_request(
             "POST",
             "/portal/",

@@ -4,7 +4,6 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, MutableMapping
-from contextlib import AbstractContextManager, asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
 import anyio
@@ -21,13 +20,7 @@ from pyvelo.client import (
     VcoWebSocketTimeoutError,
 )
 
-
-def _mock_session(
-    session: Callable[[str], AsyncGenerator[AsyncMock]],
-) -> AbstractContextManager[object]:
-    return patch.object(
-        httpx2.AsyncClient, "websocket", staticmethod(asynccontextmanager(session))
-    )
+from ._websocket_support import messages_after_token, mock_session
 
 
 @pytest.mark.parametrize("reconnect", [False, True])
@@ -67,7 +60,7 @@ async def test_reader_owns_each_session_even_when_closed_by_a_different_task(
         asyncio.timeout(2),
         VcoClient("vco.example.net", "test-token") as client,
     ):
-        with _mock_session(session):
+        with mock_session(session):
             async with client.websocket() as ws:
                 await receiving.wait()
                 assert ws.connected
@@ -111,7 +104,7 @@ async def test_handshake_failure_closes_session(
             async with client.websocket():
                 pytest.fail("unexpected successful handshake")
 
-        with _mock_session(session):
+        with mock_session(session):
             if mode == "group":
                 async with anyio.create_task_group() as workers:
                     workers.start_soon(connect)
@@ -192,13 +185,13 @@ async def test_concurrent_and_nested_borrowers_share_one_client_session() -> Non
         opening.set()
         await release.wait()
         ws = AsyncMock()
-        ws.receive_text.side_effect = _messages()
+        ws.receive_text.side_effect = messages_after_token()
         try:
             yield ws
         finally:
             closed.set()
 
-    with _mock_session(session):
+    with mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -224,20 +217,6 @@ async def test_concurrent_and_nested_borrowers_share_one_client_session() -> Non
         assert closed.is_set()
 
 
-def _messages() -> Callable[[], Awaitable[str]]:
-    initial = True
-
-    async def receive() -> str:
-        nonlocal initial
-        if initial:
-            initial = False
-            return '{"token":"test-token"}'
-        await asyncio.Event().wait()
-        raise AssertionError
-
-    return receive
-
-
 async def test_buffered_disconnect_waits_for_replacement_handshake() -> None:
     replacing = asyncio.Event()
     release = asyncio.Event()
@@ -249,7 +228,7 @@ async def test_buffered_disconnect_waits_for_replacement_handshake() -> None:
             ws.receive_text.side_effect = ['{"token":"first"}', WebSocketDisconnect()]
         else:
             await release.wait()
-            ws.receive_text.side_effect = _messages()
+            ws.receive_text.side_effect = messages_after_token()
         yield ws
 
     async with asyncio.timeout(2), VcoClient("vco.example.net", "test-token") as client:
@@ -258,7 +237,7 @@ async def test_buffered_disconnect_waits_for_replacement_handshake() -> None:
             async with client.websocket() as ws:
                 return ws.connected
 
-        with _mock_session(session):
+        with mock_session(session):
             task = asyncio.create_task(enter())
             await replacing.wait()
             await asyncio.sleep(0)
@@ -274,7 +253,7 @@ async def test_cancelled_close_releases_pending_before_transport_finishes() -> N
 
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         ws = AsyncMock()
-        ws.receive_text.side_effect = _messages()
+        ws.receive_text.side_effect = messages_after_token()
         ws.send_text.side_effect = lambda _payload: sent.set()
         try:
             yield ws
@@ -284,7 +263,7 @@ async def test_cancelled_close_releases_pending_before_transport_finishes() -> N
             closed.set()
 
     async with asyncio.timeout(2), VcoClient("vco.example.net", "test-token") as client:
-        with _mock_session(session):
+        with mock_session(session):
             async with client.websocket() as ws:
                 pending = asyncio.create_task(ws.list_diagnostics(uuid.uuid4()))
                 await sent.wait()
@@ -327,7 +306,7 @@ async def test_duplicate_request_keeps_original_reply() -> None:
         ws.send_text.side_effect = lambda _payload: sent.set()
         yield ws
 
-    with _mock_session(session):
+    with mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -346,13 +325,13 @@ async def test_standalone_socket_closes_on_last_exit() -> None:
 
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         ws = AsyncMock()
-        ws.receive_text.side_effect = _messages()
+        ws.receive_text.side_effect = messages_after_token()
         try:
             yield ws
         finally:
             closed.set()
 
-    with _mock_session(session):
+    with mock_session(session):
         async with httpx2.AsyncClient() as http:
             socket = VcoWebSocket("vco.example.net", http)
             async with socket:
@@ -390,7 +369,7 @@ async def test_reader_failure_releases_replies_before_session_exit(
             draining.set()
             await release.wait()
 
-    with _mock_session(session):
+    with mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -414,7 +393,7 @@ async def test_client_exit_refuses_a_new_socket_while_the_reader_drains() -> Non
 
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         transport = AsyncMock()
-        transport.receive_text.side_effect = _messages()
+        transport.receive_text.side_effect = messages_after_token()
         try:
             yield transport
         finally:
@@ -425,7 +404,7 @@ async def test_client_exit_refuses_a_new_socket_while_the_reader_drains() -> Non
         async with client, client.websocket():
             pass
 
-    with _mock_session(session):
+    with mock_session(session):
         async with asyncio.timeout(2):
             task = asyncio.create_task(run())
             await draining.wait()
@@ -439,12 +418,12 @@ async def test_client_exit_refuses_a_new_socket_while_the_reader_drains() -> Non
 
 async def test_cancelled_scope_skips_handshake_and_send() -> None:
     transport = AsyncMock()
-    transport.receive_text.side_effect = _messages()
+    transport.receive_text.side_effect = messages_after_token()
 
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         yield transport
 
-    with _mock_session(session):
+    with mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -479,12 +458,12 @@ async def test_cancelled_borrower_leaves_shared_handshake_running() -> None:
         try:
             await release.wait()
             transport = AsyncMock()
-            transport.receive_text.side_effect = _messages()
+            transport.receive_text.side_effect = messages_after_token()
             yield transport
         finally:
             closed.set()
 
-    with _mock_session(session):
+    with mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -538,7 +517,7 @@ async def test_last_borrower_cancellation_stops_reconnect_backoff() -> None:
             stopped.set()
 
     with (
-        _mock_session(session),
+        mock_session(session),
         patch("pyvelo.client.websocket.sleep", backoff),
     ):
         async with (
@@ -563,13 +542,13 @@ async def test_session_exit_error_during_close_is_quiet(
 ) -> None:
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         transport = AsyncMock()
-        transport.receive_text.side_effect = _messages()
+        transport.receive_text.side_effect = messages_after_token()
         try:
             yield transport
         finally:
             raise OSError("connection already closed")
 
-    with _mock_session(session):
+    with mock_session(session):
         async with (
             VcoClient("vco.example.net", "test-token") as client,
             client.websocket(),
