@@ -2,7 +2,6 @@
 
 from typing import ClassVar, override
 
-from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.schemas.enterprise import GetEnterpriseNetworkSegments
 from pyvelo.core.identity import (
     IdentityKey,
@@ -69,7 +68,7 @@ class SegmentResolver(BaseResolver[SegmentIdentity]):
                 segment_id=seg_id,
                 object_id=obj_id,
                 logical_id=logical_id,
-                type_=NetworkSegmentType(seg.type_),
+                type_=seg.type_,
             )
             self._register(
                 name,
