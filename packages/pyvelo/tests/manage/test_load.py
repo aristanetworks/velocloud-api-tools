@@ -66,9 +66,9 @@ overrides:
   interfaces:
     GE3: {mode: wan, addressing: dhcp, advertise: false}
   vlans:
-    guest: {address: 10.1.20.1/24, advertise: true}
+    20: {address: 10.1.20.1/24, advertise: true}
 local_vlans:
-  cams: {vlan_id: 40, address: 10.1.40.1/24, advertise: true}
+  40: {name: cams, address: 10.1.40.1/24, advertise: true}
 """
 
 
@@ -77,22 +77,23 @@ local_vlans:
     [
         (SPOKE, "models.edge6X0.interfaces.GE3"),
         (SPOKE, "models.edge6X0.interfaces.SFP1"),
-        (SPOKE, "vlans.corp"),
+        (SPOKE, "vlans.10"),
         (SPOKE_1, "overrides.interfaces.GE3"),
-        (SPOKE_1, "overrides.vlans.guest"),
-        (SPOKE_1, "local_vlans.cams"),
+        (SPOKE_1, "overrides.vlans.20"),
+        (SPOKE_1, "local_vlans.40"),
     ],
 )
 def test_a_port_or_vlan_that_does_not_state_advertise_is_refused(
     root: Path, file: PurePosixPath, path: str
 ) -> None:
     edit(root, SPOKE_1, "  GE3: {}\n", "")
-    edit(root, SPOKE_1, "  guest: {address: 10.1.20.1/24}\n", "")
+    edit(root, SPOKE_1, "  20: {address: 10.1.20.1/24}\n", "")
     with (root / SPOKE_1).open("a") as edge:
         edge.write(TAKEN_OVER)
     load_documents(root)
     document = yaml.safe_load((root / file).read_text())
-    del functools.reduce(operator.getitem, path.split("."), document)["advertise"]
+    steps = [int(step) if step.isdecimal() else step for step in path.split(".")]
+    del functools.reduce(operator.getitem, steps, document)["advertise"]
     (root / file).write_text(yaml.safe_dump(document))
     told = "not stated; write advertise: true or advertise: false"
     assert problems_of(root) == (Problem(file, f"{path}.advertise", told),)
@@ -134,11 +135,11 @@ def test_untagged_off_is_a_string_not_a_boolean() -> None:
     assert load_yaml("untagged: off\n", SPOKE) == {"untagged": "off"}
 
 
-def test_untagged_off_fails_as_unknown_vlan(root: Path) -> None:
+def test_untagged_off_fails_as_no_vlan_id(root: Path) -> None:
     edit(root, str(SPOKE), "untagged: drop", "untagged: off")
     [problem] = problems_of(root)
     assert problem.file == SPOKE
-    assert "off" in problem.message
+    assert problem.message.startswith("off is not drop or a VLAN ID;")
     assert "boolean" not in problem.message.lower()
 
 
@@ -146,11 +147,11 @@ def test_vlan_named_no_is_a_string(root: Path) -> None:
     edit(
         root,
         str(SPOKE),
-        "  voice:\n",
-        "  no:\n    vlan_id: 40\n    addressing: {mode: per_edge}\n"
-        "    advertise: true\n  voice:\n",
+        "  30:\n",
+        "  40:\n    name: no\n    addressing: {mode: per_edge}\n"
+        "    advertise: true\n  30:\n",
     )
-    assert "no" in load_documents(root).profiles["ut1-spoke"].vlans
+    assert load_documents(root).profiles["ut1-spoke"].vlans[40].name == "no"
 
 
 def test_a_segment_named_with_a_number_key_loads(root: Path) -> None:
@@ -167,7 +168,7 @@ def test_sexagesimal_lease_is_refused(root: Path) -> None:
     edit(root, str(SPOKE), "lease: 4h", "lease: 1:30")
     [problem] = problems_of(root)
     assert problem.file == SPOKE
-    assert problem.location == "vlans.guest.dhcp.lease"
+    assert problem.location == "vlans.20.dhcp.lease"
 
 
 def test_duplicate_key_names_its_line(root: Path) -> None:
@@ -266,7 +267,7 @@ def test_a_lease_the_vco_refuses_is_refused(root: Path) -> None:
     edit(root, str(SPOKE), "lease: 4h", "lease: 2h")
     [problem] = problems_of(root)
     assert (problem.location, problem.message) == (
-        "vlans.guest.dhcp.lease",
+        "vlans.20.dhcp.lease",
         "a lease of 2h is refused by the VCO; write one of 15m, 1h, 4h, 12h, 24h, 168h",
     )
 
@@ -305,25 +306,27 @@ def test_unhashable_key_does_not_hide_other_files(root: Path) -> None:
 
 
 def test_each_in_file_problem_is_its_own_problem(root: Path) -> None:
-    edit(root, str(SPOKE), "vlan_id: 20", "vlan_id: 10")
+    edit(root, str(SPOKE), "name: guest", "name: corp")
     edit(
         root,
         str(SPOKE),
-        "GE1: {mode: access, vlan: corp}",
-        "GE1: {mode: access, vlan: nope}",
+        "GE1: {mode: access, vlan: 10}",
+        "GE1: {mode: access, vlan: 25}",
     )
     with pytest.raises(DocumentError) as caught:
         load_documents(root)
     assert caught.value.problems == (
         Problem(
             SPOKE,
-            "vlans",
-            "VLAN ID 10 is used by corp, guest; give each VLAN its own ID",
+            "vlans.20.name",
+            "VLAN 10 and VLAN 20 are both named corp in Global Segment;"
+            " give each its own name",
         ),
         Problem(
             SPOKE,
             "models.edge6X0.interfaces.GE1.vlan",
-            "unknown VLAN nope; name one of the profile's vlans: corp, guest, voice",
+            "unknown VLAN 25; name one of the profile's vlans:"
+            " 10 (corp), 20 (corp), 30 (voice)",
         ),
     )
     assert len(str(caught.value).splitlines()) == 2
@@ -354,15 +357,15 @@ class EmptyKey(NamedTuple):
         EmptyKey("edges/ut1-spoke-1.yaml", "  GE1: {}", "  GE1:{}", "interfaces.GE1"),
         EmptyKey(
             "edges/ut1-spoke-1.yaml",
-            "  corp: {address: 10.1.10.1/24}",
+            "  10: {address: 10.1.10.1/24}",
             "  100:{}",
             "vlans.100",
         ),
         EmptyKey(
             str(SPOKE),
-            "dhcp: {mode: server, lease: 24h}\n  guest:",
-            "dhcp:{}\n  guest:",
-            "vlans.corp.dhcp",
+            "dhcp: {mode: server, lease: 24h}\n  20:",
+            "dhcp:{}\n  20:",
+            "vlans.10.dhcp",
         ),
         EmptyKey(
             str(SPOKE),
@@ -430,8 +433,8 @@ EMPTY_ITEM = "the list item is empty; give a value or remove the item"
         ),
         EmptyKey(
             str(SPOKE),
-            "vlans: [corp, guest, voice]",
-            "vlans: [corp, ~, voice]",
+            "vlans: [10, 20, 30]",
+            "vlans: [10, ~, 30]",
             "models.edge6X0.interfaces.GE2.vlans.1",
         ),
     ],

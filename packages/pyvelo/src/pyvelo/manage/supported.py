@@ -5,7 +5,7 @@ unsupported decides from the documents alone; unsupported_changes needs the obse
 resource.
 """
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from typing import Final
 
 from pyvelo.manage.flatten import FieldPath, name_order, render_path
@@ -19,8 +19,16 @@ from pyvelo.manage.model.edge_overrides import (
     VLAN_OVERRIDES,
     PortOverride,
 )
+from pyvelo.manage.model.edge_vlans import LocalVlan
 from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
-from pyvelo.manage.model.vlan import PerEdge, Shared, prefix_length
+from pyvelo.manage.model.vlan import (
+    PerEdge,
+    Shared,
+    names_by_id,
+    numbered_vlan,
+    prefix_length,
+    vlan_label,
+)
 from pyvelo.manage.problems import Problem
 
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
@@ -33,15 +41,16 @@ def unsupported(documents: Documents) -> Iterator[Problem]:
     """What *documents* state that v1 cannot write yet."""
     for name, profile in documents.profiles.items():
         file = documents.files.get(ResourceKey("Profile", name))
-        for vlan_name, vlan in profile.vlans.items():
+        for vlan_id, vlan in profile.vlans.items():
             addressing = vlan.addressing
             length = prefix_length(addressing)
             field = "prefix_length" if isinstance(addressing, PerEdge) else "address"
             if length not in SUPPORTED_VLAN_PREFIXES:
                 yield Problem(
                     file,
-                    render_path(("vlans", vlan_name, "addressing", field)),
-                    f"VLAN {vlan_name}: a /{length} prefix is not supported yet",
+                    render_path(("vlans", str(vlan_id), "addressing", field)),
+                    f"{vlan_label(vlan_id, vlan.name)}: a /{length} prefix is not"
+                    " supported yet",
                 )
     for name, edge in documents.edges.items():
         yield from _override_problems(documents, name, edge)
@@ -53,13 +62,16 @@ def _edge_prefix_problems(
 ) -> Iterator[Problem]:
     file = documents.files.get(ResourceKey("Edge", name))
     for path, vlans in edge.vlan_maps:
-        for vlan_name, vlan in vlans.items():
+        for vlan_id, vlan in vlans.items():
             length = vlan.address.network.prefixlen
+            label = vlan_label(
+                vlan_id, vlan.name if isinstance(vlan, LocalVlan) else None
+            )
             if length not in SUPPORTED_VLAN_PREFIXES:
                 yield Problem(
                     file,
-                    render_path((*path, vlan_name, "address")),
-                    f"VLAN {vlan_name}: a /{length} prefix is not supported yet",
+                    render_path((*path, str(vlan_id), "address")),
+                    f"{label}: a /{length} prefix is not supported yet",
                 )
 
 
@@ -70,13 +82,14 @@ def _override_problems(
     profile = documents.profiles.get(edge.profile)
     if profile is None:
         return
-    for vlan_name in edge.vlan_overrides:
-        vlan = profile.vlans.get(vlan_name)
+    for vlan_id in edge.vlan_overrides:
+        vlan = profile.vlans.get(vlan_id)
         if vlan is not None and isinstance(vlan.addressing, Shared):
             yield Problem(
                 file,
-                render_path((*VLAN_OVERRIDES, vlan_name)),
-                f"VLAN {vlan_name} is shared on profile {profile.name};"
+                render_path((*VLAN_OVERRIDES, str(vlan_id))),
+                f"{vlan_label(vlan_id, vlan.name)} is shared on profile"
+                f" {profile.name};"
                 f" {SHARED_VLAN_OVERRIDE}",
             )
     if (section := profile.models.get(edge.model)) is None:
@@ -139,12 +152,21 @@ def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
 
 
 def _taken_over(edge: Edge) -> set[str]:
+    """The ports by name and the profile VLANs by ID that *edge* takes over."""
     ports = {port for _, taken in edge.port_maps for port in taken}
-    return ports | edge.vlan_overrides.keys()
+    return ports | {*map(str, edge.vlan_overrides)}
 
 
 def _held_units(held: Collection[FieldPath]) -> set[str]:
     return {path[-1] for path in held if path[:-1] in UNITS_TAKEN_OVER}
+
+
+def _listed(units: Iterable[str]) -> str:
+    """*units*, VLANs by ID and ports by name, as a message lists them."""
+    return ", ".join(
+        vlan_label(int(unit)) if unit.isdecimal() else unit
+        for unit in sorted(units, key=name_order)
+    )
 
 
 def _edge_changes(
@@ -161,23 +183,26 @@ def _edge_changes(
     if stays_on(desired.profile, observed, held):
         return
     stated_units = (
+        ("while overriding", _listed(_taken_over(desired)), "no overrides or lags"),
         (
-            "while overriding",
-            sorted(_taken_over(desired), key=name_order),
-            "no overrides or lags",
+            "with local VLANs",
+            ", ".join(
+                numbered_vlan(vlan_id, name)
+                for vlan_id, name in names_by_id(desired.local_vlans).items()
+            ),
+            "none",
         ),
-        ("with local VLANs", list(desired.local_vlans), "none"),
     )
-    for held_as, names, remedy in stated_units:
-        if names:
+    for held_as, listed, remedy in stated_units:
+        if listed:
             yield Problem(
                 None,
                 "profile",
-                f"moving to profile {desired.profile} {held_as} {', '.join(names)}"
+                f"moving to profile {desired.profile} {held_as} {listed}"
                 f" is not supported yet; move the edge in a run that states {remedy}",
             )
-    overridden = _taken_over(observed) | observed.local_vlans.keys()
-    stated = _taken_over(desired) | desired.local_vlans.keys()
+    overridden = _taken_over(observed) | {*map(str, observed.local_vlans)}
+    stated = _taken_over(desired) | {*map(str, desired.local_vlans)}
     if unread := [render_path(p) for p in _UNIT_FIELDS if p in held]:
         yield Problem(
             None,
@@ -185,12 +210,12 @@ def _edge_changes(
             f"moving to profile {desired.profile} while {' and '.join(unread)}"
             " cannot be read is not supported yet",
         )
-    if dropped := sorted((overridden | _held_units(held)) - stated, key=name_order):
+    if dropped := (overridden | _held_units(held)) - stated:
         yield Problem(
             None,
             "profile",
             f"moving to profile {desired.profile} while turning off the overrides"
-            f" of {', '.join(dropped)} is not supported yet; turn them off in a run"
+            f" of {_listed(dropped)} is not supported yet; turn them off in a run"
             " before the move",
         )
 

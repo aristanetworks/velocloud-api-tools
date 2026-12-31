@@ -6,7 +6,7 @@ from typing import Annotated, Literal, NamedTuple, Self
 
 from pydantic import AfterValidator, Field, model_validator
 
-from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.flatten import FieldPath, name_order, render_path
 from pyvelo.manage.model.common import (
     Asn,
     EdgeName,
@@ -17,11 +17,11 @@ from pyvelo.manage.model.common import (
     RenamedFrom,
     SegmentName,
     UserModel,
+    VlanId,
     lag_ports,
     names_of,
     port_problems,
     refuse,
-    repeated,
 )
 from pyvelo.manage.model.edge_overrides import (
     LAGS,
@@ -42,6 +42,7 @@ from pyvelo.manage.model.edge_overrides import (
 )
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.manage.model.high_availability import NO_PAIR, HighAvailability
+from pyvelo.manage.model.vlan import same_name_problems
 from pyvelo.manage.model.wan_link import WanLink, wan_link_problems
 from pyvelo.manage.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
 
@@ -94,7 +95,7 @@ class VlanMap(NamedTuple):
     """One of an Edge's maps of its own VLAN values, and where it lies."""
 
     path: FieldPath
-    vlans: Mapping[str, EdgeVlan]
+    vlans: Mapping[int, EdgeVlan]
 
 
 class PortMap(NamedTuple):
@@ -111,19 +112,21 @@ class _Place(NamedTuple):
     names: Collection[str]
     advice: str = ""
     """Where to state one that an earlier place states too."""
+    noun: str = ""
+    """What a message puts before a name, with a space."""
 
 
 def _placed_twice(places: Iterable[_Place]) -> Iterator[FieldProblem]:
     first: dict[str, FieldPath] = {}
     for place in places:
-        for name in sorted(place.names):
+        for name in sorted(place.names, key=name_order):
             other = first.setdefault(name, place.path)
             if other != place.path:
                 yield (
                     (*place.path, name),
                     (
-                        f"{name} is also in {render_path(other)}; state it once:"
-                        f" {place.advice}"
+                        f"{place.noun}{name} is also in {render_path(other)};"
+                        f" state it once: {place.advice}"
                     ),
                 )
 
@@ -149,11 +152,13 @@ class Edge(UserModel):
     licence: str | None = None
     """The Edge's licence, by name; a new Edge without one gets the target's, if any."""
     vlans: Annotated[
-        dict[Name, EdgeVlan], KeysOf("profile", ("vlans",), cascade=True)
-    ] = Field(default_factory=dict[Name, EdgeVlan])
-    """Addresses for the profile's per_edge VLANs, by VLAN name."""
-    local_vlans: dict[Name, LocalVlan] = Field(default_factory=dict[Name, LocalVlan])
-    """VLANs only this Edge has, by name; absent means none."""
+        dict[VlanId, EdgeVlan], KeysOf("profile", ("vlans",), cascade=True)
+    ] = Field(default_factory=dict[VlanId, EdgeVlan])
+    """Addresses for the profile's per_edge VLANs, by VLAN ID."""
+    local_vlans: dict[VlanId, LocalVlan] = Field(
+        default_factory=dict[VlanId, LocalVlan]
+    )
+    """VLANs only this Edge has, by VLAN ID; absent means none."""
     interfaces: dict[str, EdgeInterface]
     """Every wired and SFP port not stated elsewhere, by port name; GE1: {} for none."""
     lags: dict[str, Lag] = Field(default_factory=dict[str, Lag])
@@ -194,8 +199,8 @@ class Edge(UserModel):
         }
 
     @property
-    def vlan_overrides(self) -> Mapping[str, VlanOverride]:
-        """The profile VLANs the Edge takes over, by VLAN name; empty when none."""
+    def vlan_overrides(self) -> Mapping[int, VlanOverride]:
+        """The profile VLANs the Edge takes over, by VLAN ID; empty when none."""
         return vlans_taken_over(self.overrides)
 
     @property
@@ -251,21 +256,13 @@ class Edge(UserModel):
 
     def _vlan_problems(self) -> list[FieldProblem]:
         advice = "in vlans to inherit the profile's VLAN or here to take it over"
-        inherited = _Place(VLAN_ADDRESSES, self.vlans)
-        taken = _Place(VLAN_OVERRIDES, self.vlan_overrides, advice)
-        problems = [*_placed_twice((inherited, taken))]
-        for vlan_id in sorted(repeated(v.vlan_id for v in self.local_vlans.values())):
-            users = [n for n, v in self.local_vlans.items() if v.vlan_id == vlan_id]
-            problems.append(
-                (
-                    LOCAL_VLANS,
-                    (
-                        f"VLAN ID {vlan_id} is used by {', '.join(users)};"
-                        " give each local VLAN its own ID"
-                    ),
-                )
-            )
-        return problems
+        inherited = _Place(VLAN_ADDRESSES, [*map(str, self.vlans)])
+        overridden = [*map(str, self.vlan_overrides)]
+        taken = _Place(VLAN_OVERRIDES, overridden, advice, noun="VLAN ")
+        return [
+            *_placed_twice((inherited, taken)),
+            *same_name_problems(LOCAL_VLANS, self.local_vlans, what="local VLAN"),
+        ]
 
 
 def _filter_problems(path: FieldPath, bgp: Bgp) -> list[FieldProblem]:

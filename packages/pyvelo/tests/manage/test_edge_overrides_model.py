@@ -91,9 +91,9 @@ REFUSED: Final[list[tuple[Mapping[str, Json], str, str]]] = [
     (NO_MODE, "", "Unable to extract tag using discriminator 'mode'"),
     (WAN_DHCP | {"mode": "routed"}, "", UNKNOWN_MODE),
     (
-        {"mode": "trunk", "vlans": ["corp"], "untagged": "guest"},
+        {"mode": "trunk", "vlans": [10], "untagged": 20},
         ".untagged",
-        "'guest' is not one of the trunk's vlans; write drop or one of corp",
+        "20 is not one of the trunk's vlans; write drop or one of 10",
     ),
 ]
 
@@ -108,8 +108,8 @@ def test_an_override_port_is_refused(
 @pytest.mark.parametrize(
     "port",
     [
-        {"mode": "access", "vlan": "cams"},
-        {"mode": "trunk", "vlans": ["corp", "cams"], "untagged": "cams"},
+        {"mode": "access", "vlan": 40},
+        {"mode": "trunk", "vlans": [10, 40], "untagged": 40},
         {"mode": "disabled"},
     ],
 )
@@ -151,7 +151,7 @@ def spoke_refusals(extra: Mapping[str, Json]) -> list[str]:
 
 
 CAMS: Final[dict[str, Json]] = {
-    "vlan_id": 40,
+    "name": "cams",
     "address": "10.2.40.1/26",
     "advertise": True,
 }
@@ -168,36 +168,35 @@ FIXED_9: Final[list[Json]] = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9
         (
             {
                 "overrides": {
-                    "vlans": {"corp": {"address": "10.2.10.1/24", "advertise": True}}
+                    "vlans": {"10": {"address": "10.2.10.1/24", "advertise": True}}
                 }
             },
-            "overrides.vlans.corp: corp is also in vlans; state it once",
+            "overrides.vlans.10: VLAN 10 is also in vlans; state it once",
         ),
         (
-            {"local_vlans": {"cams": CAMS, "cams2": CAMS}},
-            "local_vlans: VLAN ID 40 is used by cams, cams2",
+            {"local_vlans": {"40": CAMS, "41": CAMS}},
+            (
+                "local_vlans.41.name: local VLAN 40 and local VLAN 41 are both named"
+                " cams in Global Segment; give each its own name"
+            ),
         ),
         (
-            {"local_vlans": {"cams": CAMS | {"pool": {"start": 50, "size": 20}}}},
-            "local_vlans.cams.pool: the pool ends at offset 69, past the last host",
+            {"local_vlans": {"40": CAMS | {"pool": {"start": 50, "size": 20}}}},
+            "local_vlans.40.pool: the pool ends at offset 69, past the last host",
         ),
         (
-            {"local_vlans": {"cams": CAMS | {"pool": {"start": 13, "size": 50}}}},
-            "local_vlans.cams.pool: the pool is the one a /26 takes; leave pool out",
+            {"local_vlans": {"40": CAMS | {"pool": {"start": 13, "size": 50}}}},
+            "local_vlans.40.pool: the pool is the one a /26 takes; leave pool out",
         ),
         (
-            {
-                "local_vlans": {
-                    "cams": CAMS | {"dhcp": {"mode": "off"}, "fixed": FIXED_9}
-                }
-            },
-            "local_vlans.cams.fixed: DHCP is off; fixed IPs need the DHCP server",
+            {"local_vlans": {"40": CAMS | {"dhcp": {"mode": "off"}, "fixed": FIXED_9}}},
+            "local_vlans.40.fixed: DHCP is off; fixed IPs need the DHCP server",
         ),
         (
             {
                 "overrides": {
                     "vlans": {
-                        "guest": {
+                        "20": {
                             "address": "10.2.20.1/24",
                             "advertise": True,
                             "dhcp": TWO_HOURS,
@@ -205,11 +204,11 @@ FIXED_9: Final[list[Json]] = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9
                     }
                 }
             },
-            f"overrides.vlans.guest.dhcp.lease: {LEASE_REFUSED}",
+            f"overrides.vlans.20.dhcp.lease: {LEASE_REFUSED}",
         ),
         (
-            {"local_vlans": {"cams": CAMS | {"dhcp": TWO_HOURS}}},
-            f"local_vlans.cams.dhcp.lease: {LEASE_REFUSED}",
+            {"local_vlans": {"40": CAMS | {"dhcp": TWO_HOURS}}},
+            f"local_vlans.40.dhcp.lease: {LEASE_REFUSED}",
         ),
     ],
 )
@@ -225,14 +224,14 @@ def test_an_edge_states_its_vlans_whole_with_any_prefix_and_pool() -> None:
     edge = Edge.model_validate(
         spoke_data(
             {
-                "vlans": {"corp": {"address": "10.2.10.1/25", "pool": pool}},
+                "vlans": {"10": {"address": "10.2.10.1/25", "pool": pool}},
                 "overrides": {
-                    "vlans": {"guest": {"address": "10.2.20.1/25", "advertise": True}}
+                    "vlans": {"20": {"address": "10.2.20.1/25", "advertise": True}}
                 },
-                "local_vlans": {"cams": CAMS},
+                "local_vlans": {"40": CAMS},
             }
         )
     )
-    assert edge.vlans["corp"].pool == Pool(start=10, size=20)
-    assert edge.vlan_overrides["guest"].address == IPv4Interface("10.2.20.1/25")
-    assert edge.local_vlans["cams"].vlan_id == 40
+    assert edge.vlans[10].pool == Pool(start=10, size=20)
+    assert edge.vlan_overrides[20].address == IPv4Interface("10.2.20.1/25")
+    assert edge.local_vlans[40].name == "cams"

@@ -292,10 +292,10 @@ def with_lease(profile: Profile, vlan: str, lease: str) -> Profile:
 
 
 def test_written_keeps_a_drifted_leaf() -> None:
-    lease = ("vlans", "corp", "dhcp")
-    guest = ("vlans", "guest", "dhcp")
-    observed = with_lease(spoke(), "corp", "12h")
-    desired = with_lease(spoke(), "guest", "12h")
+    lease = ("vlans", "10", "dhcp")
+    guest = ("vlans", "20", "dhcp")
+    observed = with_lease(spoke(), "10", "12h")
+    desired = with_lease(spoke(), "20", "12h")
     change = FieldChange(
         guest,
         FieldOutcome.APPLY,
@@ -309,7 +309,7 @@ def test_written_keeps_a_drifted_leaf() -> None:
     assert result[guest] == flatten(desired).leaves[guest]
 
 
-CORP_DHCP: Final = ("vlans", "corp", "dhcp")
+CORP_DHCP: Final = ("vlans", "10", "dhcp")
 
 
 def _corp_dhcp(lease: str) -> dict[str, Json]:
@@ -317,7 +317,7 @@ def _corp_dhcp(lease: str) -> dict[str, Json]:
 
 
 def test_written_sends_a_resent_leaf_over_the_reading() -> None:
-    observed = with_lease(spoke(), "corp", "12h")
+    observed = with_lease(spoke(), "10", "12h")
     resent: dict[FieldPath, Json] = {CORP_DHCP: _corp_dhcp("4h")}
     write = Write(SPOKE, "deviceSettings", (), "build", resent=resent)
     result = flatten(written(observed, observed, write, new=False, held=())).leaves
@@ -325,7 +325,7 @@ def test_written_sends_a_resent_leaf_over_the_reading() -> None:
 
 
 def test_written_sends_a_change_over_a_resent_leaf() -> None:
-    observed = with_lease(spoke(), "corp", "12h")
+    observed = with_lease(spoke(), "10", "12h")
     change = FieldChange(
         CORP_DHCP, FieldOutcome.APPLY, ABSENT, _corp_dhcp("12h"), _corp_dhcp("12h")
     )
@@ -336,9 +336,9 @@ def test_written_sends_a_change_over_a_resent_leaf() -> None:
 
 
 def test_written_overlays_the_changes_as_the_state_does() -> None:
-    guest = ("vlans", "guest", "dhcp")
+    guest = ("vlans", "20", "dhcp")
     security = ("segments", GLOBAL_SEGMENT, "cloud_security")
-    observed = with_lease(spoke(), "corp", "12h")
+    observed = with_lease(spoke(), "10", "12h")
     seen = flatten(observed)
     dropped = [p for p in seen.leaves if starts_with(p, security)]
     changes = (
@@ -413,7 +413,7 @@ def test_a_new_resources_unstated_vpn_and_cloud_security_turn_them_off() -> None
 
 def test_written_refuses_a_value_the_model_refuses() -> None:
     observed = spoke()
-    paths = [p for p in flatten(observed).leaves if starts_with(p, ("vlans", "guest"))]
+    paths = [p for p in flatten(observed).leaves if starts_with(p, ("vlans", "20"))]
     changes = tuple(
         FieldChange(
             p,

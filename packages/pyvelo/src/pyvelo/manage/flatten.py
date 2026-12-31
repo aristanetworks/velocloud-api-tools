@@ -282,6 +282,12 @@ def item_type(core: object) -> object:
     return args[-1] if args else object
 
 
+def key_type(core: object) -> object:
+    """What the keys of a map annotated *core* are annotated as, else object."""
+    args = get_args(core)
+    return args[0] if get_origin(core) is dict and args else object
+
+
 @functools.cache
 def unwrap(annotation: object) -> tuple[object, tuple[object, ...]]:
     """*annotation* without aliases, Annotated and None, and the markers found."""

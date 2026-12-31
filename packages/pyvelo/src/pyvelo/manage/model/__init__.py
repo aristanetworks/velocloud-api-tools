@@ -6,7 +6,7 @@ from typing import Final, cast
 
 from pyvelo.core.json import Json, JsonPath, is_dict, is_list, map_nodes
 from pyvelo.manage.model.address_group import AddressGroup
-from pyvelo.manage.model.common import ResourceKey
+from pyvelo.manage.model.common import VLAN_ID_PATTERN, ResourceKey, VlanId
 from pyvelo.manage.model.edge import Edge, EdgeSegment
 from pyvelo.manage.model.profile import Profile, Segment
 from pyvelo.manage.model.service_group import ServiceGroup
@@ -96,9 +96,26 @@ def _without_null(_: JsonPath, schema: Json) -> Json:
     return result
 
 
+_VLAN_ID_REF: Final[Json] = {"$ref": f"#/$defs/{VlanId.__name__}"}
+
+
+def _with_vlan_id_keys(_: JsonPath, schema: Json) -> Json:
+    """*schema* with VLAN ID keys as the text JSON keys are; Pydantic asks integers."""
+    if not is_dict(schema) or schema.get("propertyNames") != _VLAN_ID_REF:
+        return schema
+    result = {key: value for key, value in schema.items() if key != "propertyNames"}
+    result["patternProperties"] = {VLAN_ID_PATTERN: result["additionalProperties"]}
+    result["additionalProperties"] = False
+    return result
+
+
+def _as_in_files(path: JsonPath, schema: Json) -> Json:
+    return _with_vlan_id_keys(path, _without_null(path, schema))
+
+
 def json_schemas() -> dict[str, Json]:
     """The JSON Schema of each kind of file, by kind; a file never states null."""
     return {
-        kind: map_nodes(cast("Json", model.model_json_schema()), _without_null)
+        kind: map_nodes(cast("Json", model.model_json_schema()), _as_in_files)
         for kind, model in {"Target": Target, **RESOURCES}.items()
     }

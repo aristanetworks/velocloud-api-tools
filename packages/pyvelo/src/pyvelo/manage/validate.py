@@ -44,7 +44,12 @@ from pyvelo.manage.model.profile import (
     unknown_vlans,
     vlans_carried,
 )
-from pyvelo.manage.model.vlan import DhcpServer
+from pyvelo.manage.model.vlan import (
+    DhcpServer,
+    name_key,
+    names_by_id,
+    vlan_label,
+)
 from pyvelo.manage.model.wan_link import linked_ports
 from pyvelo.manage.ownership import KeysOf, Kind
 from pyvelo.manage.problems import DocumentError, Problem
@@ -107,47 +112,48 @@ def dangling(documents: Documents) -> tuple[Problem, ...]:
     )
 
 
-def _carrying_ports(edge: Edge, profile: Profile, vlan: str) -> list[str]:
+def _carrying_ports(edge: Edge, profile: Profile, vlan_id: int) -> list[str]:
     settings = profile.models.get(edge.model)
     if settings is None:
         return []
     return [
         port
         for port, interface in settings.interfaces.items()
-        if vlan in vlans_carried(interface)
+        if vlan_id in vlans_carried(interface)
     ]
 
 
 def _vlan_problems(
     file: PurePosixPath | None, edge: Edge, profile: Profile
 ) -> Iterator[Problem]:
-    for name, vlan in profile.vlans.items():
-        if name in edge.vlan_overrides:
+    for vlan_id, vlan in profile.vlans.items():
+        if vlan_id in edge.vlan_overrides:
             continue
-        stated = name in edge.vlans
+        own = edge.vlans.get(vlan_id)
+        at = (*VLAN_ADDRESSES, str(vlan_id))
+        label = vlan_label(vlan_id, vlan.name)
         mode = vlan.addressing.mode
-        if mode == "per_edge" and not stated:
-            ports = _carrying_ports(edge, profile, name)
+        if mode == "per_edge" and own is None:
+            ports = _carrying_ports(edge, profile, vlan_id)
             carried = f", and {', '.join(ports)} carries it" if ports else ""
             why = " (the VCO refuses the edge's settings without one)" if ports else ""
             yield Problem(
                 file,
-                render_path((*VLAN_ADDRESSES, name)),
-                f"VLAN {name} is per-edge on profile {profile.name}{carried};"
+                render_path(at),
+                f"{label} is per-edge on profile {profile.name}{carried};"
                 f" state its address{why}",
             )
-        elif mode == "shared" and stated:
+        elif mode == "shared" and own is not None:
             yield Problem(
                 file,
-                render_path((*VLAN_ADDRESSES, name)),
-                f"VLAN {name} is shared on profile {profile.name}; remove its address",
+                render_path(at),
+                f"{label} is shared on profile {profile.name}; remove its address",
             )
-        own = edge.vlans.get(name)
         if own is not None and own.fixed and not isinstance(vlan.dhcp, DhcpServer):
             yield Problem(
                 file,
-                render_path((*VLAN_ADDRESSES, name, "fixed")),
-                f"VLAN {name}'s DHCP is {vlan.dhcp.mode} on profile {profile.name};"
+                render_path((*at, "fixed")),
+                f"{label}'s DHCP is {vlan.dhcp.mode} on profile {profile.name};"
                 " fixed IPs need the DHCP server, so remove them",
             )
 
@@ -155,28 +161,31 @@ def _vlan_problems(
 def _local_vlan_problems(
     file: PurePosixPath | None, edge: Edge, profile: Profile
 ) -> Iterator[Problem]:
-    ids = {vlan.vlan_id: name for name, vlan in profile.vlans.items()}
-    for name, local in edge.local_vlans.items():
-        if name in profile.vlans:
+    named = {name_key(vlan): vlan_id for vlan_id, vlan in profile.vlans.items()}
+    for vlan_id, local in edge.local_vlans.items():
+        at = (*LOCAL_VLANS, str(vlan_id))
+        if (same := profile.vlans.get(vlan_id)) is not None:
             yield Problem(
                 file,
-                render_path((*LOCAL_VLANS, name)),
-                f"profile {profile.name} has a VLAN named {name}; name the local"
-                " VLAN otherwise, or take the profile's over in overrides.vlans",
+                render_path(at),
+                f"profile {profile.name} has {vlan_label(vlan_id, same.name)};"
+                " give the local VLAN another ID, or take the profile's over in"
+                " overrides.vlans",
             )
-        if (other := ids.get(local.vlan_id)) is not None:
+        elif (other := named.get(name_key(local))) is not None:
+            label = vlan_label(other, profile.vlans[other].name)
             yield Problem(
                 file,
-                render_path((*LOCAL_VLANS, name, "vlan_id")),
-                f"profile {profile.name}'s VLAN {other} has VLAN ID {local.vlan_id};"
-                " give the local VLAN another ID",
+                render_path((*at, "name")),
+                f"profile {profile.name} has {label} in {local.segment};"
+                " name the local VLAN otherwise",
             )
 
 
 def _port_vlan_problems(
     file: PurePosixPath | None, edge: Edge, profile: Profile
 ) -> Iterator[Problem]:
-    known = [*profile.vlans, *edge.local_vlans]
+    known = names_by_id(profile.vlans) | names_by_id(edge.local_vlans)
     whose = f"profile {profile.name}'s vlans or local_vlans"
     for port, override in edge.port_overrides.items():
         at = (*PORT_OVERRIDES, port)
@@ -380,9 +389,9 @@ def _port_segments(edge: Edge) -> Iterator[tuple[str, str]]:
 
 def _vlan_segments(edge: Edge) -> Iterator[tuple[str, str]]:
     for path, vlans in edge.vlan_maps:
-        for name, vlan in vlans.items():
+        for vlan_id, vlan in vlans.items():
             if isinstance(vlan, VlanOverride):
-                yield vlan.segment, render_path((*path, name, "segment"))
+                yield vlan.segment, render_path((*path, str(vlan_id), "segment"))
 
 
 def _segments_used(
@@ -392,8 +401,8 @@ def _segments_used(
         file = documents.files.get(ResourceKey("Profile", name))
         for segment in profile.segments:
             yield segment, file, render_path(("segments", segment))
-        for vlan_name, vlan in profile.vlans.items():
-            yield vlan.segment, file, render_path(("vlans", vlan_name, "segment"))
+        for vlan_id, vlan in profile.vlans.items():
+            yield vlan.segment, file, render_path(("vlans", str(vlan_id), "segment"))
         for model, section in profile.models.items():
             path = ("models", model, "interfaces")
             for segment, at in _routed_segments(path, section.interfaces):

@@ -1,6 +1,6 @@
 """A configuration profile: segments, VLANs, per-model interfaces and rules."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from typing import Annotated, Final, Literal, Self, get_args
 
 from pydantic import (
@@ -21,12 +21,13 @@ from pyvelo.manage.model.common import (
     RenamedFrom,
     SegmentName,
     SortedSet,
+    UntaggedVlan,
     UserModel,
+    VlanId,
     lan_ports,
     names_of,
     port_problems,
     refuse,
-    repeated,
     repeated_names,
     steering_ports,
 )
@@ -42,7 +43,12 @@ from pyvelo.manage.model.policy import (
     steering_port_problems,
 )
 from pyvelo.manage.model.rule_match import Endpoint, GroupRef, RuleMatch
-from pyvelo.manage.model.vlan import Vlan
+from pyvelo.manage.model.vlan import (
+    Vlan,
+    names_by_id,
+    numbered_vlan,
+    same_name_problems,
+)
 from pyvelo.manage.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
 from pyvelo.wire.routed_rows import PortAddressing, PortRole, WanOverlay
@@ -104,8 +110,8 @@ class Access(UserModel):
 
     mode: Literal["access"]
     """A switched port carrying one VLAN untagged."""
-    vlan: Name
-    """The VLAN the port carries, by profile VLAN name."""
+    vlan: VlanId
+    """The VLAN the port carries, by VLAN ID."""
 
 
 class Trunk(UserModel):
@@ -113,21 +119,21 @@ class Trunk(UserModel):
 
     mode: Literal["trunk"]
     """A switched port carrying several tagged VLANs."""
-    vlans: SortedSet[Name]
-    """The VLANs the port carries, by profile VLAN name."""
-    untagged: Name = "drop"
+    vlans: SortedSet[VlanId]
+    """The VLANs the port carries, by VLAN ID."""
+    untagged: UntaggedVlan = "drop"
     """drop to drop untagged frames, or the VLAN they belong to, from vlans."""
 
     @model_validator(mode="after")
     def _untagged_carried(self) -> Self:
-        if self.untagged not in {"drop", *self.vlans}:
+        if self.untagged != "drop" and self.untagged not in self.vlans:
             refuse(
                 [
                     (
                         ("untagged",),
                         (
-                            f"{self.untagged!r} is not one of the trunk's vlans;"
-                            f" write drop or one of {', '.join(self.vlans)}"
+                            f"{self.untagged} is not one of the trunk's vlans;"
+                            f" write drop or one of {names_of(map(str, self.vlans))}"
                         ),
                     )
                 ]
@@ -299,8 +305,8 @@ class Profile(UserModel):
         default_factory=dict[SegmentName, Segment]
     )
     """Settings per segment, by segment name."""
-    vlans: dict[Name, Vlan] = Field(default_factory=dict[Name, Vlan])
-    """The profile's VLANs, by name."""
+    vlans: dict[VlanId, Vlan] = Field(default_factory=dict[VlanId, Vlan])
+    """The profile's VLANs, by VLAN ID."""
     models: dict[Family, ModelSettings] = Field(
         default_factory=dict[Family, ModelSettings]
     )
@@ -308,7 +314,7 @@ class Profile(UserModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        problems = self._vlan_id_problems()
+        problems = same_name_problems(("vlans",), self.vlans)
         ports = frozenset[str]().union(*map(steering_ports, self.models))
         for family, settings in self.models.items():
             problems += self._interface_problems(family, settings)
@@ -327,27 +333,13 @@ class Profile(UserModel):
         refuse(problems)
         return self
 
-    def _vlan_id_problems(self) -> list[FieldProblem]:
-        problems: list[FieldProblem] = []
-        for vlan_id in repeated(v.vlan_id for v in self.vlans.values()):
-            users = [n for n, v in self.vlans.items() if v.vlan_id == vlan_id]
-            problems.append(
-                (
-                    ("vlans",),
-                    (
-                        f"VLAN ID {vlan_id} is used by {', '.join(users)};"
-                        " give each VLAN its own ID"
-                    ),
-                )
-            )
-        return problems
-
     def _interface_problems(
         self, family: str, settings: ModelSettings
     ) -> list[FieldProblem]:
         path = ("models", family, "interfaces")
         problems = port_problems(path, family, settings.interfaces)
         known = lan_ports(family)
+        vlans = names_by_id(self.vlans)
         for port, interface in settings.interfaces.items():
             at = (*path, port)
             needed = _NEEDS.get(interface.mode)
@@ -362,12 +354,12 @@ class Profile(UserModel):
                         ),
                     )
                 )
-            problems += unknown_vlans(at, interface, self.vlans, "the profile's vlans")
+            problems += unknown_vlans(at, interface, vlans, "the profile's vlans")
         return problems
 
 
-def vlans_carried(interface: Interface) -> tuple[str, ...]:
-    """The VLANs that *interface* carries as a switched port, by name."""
+def vlans_carried(interface: Interface) -> tuple[int, ...]:
+    """The VLANs that *interface* carries as a switched port, by VLAN ID."""
     match interface:
         case Access(vlan=vlan):
             return (vlan,)
@@ -378,19 +370,20 @@ def vlans_carried(interface: Interface) -> tuple[str, ...]:
 
 
 def unknown_vlans(
-    at: FieldPath, interface: Interface, known: Collection[str], whose: str
+    at: FieldPath, interface: Interface, known: Mapping[int, str], whose: str
 ) -> list[FieldProblem]:
-    """The VLANs switched port *interface* at *at* names outside *known*, *whose*."""
-    unknown = [n for n in vlans_carried(interface) if n not in known]
+    """The VLANs switched port *interface* at *at* carries that are not *known*.
+
+    *known* is each VLAN's name by VLAN ID, and *whose* says where they are stated.
+    """
+    unknown = [str(n) for n in vlans_carried(interface) if n not in known]
     if not unknown:
         return []
     field = "vlan" if isinstance(interface, Access) else "vlans"
+    listed = names_of(numbered_vlan(n, name) for n, name in sorted(known.items()))
     return [
         (
             (*at, field),
-            (
-                f"unknown VLAN {', '.join(unknown)};"
-                f" name one of {whose}: {names_of(known)}"
-            ),
+            f"unknown VLAN {', '.join(unknown)}; name one of {whose}: {listed}",
         )
     ]

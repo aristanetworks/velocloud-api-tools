@@ -316,7 +316,7 @@ ABANDONED = "created by an unfinished run and no longer in the files; deleted"
 
 def test_a_change_under_a_held_path_is_held() -> None:
     previous = flat({("a",): 1})
-    desired = flat({("vlans", "x", "vlan_id"): 10, ("a",): 2})
+    desired = flat({("vlans", "10", "vlan_id"): 10, ("a",): 2})
     result = compare_resource(
         EDGE,
         previous,
@@ -329,7 +329,7 @@ def test_a_change_under_a_held_path_is_held() -> None:
     assert result.changes == (
         FieldChange(("a",), FieldOutcome.APPLY, 1, 2, 1),
         FieldChange(
-            ("vlans", "x", "vlan_id"), FieldOutcome.HELD, ABSENT, 10, ABSENT, "why"
+            ("vlans", "10", "vlan_id"), FieldOutcome.HELD, ABSENT, 10, ABSENT, "why"
         ),
     )
     assert result.action is Action.UPDATE
@@ -367,7 +367,7 @@ def test_what_the_files_left_under_a_held_field_is_one_change_at_the_field() -> 
 
 def test_only_held_changes_is_drift() -> None:
     previous = flat({("a",): 1})
-    desired = flat({("vlans", "x", "vlan_id"): 10, ("a",): 1})
+    desired = flat({("vlans", "10", "vlan_id"): 10, ("a",): 1})
     result = compare_resource(
         EDGE,
         previous,

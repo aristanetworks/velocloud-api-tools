@@ -9,9 +9,9 @@ from pydantic import Field, model_validator
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
     FieldProblem,
-    Name,
     SortedSet,
     UserModel,
+    VlanId,
     refuse,
 )
 from pyvelo.manage.model.edge_vlans import VlanOverride
@@ -147,11 +147,11 @@ class EdgeOverrides(UserModel):
     )
     """Ports taken over from the profile, by port name; each left out of interfaces."""
     vlans: Annotated[
-        dict[Name, VlanOverride],
+        dict[VlanId, VlanOverride],
         KeysOf("profile", ("vlans",), cascade=True),
         TakesOver(("vlans",)),
-    ] = Field(default_factory=dict[Name, VlanOverride])
-    """Profile VLANs taken over, by VLAN name; each left out of vlans."""
+    ] = Field(default_factory=dict[VlanId, VlanOverride])
+    """Profile VLANs taken over, by VLAN ID; each left out of vlans."""
 
 
 def ports_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, PortOverride]:
@@ -159,8 +159,8 @@ def ports_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, PortOverri
     return {} if overrides is None else overrides.interfaces
 
 
-def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, VlanOverride]:
-    """The profile VLANs *overrides* takes over, by VLAN name; empty when none."""
+def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[int, VlanOverride]:
+    """The profile VLANs *overrides* takes over, by VLAN ID; empty when none."""
     return {} if overrides is None else overrides.vlans
 
 

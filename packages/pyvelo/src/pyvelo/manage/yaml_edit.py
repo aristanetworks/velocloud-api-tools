@@ -20,6 +20,7 @@ from pyvelo.manage.yaml_nodes import (
     Emptied,
     finish,
     insert_item,
+    node,
     put_entry,
     remove_entry,
     reorder,
@@ -66,7 +67,9 @@ def _apply(
                 return None
             mapping = _mapping(container, step.segment, path)
             flow = isinstance(step.shape, Set)
-            key = put_entry(mapping, step.segment, step.empty, flow=flow)
+            key = put_entry(
+                mapping, step.written, node(step.empty, step.core, flow=flow)
+            )
             child = mapping[key]
         if not isinstance(child, dict | list):
             raise PathRefused(path, f"the file holds a scalar at {step.segment!r}")
@@ -107,7 +110,7 @@ def _set(
 ) -> None:
     last = steps[-1]
     if last.role == "member":
-        _add_member(container, last.segment, value, path)
+        _add_member(container, last, value, path)
     elif last.role == "item":
         _put_item(container, steps, value, path)
     elif isinstance(last.shape, Ordered):
@@ -115,7 +118,7 @@ def _set(
     else:
         mapping = _mapping(container, last.segment, path)
         after = NAME[-1] if path == RENAMED_FROM else None
-        put_entry(mapping, last.segment, value, after=after)
+        put_entry(mapping, last.written, node(value, last.core), after=after)
 
 
 def _mapping(container: Container, segment: str, path: FieldPath) -> dict[Key, object]:
@@ -150,14 +153,15 @@ def _list(container: Container, path: FieldPath) -> list[object]:
 
 
 def _add_member(
-    container: Container, member: str, value: Json, path: FieldPath
+    container: Container, member: PathStep, value: Json, path: FieldPath
 ) -> None:
     if value is not True:
         raise PathRefused(path, "a set member is written true or absent")
     items = _list(container, path)
     members = [str(m) for m in items]
-    if member not in members:
-        insert_item(items, sum(m < member for m in members), member)
+    if member.segment not in members:
+        at = sum(member.is_after(m) for m in members)
+        insert_item(items, at, member.written)
 
 
 def _put_item(
@@ -167,11 +171,12 @@ def _put_item(
     keys = item_keys(items, steps[-2].shape)
     if not is_dict(value):
         raise PathRefused(path, "an ordered-list item is written as a mapping")
-    segment = steps[-1].segment
-    if segment in keys:
-        replace_item(items, keys.index(segment), value)
+    last = steps[-1]
+    new = node(value, last.core)
+    if last.segment in keys:
+        replace_item(items, keys.index(last.segment), new)
     else:
-        insert_item(items, len(items), value)
+        insert_item(items, len(items), new)
 
 
 def _reorder(

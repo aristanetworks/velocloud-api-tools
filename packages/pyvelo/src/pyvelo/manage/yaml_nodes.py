@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.manage.flatten import item_type, unwrap
+from pyvelo.manage.model_path import annotation_at, written_key
 from pyvelo.manage.yaml_comments import (
     Container,
     Key,
@@ -39,16 +41,28 @@ class Emptied:
     lines: str
 
 
-def node(
-    value: Json, *, flow: bool | None = None
-) -> CommentedMap | CommentedSeq | Json:
-    """*value* as a ruamel.yaml node, in flow style when it holds no collection."""
+type Node = CommentedMap | CommentedSeq | Json
+"""A value as ruamel.yaml writes it."""
+
+
+def node(value: Json, annotation: object, *, flow: bool | None = None) -> Node:
+    """*value*, annotated *annotation* in the model, as a node.
+
+    It is in flow style when it holds no collection.
+    """
     built: CommentedMap | CommentedSeq
     if is_dict(value):
-        built = CommentedMap((key, node(item)) for key, item in value.items())
+        built = CommentedMap(
+            (
+                written_key(annotation, key),
+                node(item, annotation_at(annotation, (key,))),
+            )
+            for key, item in value.items()
+        )
         items = list(value.values())
     elif is_list(value):
-        built = CommentedSeq(node(item) for item in value)
+        within = item_type(unwrap(annotation)[0])
+        built = CommentedSeq(node(item, within) for item in value)
         items = value
     else:
         return value
@@ -59,25 +73,22 @@ def node(
 
 
 def put_entry(
-    mapping: dict[Key, object],
-    name: str,
-    value: Json,
-    *,
-    flow: bool | None = None,
-    after: str | None = None,
+    mapping: dict[Key, object], name: Key, new: Node, *, after: str | None = None
 ) -> Key:
-    """Set the entry read as *name* to *value*; return its key, kept as written.
+    """Set the entry read as *name* to *new*; return its key, kept as written.
 
     A flow collection it replaces stays flow. A new entry goes right after *after*
     when the mapping holds it, else last.
     """
-    key = stored_key(mapping, name)
+    key = stored_key(mapping, str(name))
     if key is not None:
         old = mapping[key]
         owner = (mapping, key)
         header = take_leading(old, owner) if is_block(old) and len(old) else ""
         lines = take_trailing(mapping, key)
-        new = mapping[key] = node(value, flow=True if is_flow(old) else flow)
+        if is_flow(old):
+            set_style(new, flow=True)
+        mapping[key] = new
         if is_block(new) and len(new):
             give_leading(new, owner, header)
         else:
@@ -86,26 +97,26 @@ def put_entry(
         return key
     if isinstance(mapping, CommentedMap) and after is not None and after in mapping:
         lines = take_trailing(mapping, after)
-        mapping.insert(list(mapping).index(after) + 1, name, node(value, flow=flow))
+        mapping.insert(list(mapping).index(after) + 1, name, new)
     else:
         keys = keys_of(mapping)
         lines = take_trailing(mapping, keys[-1]) if keys else ""
-        mapping[name] = node(value, flow=flow)
+        mapping[name] = new
     give_trailing(mapping, name, lines)
     return name
 
 
-def insert_item(sequence: list[object], index: int, value: Json) -> None:
-    """Insert *value* at *index*, before the comment lines that preceded that place."""
+def insert_item(sequence: list[object], index: int, new: Node) -> None:
+    """Insert *new* at *index*, before the comment lines that preceded that place."""
     lines = take_trailing(sequence, index - 1) if index else ""
-    sequence.insert(index, node(value))
+    sequence.insert(index, new)
     give_trailing(sequence, index, lines)
 
 
-def replace_item(sequence: list[object], index: int, value: Json) -> None:
-    """Set the item at *index* to *value*."""
+def replace_item(sequence: list[object], index: int, new: Node) -> None:
+    """Set the item at *index* to *new*."""
     lines = take_trailing(sequence, index)
-    sequence[index] = node(value)
+    sequence[index] = new
     give_trailing(sequence, index, lines)
 
 
