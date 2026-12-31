@@ -1,6 +1,7 @@
 """A plan from observations, and a schedule as text."""
 
 from collections.abc import Collection, Iterator, Mapping
+from itertools import groupby
 
 from pyvelo.manage.compliance import render_compliance
 from pyvelo.manage.flatten import FieldPath, Flat, render_path
@@ -53,13 +54,10 @@ def held_reasons(schedule: Schedule) -> dict[ResourceKey, dict[FieldPath, str]]:
 
 
 def _lines(schedule: Schedule, *, show_defaults: bool) -> Iterator[str]:
-    for phase in ("build", "remove"):
-        numbered = [
-            (n, step) for n, step in enumerate(schedule.steps, 1) if step.phase == phase
-        ]
-        if numbered:
-            yield phase
-        for n, step in numbered:
+    numbered = enumerate(schedule.steps, 1)
+    for phase, steps in groupby(numbered, key=lambda each: each[1].phase):
+        yield phase
+        for n, step in steps:
             yield f"  {n}. {render_step(step, show_defaults=show_defaults)}"
     for hold in schedule.held:
         yield f"? {hold.resource.label} {render_path(hold.change.path)}: {_why(hold)}"

@@ -497,6 +497,21 @@ async def test_an_edge_whose_port_may_carry_a_removed_vlan_is_deleted_first(
     assert await converged(fake, docs, state)
 
 
+async def test_a_profile_made_beside_an_edge_deleted_first_is_filled_after_it_is_made(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_spoke_3(tmp_path, ON_LAB)
+    edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    text = (folder / HUB_FILE).read_text().replace("ut1-hub", "ut1-branch")
+    _ = (folder / "profiles/ut1-branch.yaml").write_text(text)
+    docs = retiring(load(folder), SPOKE_3)
+    report = await run(fake, docs, state)
+    assert report.ok, render_report(report)
+    steps = render_report(report).splitlines()
+    assert steps.index("remove") < steps.index("build")
+    assert await converged(fake, docs, state)
+
+
 async def test_a_deleted_edge_that_also_takes_the_removed_vlan_over_goes_last(
     tmp_path: Path,
 ) -> None:

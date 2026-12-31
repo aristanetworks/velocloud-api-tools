@@ -1,5 +1,7 @@
+import asyncio
 import shutil
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -16,7 +18,8 @@ from execute_helpers import (
     updates,
     writes,
 )
-from fake_vco import FakeVco
+from fake_vco import UPDATE, FakeVco, rpc
+from pyvelo.manage.__main__ import main
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.run_report import render_report
 from schedule_edits import (
@@ -562,3 +565,112 @@ async def test_a_plan_names_no_local_vlan_that_the_profiles_write_leaves(
     text = render_report(await run(fake, load(files), state))
     assert "overrides.vlans.20" in text
     assert "local_vlans" not in text
+
+
+def taken(dhcp: str) -> str:
+    return TAKEN.replace("{mode: server}", dhcp).replace(f", {FIXED}", "")
+
+
+@pytest.mark.parametrize(
+    "dhcp", ["{mode: 'off'}", "{mode: relay, servers: [10.9.9.9]}"]
+)
+@pytest.mark.parametrize("end", ["shared", "trades with a shared one", "removed"])
+async def test_a_take_over_without_a_dhcp_server_is_given_back_as_the_lease_changes(
+    tmp_path: Path, end: str, dhcp: str
+) -> None:
+    fake, state, files = await applied(
+        tmp_path,
+        lambda files: edit(files, SPOKE_2_FILE, GUEST, ""),
+        and_append(taken(dhcp)),
+    )
+    edit(files, SPOKE_2_FILE, taken(dhcp), "")
+    for change in CASES[end].changes[1:]:
+        change(files)
+    if end == "shared":
+        edit(files, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    await finished_after_each_stop((fake, state), files)
+    assert (await run(fake, load(files), state)).ok
+    assert edge_rows(fake, state) == CASES[end].rows
+
+
+async def test_a_take_over_without_a_dhcp_server_is_read_under_another_lease(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await turned_off(tmp_path)
+    edit(files, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKE_2_FILE, "10.2.20.1/25", "10.2.20.2/25")
+    assert (await run(fake, load(files), state)).ok
+    assert edge_rows(fake, state)[20] == ("guest", "10.2.20.2", True)
+
+
+async def shared_in_the_vco(root: Path) -> Start:
+    fake, state, files = await applied(root, take_guest_over)
+    settings = device_settings_row(fake, ids_of(state)[SPOKE])
+    data = deepcopy(settings["data"])
+    guest, voice = (
+        next(row for row in data["lan"]["networks"] if row["vlanId"] == n)
+        for n in (20, 30)
+    )
+    guest |= {k: voice[k] for k in ("bindEdgeAddress", "cidrPrefix", "netmask")}
+    guest["cidrIp"] = "172.16.20.1"
+    _ = rpc(fake, UPDATE, {"id": settings["id"], "_update": {"data": data}})
+    return fake, state, files
+
+
+async def test_a_vlan_shared_in_the_vco_does_not_stop_the_other_changes_of_an_edge(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await shared_in_the_vco(tmp_path)
+    edit(files, SPOKE_2_FILE, "10.2.20.1/25", "10.2.20.2/25")
+    add_cams(files)
+    report = await run(fake, load(files), state)
+    assert not report.ok
+    assert report.executed is not None
+    assert report.executed.stop is None
+    assert edge_rows(fake, state) == {
+        **KEPT,
+        20: GUEST_TAKEN,
+        40: ("cams", "10.2.40.1", True),
+    }
+
+
+async def test_an_edge_gives_a_shared_vlan_back_as_it_is_written_first_for_a_port(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await shared_in_the_vco(tmp_path)
+    drop_take_over(files)
+    share_guest_at("172.16.20.1/24")(files)
+    keep_port(files)
+    append(files, own_port(CORP))
+    report = await run(fake, load(files), state)
+    assert report.ok, render_report(report)
+    assert edge_rows(fake, state) == CASES["shared"].rows
+
+
+async def test_a_fixed_ip_added_after_a_stop_refuses_another_network(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stopped_then(tmp_path, LOCAL_SHARED, LOCAL_TAKEN, 1)
+    fixed = dict(FIXED_ROW) | {"lanIp": "10.2.40.10"}
+    spoke_2_vlan(fake, state, 40)["fixedIp"] = [fixed]
+    found = await refused(fake, files, state)
+    assert "10.2.40.10 is outside 10.2.41.0/26" in found
+
+
+async def test_a_take_over_is_not_given_back_per_edge_while_the_vco_shares_its_vlan(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await shared_in_the_vco(tmp_path)
+    drop_take_over(files)
+    give_back_as(20)(files)
+    assert "10.2.20.9" in await refused(fake, files, state)
+
+
+def test_a_plan_does_not_list_a_take_over_that_the_run_settles_as_unread(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, state, files = asyncio.run(stopped_then(tmp_path, "shared", (), 1))
+    command = ["plan", str(files), "--state", str(state)]
+    assert main(command, client=fake.client(read_only=True)) == 0
+    assert "cannot be read" not in capsys.readouterr().out

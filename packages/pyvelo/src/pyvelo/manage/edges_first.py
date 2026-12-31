@@ -35,7 +35,8 @@ def _fits(edge: Edge, write: Write, profile: Profile, observed: Seen) -> bool:
     carried = {n for port in edge.port_overrides.values() for n in vlans_carried(port)}
     return (
         references(edge) <= observed.keys()
-        and taken_over <= per_edge
+        and taken_over <= profile.vlans.keys()
+        and taken_over & edge.vlan_overrides.keys() <= per_edge
         and carried <= profile.vlans.keys() | edge.local_vlans.keys()
         and all(
             same_vlan(n, vlan, profile.vlans) is None
