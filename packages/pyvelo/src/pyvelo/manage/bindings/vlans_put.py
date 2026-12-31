@@ -14,7 +14,7 @@ from pyvelo.manage.bindings.put_helpers import (
 )
 from pyvelo.manage.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.manage.bindings.vlan_dhcp_put import dhcp_table
-from pyvelo.manage.bindings.vlans_get import read_vlan, vlan_id_of
+from pyvelo.manage.bindings.vlans_get import read_vlan, row_label, vlan_id_of
 from pyvelo.manage.model.vlan import PerEdge, Vlan, prefix_length
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.manage.supported import SUPPORTED_VLAN_PREFIXES
@@ -23,7 +23,8 @@ from pyvelo.manage.supported import SUPPORTED_VLAN_PREFIXES
 def _patch(wire: ProfileWire, row: dict[str, Json], vlan: Vlan) -> None:
     length = prefix_length(vlan.addressing)
     if length not in SUPPORTED_VLAN_PREFIXES:
-        raise PutError(f"vlan {vlan.name!r}: a /{length} prefix is not supported yet")
+        label = row_label({**row, "name": vlan.name})
+        raise PutError(f"{label}: a /{length} prefix is not supported yet")
     pool = dhcp_pool(length)
     row |= {
         "name": vlan.name,

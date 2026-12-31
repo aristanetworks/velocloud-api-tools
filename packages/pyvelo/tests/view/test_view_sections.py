@@ -160,20 +160,72 @@ async def test_a_lags_members_are_listed_as_its_members() -> None:
 async def test_the_vlans_join_the_profiles_vlan_and_the_edges_address() -> None:
     lines = body(await asked(lab(), "vlans"))
     assert (
-        "  corp: vlan_id 10, advertise true, addressing per_edge [profile];"
+        "  10 (corp): advertise true, addressing per_edge [profile];"
         " address 10.2.10.1/24 [edge]" in lines
     )
-    [voice] = [line for line in lines if line.startswith("  voice: ")]
+    [voice] = [line for line in lines if line.startswith("  30 (voice): ")]
     assert "addressing address 172.16.30.1/24" in voice
     assert voice.endswith(" [profile]")
     assert lines[0].startswith("left out where usual: segment Global Segment, ")
 
 
+async def test_the_vlans_come_in_the_order_of_their_ids() -> None:
+    def add(modules: Any) -> None:
+        networks = settings(modules)["lan"]["networks"]
+        networks.append(copy.deepcopy(networks[0]) | {"name": "low", "vlanId": 5})
+        networks.append(copy.deepcopy(networks[0]) | {"name": "", "vlanId": 77})
+        networks.reverse()
+
+    lines = body(await asked(lab(profile=add), "vlans"))
+    headings = [line.split(":")[0].strip() for line in lines if line.startswith("  ")]
+    assert headings == ["5 (low)", "10 (corp)", "20 (guest)", "30 (voice)", "77"]
+
+
+async def test_a_vlan_that_cannot_be_read_is_named_by_its_id_and_name() -> None:
+    def odd(modules: Any) -> None:
+        named(settings(modules)["lan"]["networks"], "corp")["netmask"] = "odd"
+
+    answer = await asked(lab(profile=odd), "vlans")
+    [held] = [one for one in answer.unseen if one.where.startswith("profile VLAN 10 ")]
+    assert held.where == "profile VLAN 10 (corp)"
+    assert held.reason.startswith("VLAN 10 (corp): netmask is ")
+
+
+@pytest.mark.parametrize(
+    ("stored", "heading", "where"),
+    [
+        (
+            {"name": "", "vlanId": "x"},
+            'a VLAN row (vlanId "x")',
+            'a VLAN row (vlanId "x") of the profile',
+        ),
+        ({"name": ""}, "a VLAN row", "a VLAN row of the profile"),
+        (
+            {"name": "corp", "vlanId": "x"},
+            'corp (vlanId "x")',
+            'profile VLAN corp (vlanId "x")',
+        ),
+        ({"name": "corp"}, "corp", "profile VLAN corp"),
+    ],
+)
+async def test_a_vlan_with_no_usable_id_is_named_by_what_its_row_stores(
+    stored: dict[str, str], heading: str, where: str
+) -> None:
+    def odd(modules: Any) -> None:
+        row = named(settings(modules)["lan"]["networks"], "corp")
+        del row["vlanId"]
+        row.update(stored)
+
+    answer = await asked(lab(profile=odd), "vlans")
+    assert [line for line in body(answer) if line.startswith(f"  {heading}: ")]
+    assert where in [one.where for one in answer.unseen]
+
+
 async def test_a_vlan_the_edge_takes_over_is_the_edges_and_is_counted() -> None:
     vco = lab()
     lines = body(await asked(vco, "vlans"))
-    [guest] = [line for line in lines if line.startswith("  guest: ")]
-    assert guest.startswith("  guest: vlan_id 20, dhcp server, dhcp lease 1h, ")
+    [guest] = [line for line in lines if line.startswith("  20 (guest): ")]
+    assert guest.startswith("  20 (guest): dhcp server, dhcp lease 1h, ")
     assert guest.endswith(", address 10.2.20.1/24 [edge]")
     assert "vlans 3 (1 overridden)" in (await asked(vco)).text
 
@@ -225,9 +277,9 @@ async def test_an_address_is_shown_though_another_vlan_has_no_row() -> None:
         networks.append(copy.deepcopy(networks[0]) | {"name": "extra", "vlanId": 77})
 
     lines = body(await asked(lab(profile=add), "vlans"))
-    [corp] = [line for line in lines if line.startswith("  corp: ")]
+    [corp] = [line for line in lines if line.startswith("  10 (corp): ")]
     assert corp.endswith("; address 10.2.10.1/24 [edge]")
-    [extra] = [line for line in lines if line.startswith("  extra: ")]
+    [extra] = [line for line in lines if line.startswith("  77 (extra): ")]
     assert extra.endswith("; no row on the edge [edge]")
 
 
@@ -546,7 +598,7 @@ async def test_a_long_vlan_line_keeps_its_labels_and_the_edges_address() -> None
     [line] = [
         line
         for line in body(await asked(lab(profile=add), "vlans"))
-        if line.startswith("  corp: ")
+        if line.startswith("  10 (corp): ")
     ]
     assert "(line cut" in line
     assert line.endswith("[profile]; address 10.2.10.1/24 [edge]")

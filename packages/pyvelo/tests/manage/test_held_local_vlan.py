@@ -30,7 +30,7 @@ from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.schedule import Schedule
-from pyvelo.manage.steps import Hold, HoldCause, KeptWith, WaitedVlan
+from pyvelo.manage.steps import HeldVlan, Hold, HoldCause, KeptWith
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import SPOKE, SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import (
@@ -173,7 +173,7 @@ def test_a_local_vlan_waits_only_for_a_name_in_its_own_segment(
     files = copy_hub_and_spokes(tmp_path)
     append(files, local(guests=40))
     edge = load(files).edges[SPOKE_2.name]
-    vlan = WaitedVlan(20, "Guests", segment, "new name")
+    vlan = HeldVlan(20, "Guests", segment, "new name")
     kept = {20: KeptVlan(vlan, ("vlans", "20", "name"))}
     found = local_vlans_waiting(edge, kept, by_name(kept))
     assert [vlan_id for vlan_id, _ in found] == waiting
@@ -294,8 +294,8 @@ async def test_a_new_edge_with_a_local_vlan_that_would_wait_is_refused(
 def test_a_draft_names_the_profile_that_a_local_vlan_waits_for() -> None:
     path, held_field = ("local_vlans", "20", "name"), ("segments", "a", "firewall")
     change = FieldChange(path, FieldOutcome.HELD, ABSENT, "cams", ABSENT, "no rule")
-    vlan = WaitedVlan(20, "guest", GLOBAL_SEGMENT, "removal")
-    kept_with = KeptWith(SPOKE, path[:2], waits_for=vlan)
+    vlan = HeldVlan(20, "guest", GLOBAL_SEGMENT, "removal")
+    kept_with = KeptWith(SPOKE, path[:2], vlan, waits=True)
     hold = Hold(
         SPOKE_2, change, HoldCause.KEPT_WITH_OTHER, held_field, kept_with=kept_with
     )

@@ -174,7 +174,7 @@ def test_an_edge_vlan_row_the_profile_lacks_is_refused() -> None:
         EdgeLan(spoke_1(), edge_at(SPOKE_EDGES_STAGE, "ut1-spoke-1")[1]).addresses
     )
     with pytest.raises(
-        PutError, match="the edge has a row for VLAN 99 the profile lacks"
+        PutError, match=r"the edge has a row for VLAN 99 \(x99\) the profile lacks"
     ):
         put_vlans_at(wire, value, SPOKE_EDGES_STAGE)
 

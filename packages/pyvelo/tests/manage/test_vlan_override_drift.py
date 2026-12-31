@@ -129,7 +129,7 @@ async def test_adopting_a_held_vlan_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SelectionRefused) as refused:
         _ = await adopted(fake, DOCS, tmp_path, state, Named(SPOKE_2, GUEST))
     assert str(refused.value) == (
-        "refused: Edge ut1-spoke-2 vlans.20: cannot be read: VLAN 20 'guest':"
+        "refused: Edge ut1-spoke-2 vlans.20: cannot be read: VLAN 20 (guest):"
         " unknownKey is 1, not absent; an override that changes it is not supported"
         " yet; only roll back settles it, writing it whole"
     )

@@ -33,6 +33,7 @@ __all__ = [
     "Vlan",
     "VlanName",
     "VlanSettings",
+    "local_vlan_label",
     "name_key",
     "names_by_id",
     "numbered_vlan",
@@ -48,12 +49,17 @@ VLANS_FIELD: Final[FieldPath] = ("vlans",)
 
 def numbered_vlan(vlan_id: int, name: str | None = None) -> str:
     """A VLAN in a list of VLANs: 10 (corp), or 10 with no name."""
-    return str(vlan_id) if name is None else f"{vlan_id} ({name})"
+    return f"{vlan_id} ({name})" if name else str(vlan_id)
 
 
 def vlan_label(vlan_id: int, name: str | None = None) -> str:
     """A VLAN as text names it: VLAN 10 (corp), or VLAN 10 with no name."""
     return f"VLAN {numbered_vlan(vlan_id, name)}"
+
+
+def local_vlan_label(vlan_id: int, name: str | None = None) -> str:
+    """An edge's local VLAN as text names it: local VLAN 10 (corp)."""
+    return f"local {vlan_label(vlan_id, name)}"
 
 
 class PerEdge(UserModel):

@@ -13,7 +13,7 @@ a key that a held change keeps in the resource it refers to (kept with the other
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Final, Literal, NamedTuple, override
+from typing import Final, Literal, NamedTuple, Self, override
 
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage import operations as ops
@@ -30,7 +30,7 @@ from pyvelo.manage.compare import Action, FieldChange, FieldOutcome, ResourceCom
 from pyvelo.manage.flatten import FieldPath, Leaves, flatten, starts_with
 from pyvelo.manage.life import NOT_YET_RECORDED
 from pyvelo.manage.location import Location
-from pyvelo.manage.model import Resource, ResourceKey
+from pyvelo.manage.model import Profile, Resource, ResourceKey
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.operations import Operation, Refused, phase_of
@@ -128,13 +128,22 @@ class HoldCause(StrEnum):
     KEPT_WITH_OTHER = "kept with the other"
 
 
-class WaitedVlan(NamedTuple):
+type _VlanChange = Literal["removal", "new name"]
+
+
+class HeldVlan(NamedTuple):
     """A profile VLAN that the VCO still has as it was, as a change of it is held."""
 
     vlan_id: int
     name: str
     segment: str
-    change: Literal["removal", "new name"]
+    change: _VlanChange
+
+    @classmethod
+    def of(cls, profile: Profile, vlan_id: int, change: _VlanChange) -> Self:
+        """VLAN *vlan_id* as *profile* was read, whose *change* is held."""
+        was = profile.vlans[vlan_id]
+        return cls(vlan_id, was.name, was.segment, change)
 
     @override
     def __str__(self) -> str:
@@ -143,12 +152,14 @@ class WaitedVlan(NamedTuple):
 
 
 class KeptWith(NamedTuple):
-    """The resource that keeps a key, and the key by its path in the referrer."""
+    """The profile that keeps a VLAN, and what stays unwritten in an edge with it."""
 
     resource: ResourceKey
     entry: FieldPath
-    waits_for: WaitedVlan | None = None
-    """The VLAN that *entry* waits for; None when *entry* itself is the key kept."""
+    """The edge's entry, by its path in the file."""
+    vlan: HeldVlan
+    waits: bool = False
+    """Whether *entry* waits for *vlan*, and is not the edge's own entry for it."""
 
 
 @dataclass(frozen=True)

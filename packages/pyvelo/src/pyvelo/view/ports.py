@@ -89,8 +89,9 @@ def _stored_take_over(row: Mapping[str, Json]) -> str:
     if row.get("disabled") is True:
         stated = ["disabled"]
     elif "portMode" in row:
+        noun = "vlan" if row["portMode"] == "access" else "vlans"
         vlan_ids = " ".join(map(str, as_list(row.get("vlanIds"))))
-        stated = [str(row["portMode"]), f"vlan ids {vlan_ids}"]
+        stated = [str(row["portMode"]), f"{noun} {vlan_ids}"]
     else:
         stated = ["routed", f"addressing {kind}", _address(row)]
     return ", ".join([*filter(None, stated), REST_NOT_SHOWN])
@@ -120,14 +121,14 @@ def _edge_lines(
         for row in edge_switched_rows(subject.data(Origin.EDGE, _DEVICE_SETTINGS))
     }
     for port in dict.fromkeys((*inherited, *taken, *rows)):
-        row = rows.get(port, {})
+        row, shown = rows.get(port, {}), shown_name(port)
         if port in taken:
-            yield Line(port, f"{words(taken[port])} {EDGE}", overridden=True)
+            yield Line(shown, f"{words(taken[port])} {EDGE}", overridden=True)
         elif port in lag_of:
-            yield Line(port, f"member of {lag_of[port]} {EDGE}", overridden=True)
+            yield Line(shown, f"member of {lag_of[port]} {EDGE}", overridden=True)
         elif row.get("override") is True or port in switched:
             text = f"{_stored_take_over(row)} {EDGE}"
-            yield Line(port, text, whole=False, overridden=True)
+            yield Line(shown, text, whole=False, overridden=True)
         elif port in inherited:
             found = inherited[port]
             unread = isinstance(found, Unrepresentable)
@@ -135,10 +136,10 @@ def _edge_lines(
             text = "; ".join(
                 [_profile_words(found), *([f"{own} {EDGE}"] if own else [])]
             )
-            yield Line(port, text, whole=not unread)
+            yield Line(shown, text, whole=not unread)
         else:
             stated = ", ".join(filter(None, (_address(row), REST_NOT_SHOWN)))
-            yield Line(port, f"{stated} {EDGE}", whole=False)
+            yield Line(shown, f"{stated} {EDGE}", whole=False)
 
 
 def interfaces(subject: Subject) -> Shown:

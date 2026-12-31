@@ -24,11 +24,12 @@ from pyvelo.manage.bindings.vlan_override_rows import (
     own_keys,
     taken_over_row,
 )
-from pyvelo.manage.bindings.vlans_get import is_local, vlan_id_of
+from pyvelo.manage.bindings.vlans_get import is_local, row_name, vlan_id_of
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.manage.model.vlan import (
     DhcpServer,
     PerEdge,
+    local_vlan_label,
     numbered_vlan,
     vlan_label,
 )
@@ -92,7 +93,7 @@ class VlanRows:
         if unknown := sorted(value.keys() - vlans.keys()):
             raise PutError(f"the profile has no VLAN {', '.join(map(str, unknown))}")
         if extra := sorted(i for i in plain if isinstance(i, int) and i not in vlans):
-            ids = ", ".join(map(str, extra))
+            ids = ", ".join(numbered_vlan(i, row_name(self._by_id[i])) for i in extra)
             raise PutError(f"the edge has a row for VLAN {ids} the profile lacks")
         missing = [
             numbered_vlan(i, v.vlan.name)
@@ -137,9 +138,10 @@ class VlanRows:
 
     def override(self, vlan_id: int, want: VlanOverride | Absent) -> None:
         """Replace a profile VLAN or return it to the profile."""
-        if (taken := self._profile.by_id.get(vlan_id)) is None:
-            raise PutError(f"the profile has no {vlan_label(vlan_id)}")
         row = self._by_id.get(vlan_id)
+        if (taken := self._profile.by_id.get(vlan_id)) is None:
+            name = None if row is None else row_name(row)
+            raise PutError(f"the profile has no {vlan_label(vlan_id, name)}")
         if isinstance(want, Absent):
             if row is not None and row.get("override") is True:
                 self._inherit(row, taken)
@@ -164,7 +166,8 @@ class VlanRows:
                 continue
             if (made := self._profile.by_id.get(vlan_id)) is not None:
                 label = vlan_label(vlan_id, made.vlan.name)
-                raise PutError(f"local VLAN {want.name}: the profile has {label}")
+                local_label = local_vlan_label(vlan_id, want.name)
+                raise PutError(f"{local_label}: the profile has {label}")
             base = local_base(want.name, vlan_id, row or {})
             self._replace(row, base, vlan_id, want)
         self._store()

@@ -194,7 +194,7 @@ async def test_a_change_the_run_holds_back_is_planned_as_held_with_its_reason(
     unreadable = "cloud security: no service with logicalId None"
     security = 'segments["Global Segment"].cloud_security'
     why = f"held with {security}: {unreadable} (held)"
-    kept = f"kept while Profile ut1-spoke keeps VLAN 20, whose removal is {why}"
+    kept = f"kept while Profile ut1-spoke keeps VLAN 20 (guest), whose removal is {why}"
     fields = (
         "addressing",
         "advertise",

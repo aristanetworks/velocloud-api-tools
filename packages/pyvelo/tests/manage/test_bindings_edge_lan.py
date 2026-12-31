@@ -79,7 +79,7 @@ def test_a_per_edge_row_with_another_prefix_and_no_address_holds_vlans() -> None
 
     found = EdgeLan(*changed("17-spoke-edges", "ut1-spoke-1", half)).addresses
     assert found == Unrepresentable(
-        "VLAN 10 'corp': cidrPrefix is 16 but there is no cidrIp"
+        "VLAN 10 (corp): cidrPrefix is 16 but there is no cidrIp"
     )
 
 
@@ -132,7 +132,7 @@ def test_edge_row_differing_from_the_profile_holds_vlans() -> None:
         corp["dhcp"]["leaseTimeSeconds"] = 3600
 
     assert held_vlans(corp_lease) == {
-        ("vlans",): "VLAN 10 'corp': the row differs from the profile's"
+        ("vlans",): "VLAN 10 (corp): the row differs from the profile's"
     }
 
 
@@ -141,7 +141,7 @@ def test_edge_row_with_another_shared_address_holds_vlans() -> None:
         row(data["lan"]["networks"], "vlanId", 30)["cidrIp"] = "172.16.99.1"
 
     assert held_vlans(voice_address) == {
-        ("vlans",): "VLAN 30 'voice': the row differs from the profile's"
+        ("vlans",): "VLAN 30 (voice): the row differs from the profile's"
     }
 
 
@@ -150,7 +150,7 @@ def test_an_edge_prefix_whose_netmask_disagrees_holds_vlans() -> None:
         row(data["lan"]["networks"], "vlanId", 10)["cidrPrefix"] = 25
 
     assert held_vlans(corp_25) == {
-        ("vlans",): "VLAN 10 'corp': netmask is \"255.255.255.0\", not 255.255.255.128"
+        ("vlans",): 'VLAN 10 (corp): netmask is "255.255.255.0", not 255.255.255.128'
     }
 
 
@@ -238,7 +238,7 @@ def test_edge_row_for_a_vlan_the_profile_lacks_is_unrepresentable() -> None:
         row(data["lan"]["networks"], "vlanId", 10)["vlanId"] = 77
 
     found = EdgeLan(*changed("17-spoke-edges", "ut1-spoke-1", vlan_77)).addresses
-    assert found == Unrepresentable("VLAN 77: the profile has no such VLAN")
+    assert found == Unrepresentable("VLAN 77 (corp): the profile has no such VLAN")
 
 
 def test_an_edge_vlan_row_of_another_shape_is_unrepresentable() -> None:
@@ -247,7 +247,7 @@ def test_an_edge_vlan_row_of_another_shape_is_unrepresentable() -> None:
 
     found = EdgeLan(*changed("17-spoke-edges", "ut1-spoke-1", text_prefix)).addresses
     assert found == Unrepresentable(
-        "VLAN 10: cidrPrefix: Input should be a valid integer"
+        "VLAN 10 (corp): cidrPrefix: Input should be a valid integer"
     )
 
 

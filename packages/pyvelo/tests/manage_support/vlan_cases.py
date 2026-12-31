@@ -80,7 +80,7 @@ def check_read(case: ReadCase) -> None:
     (row,) = networks(WIRE[0])
     found = read_vlan(changed(row, case.wire), segment_ids(WIRE[0]))
     if isinstance(case.reads, str):
-        assert found == Unrepresentable(f"vlan {NAME!r}{case.reads}")
+        assert found == Unrepresentable(f"VLAN {VLAN_ID} ({NAME}){case.reads}")
     else:
         assert found == (VLAN_ID, BASE.model_copy(update=case.reads))
 

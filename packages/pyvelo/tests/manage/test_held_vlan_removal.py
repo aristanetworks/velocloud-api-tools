@@ -22,10 +22,11 @@ from pyvelo.manage.compare import FieldChange, FieldOutcome
 from pyvelo.manage.draft.planning import draft_plan
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.schedule import Schedule
-from pyvelo.manage.steps import Hold, HoldCause, KeptWith
+from pyvelo.manage.steps import HeldVlan, Hold, HoldCause, KeptWith
 from schedule_edits import (
     GUEST_VLAN,
     SPOKE_EDGE_FILES,
@@ -56,7 +57,7 @@ TRUNK: Final = "[10, 20, 30]"
 
 def kept(edge: ResourceKey, setting: str) -> str:
     return (
-        f"? {edge.label} {setting}: kept while Profile ut1-spoke keeps VLAN 20,"
+        f"? {edge.label} {setting}: kept while Profile ut1-spoke keeps VLAN 20 (guest),"
         f" whose removal is held with {HELD_WITH}\n"
     )
 
@@ -271,12 +272,16 @@ def test_a_draft_names_the_profile_that_keeps_the_vlan() -> None:
         change,
         HoldCause.KEPT_WITH_OTHER,
         held_field,
-        kept_with=KeptWith(SPOKE, ("vlans", "20")),
+        kept_with=KeptWith(
+            SPOKE,
+            ("vlans", "20"),
+            HeldVlan(20, "guest", GLOBAL_SEGMENT, "removal"),
+        ),
     )
     edited = {SPOKE_2: Flat({}, frozenset())}
     (refused,) = draft_plan(Plan(()), Schedule((), (hold,), ()), edited).refused
     assert refused == (
         "edge ut1-spoke-2: vlans[20].address cannot be removed while profile"
-        ' ut1-spoke keeps VLAN 20: its segments["a"].firewall cannot be read:'
-        " no rule"
+        ' ut1-spoke keeps VLAN 20 (guest): its segments["a"].firewall cannot'
+        " be read: no rule"
     )

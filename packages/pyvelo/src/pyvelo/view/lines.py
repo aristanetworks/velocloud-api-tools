@@ -8,7 +8,7 @@ from pyvelo.core import Origin
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model import Edge, Profile
-from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
+from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen
 from pyvelo.view.layers import Reading, Subject, label
 
 EDGE: Final = label(Origin.EDGE)
@@ -23,10 +23,12 @@ _NONE: Final = "  none"
 class Line:
     """A port or VLAN in words; *whole* is false when some of it cannot be shown."""
 
-    name: str
+    heading: str
+    """What an answer calls it."""
     text: str
     whole: bool = True
     overridden: bool = False
+    vlan_id: int | None = None
 
 
 def held_under(
@@ -72,7 +74,7 @@ def size(count: int, held: Sequence[Unseen], *notes: str) -> str:
 
 def line_texts(lines: Iterable[Line]) -> list[str]:
     """*lines* as an answer prints them."""
-    return [f"  {shown_name(line.name)}: {line.text}" for line in lines]
+    return [f"  {line.heading}: {line.text}" for line in lines]
 
 
 def lines_size(lines: Sequence[Line], held: Sequence[Unseen]) -> str:

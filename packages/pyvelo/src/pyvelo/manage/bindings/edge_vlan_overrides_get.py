@@ -25,11 +25,12 @@ from pyvelo.manage.bindings.vlan_override_rows import (
 from pyvelo.manage.bindings.vlans_get import (
     listed_twice,
     override_networks,
+    row_label,
     same_names,
     vlan_id_of,
 )
 from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
-from pyvelo.manage.model.vlan import Shared, vlan_label
+from pyvelo.manage.model.vlan import Shared, local_vlan_label, vlan_label
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
 
@@ -57,7 +58,7 @@ def _whole[V: VlanOverride](
 def _override(
     raw: dict[str, Json], vlan_id: int, taken: ProfileVlan, segments: Mapping[int, str]
 ) -> Read[VlanOverride]:
-    label = f"VLAN {vlan_id} {taken.vlan.name!r}"
+    label = vlan_label(vlan_id, taken.vlan.name)
     if isinstance(taken.vlan.addressing, Shared):
         return Unrepresentable(f"{label}: {SHARED_VLAN_OVERRIDE}")
     return _whole(label, raw, taken.made, segments, lambda f: VlanOverride(**f))
@@ -66,7 +67,7 @@ def _override(
 def _local(
     raw: dict[str, Json], name: str, vlan_id: int, segments: Mapping[int, str]
 ) -> Read[LocalVlan]:
-    label = f"local VLAN {vlan_id} {name!r}"
+    label = local_vlan_label(vlan_id, name)
     base = local_base(name, vlan_id, raw)
     return _whole(
         label,
@@ -101,7 +102,7 @@ def vlan_overrides(wire: EdgeWire, profile: Read[ProfileVlans] | None) -> VlanOv
         vlan_id = vlan_id_of(raw)
         if vlan_id is not None and (vlan := profile.by_id.get(vlan_id)) is not None:
             taken[vlan_id] = (
-                Unrepresentable(f"VLAN {vlan.vlan.name!r}: listed twice")
+                listed_twice(vlan_label(vlan_id, vlan.vlan.name))
                 if vlan_id in taken
                 else _override(raw, vlan_id, vlan, profile.segments)
             )
@@ -109,12 +110,15 @@ def vlan_overrides(wire: EdgeWire, profile: Read[ProfileVlans] | None) -> VlanOv
             name = raw.get("name")
             if vlan_id is None:
                 issue = Unrepresentable(
-                    f"an override VLAN row's vlanId is {raw.get('vlanId')!r}"
+                    f"{row_label(raw)}: an override row's vlanId is"
+                    f" {raw.get('vlanId')!r}"
                 )
             elif not isinstance(name, str):
-                issue = Unrepresentable(f"local VLAN {vlan_id}: its name is {name!r}")
+                issue = Unrepresentable(
+                    f"{local_vlan_label(vlan_id)}: its name is {name!r}"
+                )
             elif vlan_id in local:
-                label = f"local {vlan_label(vlan_id)}"
+                label = local_vlan_label(vlan_id)
                 issue = listed_twice(label, names[vlan_id], name)
             else:
                 names[vlan_id] = name
