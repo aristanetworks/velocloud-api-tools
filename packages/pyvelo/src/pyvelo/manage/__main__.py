@@ -43,6 +43,7 @@ from pyvelo.manage.selection import (
     Selection,
     SelectionRefused,
     parse_selection,
+    refusals_text,
 )
 from pyvelo.manage.state import StateError, StateSaveError
 from pyvelo.manage.state_files import opened_store, read_state
@@ -456,7 +457,7 @@ def _change_activations(
             read_only=False,
         )
     if changed.refused:
-        refusals = SelectionRefused(changed.refused)
+        refusals = refusals_text(changed.refused)
         sys.stdout.write(f"{refusals}\nnothing was sent for any edge\n")
         return REFUSED
     sys.stdout.write(activations_text(changed.found, changed.unsent))

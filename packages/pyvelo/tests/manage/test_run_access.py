@@ -46,21 +46,6 @@ def msp_because(why: str) -> str:
     return f"token: {PARTNER}, because\n  {OWN}: {why}\n"
 
 
-@pytest.fixture
-def in_variables(
-    runs: Runs, certificates: Certificates, monkeypatch: pytest.MonkeyPatch
-) -> Callable[[LevelName], Token]:
-    def put(level: LevelName) -> Token:
-        token = runs.commands.vco.add_token(level)
-        monkeypatch.setenv("SSL_CERT_FILE", str(certificates.self_signed.certificate))
-        monkeypatch.setenv("VCO_HOST", runs.commands.host)
-        monkeypatch.setenv("VCO_TOKEN", token.value)
-        runs.commands.vco.probed_for_an_enterprise = True
-        return token
-
-    return put
-
-
 def test_apply_with_a_saved_enterprise_token_and_nothing_else(runs: Runs) -> None:
     token = runs.save("enterprise")
     ran = runs("apply")

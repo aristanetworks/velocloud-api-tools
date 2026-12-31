@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from functools import partial
 from typing import Final
 
@@ -9,8 +10,10 @@ from lab_vco import OTHER_LOGICAL_ID
 from pyvelo.core.json import Json
 from pyvelo.manage.rights import Right
 from saved_token_runs import ID, OWN, PARTNER, Runs
+from schedule_helpers import edit
 from state_helpers import contents
 from token_command_helpers import Ran
+from token_vco import LevelName, Token
 
 CREATE_EDGE: Final = Right("CREATE", "EDGE")
 NEW_KEY: Final = "KEY-1-700"
@@ -260,6 +263,35 @@ def test_a_lost_answer_without_an_effect_names_the_reason(runs: Runs) -> None:
             f"Edge store-1: {runs.commands.host} closed the connection before it"
             " answered\n"
         ),
+    )
+
+
+def test_a_connection_that_fails_names_the_host_that_was_contacted(
+    runs: Runs, in_variables: Callable[[LevelName], Token]
+) -> None:
+    hold(runs, {"store-1": ACTIVATED})
+    host = runs.commands.host
+    edit(runs.folder, "target.yaml", f"vco: {host}", "vco: another.example.net")
+    _ = in_variables("enterprise")
+    runs.fake.leave_unchanged(REQUEST_REACTIVATION)
+    runs.commands.vco.failing(REQUEST_REACTIVATION, "lost")
+    ran = change(runs, "reactivate", "store-1")
+    assert (ran.status, ran.err) == (
+        1,
+        f"Edge store-1: {host} closed the connection before it answered\n",
+    )
+
+
+def test_a_request_without_a_usable_key_afterwards_is_a_failure(runs: Runs) -> None:
+    hold(runs, {"store-1": ACTIVATED})
+    edge = runs.fake.store.edges[700]
+    runs.fake.after[REQUEST_REACTIVATION] = lambda _params, _made: edge.update(
+        activationKeyExpires=PAST
+    )
+    assert change(runs, "reactivate", "store-1") == (
+        1,
+        "Edge store-1  reactivation pending  key expired on 2020-12-01\n",
+        "Edge store-1: the VCO took the call, but the edge does not show it\n",
     )
 
 

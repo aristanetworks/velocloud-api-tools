@@ -181,7 +181,8 @@ class _Change(NamedTuple):
 
     send: Callable[[VcoClientProtocol, int, int], Awaitable[object]]
     """Sends the call for an edge ID and an enterprise ID."""
-    effect: ActivationState
+    has_effect: Callable[[EdgeActivation], bool]
+    """Whether the edge, as read after the call, shows that it worked."""
     actions: Mapping[ActivationState | None, _Action]
     """By the edge's state; None for an edge that is not in the VCO."""
 
@@ -202,6 +203,14 @@ def _cancel(
     )
 
 
+def _waits_with_a_key(after: EdgeActivation) -> bool:
+    return after.state is ActivationState.REACTIVATION_PENDING and after.key is not None
+
+
+def _is_activated(after: EdgeActivation) -> bool:
+    return after.state is ActivationState.ACTIVATED
+
+
 _NO_EFFECT: Final = "the VCO took the call, but the edge does not show it"
 _SEND: Final = _Action("send")
 _GONE: Final = _Action("refuse", "it is not in the VCO")
@@ -211,7 +220,7 @@ _NOT_WAITING: Final = _Action("tell", "it was not waiting for a reactivation")
 _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
     "reactivate": _Change(
         _request,
-        ActivationState.REACTIVATION_PENDING,
+        _waits_with_a_key,
         {
             ActivationState.ACTIVATED: _SEND,
             ActivationState.REACTIVATION_PENDING: _Action(
@@ -231,7 +240,7 @@ _CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
     ),
     "cancel": _Change(
         _cancel,
-        ActivationState.ACTIVATED,
+        _is_activated,
         {
             ActivationState.ACTIVATED: _NOT_WAITING,
             ActivationState.REACTIVATION_PENDING: _SEND,
@@ -292,7 +301,7 @@ async def change_activations(  # noqa: PLR0913 (what is read, and what is done t
         try:
             _ = await change.send(client, edges[name], enterprise_id)
         except CALL_FAILURES as error:
-            failed[name] = _failure_told(error, target.vco)
+            failed[name] = _failure_told(error)
     try:
         after = await _read(client, enterprise_id, state, edges, now)
     except ObserveError as error:
@@ -307,15 +316,16 @@ async def change_activations(  # noqa: PLR0913 (what is read, and what is done t
         one.name: failed.get(one.name, _NO_EFFECT)
         for one in after
         if one.name not in unsent
-        and one.state is not change.effect
+        and not change.has_effect(one)
         and (one.name in failed or one.state is not None)
     }
     return ActivationsChanged(tuple(after), failures, (), unsent)
 
 
-def _failure_told(error: Exception, vco: str) -> str:
+def _failure_told(error: Exception) -> str:
     if isinstance(error, httpx2.RequestError):
-        return told(connection_error(vco, error))
+        host = error.request.url.netloc.decode("ascii")
+        return told(connection_error(host, error))
     return told(error)
 
 
@@ -356,8 +366,8 @@ def _key_told(one: EdgeActivation) -> str:
     day = None if one.expires is None else one.expires.astimezone(UTC).date()
     if one.key is None:
         return "" if day is None else f"key expired on {day}"
-    told = f"key {one.key.get_secret_value()}"
-    return told if day is None else f"{told}  until {day}"
+    key = f"key {one.key.get_secret_value()}"
+    return key if day is None else f"{key}  until {day}"
 
 
 def activations_json(found: Sequence[EdgeActivation]) -> str:

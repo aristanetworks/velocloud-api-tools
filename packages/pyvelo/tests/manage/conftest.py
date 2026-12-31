@@ -1,7 +1,7 @@
 import logging
 import os
 import signal
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from functools import partial
 from pathlib import Path
 from typing import get_args
@@ -15,6 +15,7 @@ from manage_testing import MockVcoClientFactory
 from saved_token_runs import Runs
 from tls_support import Certificates, tls_server
 from token_command_helpers import Commands, fingerprint
+from token_vco import LevelName, Token
 
 settings.register_profile("deep", max_examples=500, deadline=None)
 if os.environ.get("HYPOTHESIS_PROFILE") == "deep":
@@ -67,6 +68,21 @@ def runs(
     for name in ("VCO_HOST", "VCO_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     return Runs(commands, certificates, tmp_path)
+
+
+@pytest.fixture
+def in_variables(
+    runs: Runs, certificates: Certificates, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[LevelName], Token]:
+    def put(level: LevelName) -> Token:
+        token = runs.commands.vco.add_token(level)
+        monkeypatch.setenv("SSL_CERT_FILE", str(certificates.self_signed.certificate))
+        monkeypatch.setenv("VCO_HOST", runs.commands.host)
+        monkeypatch.setenv("VCO_TOKEN", token.value)
+        runs.commands.vco.probed_for_an_enterprise = True
+        return token
+
+    return put
 
 
 @pytest.fixture
