@@ -1,56 +1,26 @@
 import json
 import shutil
-import uuid
 from typing import Any, Final
 
 import pytest
+from activation_helpers import (
+    KEY,
+    PAST,
+    SECOND_KEY,
+    activation,
+    hold,
+    record_pending,
+)
 from fake_vco import EDGES
 from lab_replay import is_write
-from lab_vco import LOGICAL_ID, OTHER_LOGICAL_ID
-from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.state_files import opened_store
+from lab_vco import OTHER_LOGICAL_ID
 from saved_token_runs import PARTNER, Runs
 from schedule_helpers import HUB_AND_SPOKES, edit
 from state_helpers import contents
 from token_command_helpers import Ran
 
-FUTURE: Final = "2099-01-28T10:00:00.000Z"
-PAST: Final = "2020-12-01T10:00:00.000Z"
-KEY: Final = "0000-0000-0000-0001"
-SECOND_KEY: Final = "1111-1111-1111-0002"
 STORE_1: Final = "edges/ut1-spoke-1.yaml"
 NO_ID: Final = "the state has no ID for it; apply the files first"
-
-
-def activation(state: str, key: str = KEY, expires: str = FUTURE) -> dict[str, str]:
-    return {
-        "activationState": state,
-        "activationKey": key,
-        "activationKeyExpires": expires,
-        "edgeState": "NEVER_ACTIVATED" if state == "PENDING" else "CONNECTED",
-    }
-
-
-def record(runs: Runs, ids: dict[str, int], enterprise: uuid.UUID = LOGICAL_ID) -> None:
-    with opened_store(runs.state, "lab") as store:
-        store.assign_enterprise(enterprise)
-        for name, id_ in ids.items():
-            store.set_id(ResourceKey("Edge", name), id_)
-
-
-def record_pending(runs: Runs, *names: str) -> None:
-    with opened_store(runs.state, "lab") as store:
-        store.assign_enterprise(LOGICAL_ID)
-        for name in names:
-            store.set_pending(ResourceKey("Edge", name))
-
-
-def hold(runs: Runs, edges: dict[str, dict[str, str]]) -> None:
-    ids = {name: 700 + number for number, name in enumerate(edges)}
-    for name, id_ in ids.items():
-        runs.fake.store.add_edge(id_, logical_id=str(uuid.UUID(int=id_)), name=name)
-        runs.fake.store.edges[id_].update(edges[name])
-    record(runs, ids)
 
 
 def show(runs: Runs, *words: str) -> Ran:
@@ -201,12 +171,14 @@ def test_all_names_each_edge_that_has_no_id_yet(runs: Runs) -> None:
     )
 
 
-@pytest.mark.parametrize("words", [("--all",), ("--all", "--json")])
+@pytest.mark.parametrize(
+    ("words", "out"), [(("--all",), ""), (("--all", "--json"), "[]\n")]
+)
 def test_all_with_only_edges_that_have_no_id_yet_contacts_nobody(
-    runs: Runs, words: tuple[str, ...]
+    runs: Runs, words: tuple[str, ...], out: str
 ) -> None:
     record_pending(runs, "store-1")
-    assert show(runs, *words) == (5, "", f"Edge store-1: {NO_ID}\n")
+    assert show(runs, *words) == (5, out, f"Edge store-1: {NO_ID}\n")
     assert runs.commands.vco.arrived == []
 
 

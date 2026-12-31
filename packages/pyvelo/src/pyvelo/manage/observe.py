@@ -54,7 +54,8 @@ from pyvelo.manage.snapshot import (
 )
 from pyvelo.resolvers.application import category_names
 
-_FAILED: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError)
+CALL_FAILURES: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError)
+"""What a call to the VCO raises when it fails or gets no answer that can be read."""
 _CONFIGURATIONS_A_PAGE: Final = 100
 """Edges in one answer that holds each one's configuration, often 15 KB or more."""
 _SERVICES: Final = (
@@ -71,7 +72,7 @@ async def checked_read[T](what: str, read: Awaitable[T]) -> T:
     """*read*'s result; ObserveError naming *what* if it fails."""
     try:
         return await read
-    except _FAILED as error:
+    except CALL_FAILURES as error:
         raise ObserveError(f"cannot read {what}: {error}") from error
 
 
@@ -88,7 +89,7 @@ async def read_edge(
     try:
         stack = await client.edge.get_edge_configuration_stack.send(request)
         return edge_from_stack(record, stack, profiles)
-    except _FAILED as error:
+    except CALL_FAILURES as error:
         raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
 
 
@@ -301,7 +302,7 @@ async def read_profile(
     try:
         found = await client.configuration.get_configuration.send(request)
         return profile_wire(record, listed_modules(found))
-    except _FAILED as error:
+    except CALL_FAILURES as error:
         raise ObserveError(
             f"cannot read profile {vco_name(record)!r}: {error}"
         ) from error

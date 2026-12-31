@@ -1,26 +1,34 @@
-"""The activation of the edges a state holds: its state in the VCO, its key and expiry.
+"""The activation of the edges a state holds: told, requested again and canceled.
 
 waiting = a device can still be activated as the edge, with the edge's key.
 """
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Final, NamedTuple
+from typing import Final, Literal, NamedTuple
 
+import httpx2
 from pydantic import MISSING, SecretStr
 
+from pyvelo.client.connection_errors import connection_error
 from pyvelo.client.enums.edge import ActivationState, EdgeField
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.schemas.edge import (
+    CancelEdgeReactivation,
+    RequestEdgeReactivation,
+)
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
 from pyvelo.manage.columns import aligned
 from pyvelo.manage.model import ResourceKey, Target
-from pyvelo.manage.observe import ObserveError, checked_read
+from pyvelo.manage.observe import CALL_FAILURES, ObserveError, checked_read
 from pyvelo.manage.plan_run import checked_enterprise
+from pyvelo.manage.rights import Right
 from pyvelo.manage.selection import EVERYTHING, Named, Selection, SelectionRefused
 from pyvelo.manage.state import State
 from pyvelo.manage.state_store import Store
+from pyvelo.manage.tokens import told
 
 _WAITING: Final = frozenset(
     {ActivationState.PENDING, ActivationState.REACTIVATION_PENDING}
@@ -104,6 +112,16 @@ async def read_activations(
     *edges* = the recorded ID of each edge, by its name in *state*.
     """
     enterprise_id = await checked_enterprise(target, client, Store(state))
+    return await _read(client, enterprise_id, state, edges, now)
+
+
+async def _read(
+    client: VcoClientProtocol,
+    enterprise_id: int,
+    state: State,
+    edges: Mapping[str, int],
+    now: datetime,
+) -> list[EdgeActivation]:
     request = GetEnterpriseEdges(
         enterprise_id=enterprise_id,
         edge_ids=MISSING if edges == _every_edge(state) else sorted(edges.values()),
@@ -135,10 +153,192 @@ def _activation(
     return EdgeActivation(name, state, key if expires > now else None, expires)
 
 
-def activations_text(found: Sequence[EdgeActivation]) -> str:
-    """A line for each edge, which holds its key where a device can use it."""
+type ActivationVerb = Literal["reactivate", "cancel"]
+
+_CREATE_EDGE: Final = frozenset({Right("CREATE", "EDGE")})
+ACTIVATION_RIGHTS: Final[Mapping[ActivationVerb, frozenset[Right]]] = {
+    "reactivate": _CREATE_EDGE,
+    "cancel": _CREATE_EDGE,
+}
+
+
+class _Action(NamedTuple):
+    """What a verb does with an edge in one state."""
+
+    does: Literal["send", "tell", "refuse"]
+    why: str = ""
+    """Why nothing is sent."""
+    why_expired: str | None = None
+    """The same for an edge whose key has expired, if that differs."""
+
+    def reason(self, one: EdgeActivation) -> str:
+        expired = one.key is None and one.expires is not None
+        return self.why_expired if expired and self.why_expired else self.why
+
+
+class _Change(NamedTuple):
+    """The call of a verb, and the edges it is for."""
+
+    send: Callable[[VcoClientProtocol, int, int], Awaitable[object]]
+    """Sends the call for an edge ID and an enterprise ID."""
+    effect: ActivationState
+    actions: Mapping[ActivationState | None, _Action]
+    """By the edge's state; None for an edge that is not in the VCO."""
+
+
+def _request(
+    client: VcoClientProtocol, edge_id: int, enterprise_id: int
+) -> Awaitable[object]:
+    return client.edge.request_edge_reactivation.send(
+        RequestEdgeReactivation(edge_id=edge_id, enterprise_id=enterprise_id)
+    )
+
+
+def _cancel(
+    client: VcoClientProtocol, edge_id: int, enterprise_id: int
+) -> Awaitable[object]:
+    return client.edge.cancel_edge_reactivation.send(
+        CancelEdgeReactivation(id_=edge_id, enterprise_id=enterprise_id)
+    )
+
+
+_NO_EFFECT: Final = "the VCO took the call, but the edge does not show it"
+_SEND: Final = _Action("send")
+_GONE: Final = _Action("refuse", "it is not in the VCO")
+_WAS_WAITING: Final = "it was waiting for a reactivation already"
+_NEVER_ACTIVATED: Final = "it was never activated"
+_NOT_WAITING: Final = _Action("tell", "it was not waiting for a reactivation")
+_CHANGES: Final[Mapping[ActivationVerb, _Change]] = {
+    "reactivate": _Change(
+        _request,
+        ActivationState.REACTIVATION_PENDING,
+        {
+            ActivationState.ACTIVATED: _SEND,
+            ActivationState.REACTIVATION_PENDING: _Action(
+                "tell",
+                _WAS_WAITING,
+                f"{_WAS_WAITING}; for a new key, run activation cancel and then"
+                " activation reactivate",
+            ),
+            ActivationState.PENDING: _Action(
+                "refuse",
+                f"{_NEVER_ACTIVATED}; activation show prints its key",
+                f"{_NEVER_ACTIVATED}, and its key has expired",
+            ),
+            ActivationState.UNASSIGNED: _Action("refuse", _NEVER_ACTIVATED),
+            None: _GONE,
+        },
+    ),
+    "cancel": _Change(
+        _cancel,
+        ActivationState.ACTIVATED,
+        {
+            ActivationState.ACTIVATED: _NOT_WAITING,
+            ActivationState.REACTIVATION_PENDING: _SEND,
+            ActivationState.PENDING: _NOT_WAITING,
+            ActivationState.UNASSIGNED: _NOT_WAITING,
+            None: _GONE,
+        },
+    ),
+}
+
+
+class ActivationsChanged(NamedTuple):
+    """What a verb did, as the VCO shows it afterwards."""
+
+    found: tuple[EdgeActivation, ...]
+    """From the read after the calls, or the only one when nothing was sent."""
+    failures: Mapping[str, str]
+    """Why a call failed, by edge; none for a call whose effect the VCO shows."""
+    refused: tuple[str, ...]
+    """Why nothing was sent for any edge."""
+    unsent: Mapping[str, str]
+    """Why nothing was sent for an edge that needed no call, by edge."""
+
+
+async def change_activations(  # noqa: PLR0913 (what is read, and what is done to it)
+    client: VcoClientProtocol,
+    target: Target,
+    state: State,
+    edges: Mapping[str, int],
+    verb: ActivationVerb,
+    *,
+    now: datetime,
+) -> ActivationsChanged:
+    """Do *verb* to each of *edges*, or to none when one of them is refused.
+
+    *edges* is as for `read_activations`. Raises ObserveError if a read fails; it names
+    the edges that a call was sent for by then.
+    """
+    change = _CHANGES[verb]
+    enterprise_id = await checked_enterprise(target, client, Store(state))
+    before = await _read(client, enterprise_id, state, edges, now)
+    actions = [(one, change.actions[one.state]) for one in before]
+    refused = tuple(
+        f"{_label(one.name)}: {action.reason(one)}"
+        for one, action in actions
+        if action.does == "refuse"
+    )
+    if refused:
+        return ActivationsChanged(tuple(before), {}, refused, {})
+    unsent = {
+        one.name: action.reason(one) for one, action in actions if action.does == "tell"
+    }
+    sent = [one.name for one in before if one.name not in unsent]
+    if not sent:
+        return ActivationsChanged(tuple(before), {}, (), unsent)
+    failed: dict[str, str] = {}
+    for name in sent:
+        try:
+            _ = await change.send(client, edges[name], enterprise_id)
+        except CALL_FAILURES as error:
+            failed[name] = _failure_told(error, target.vco)
+    try:
+        after = await _read(client, enterprise_id, state, edges, now)
+    except ObserveError as error:
+        told_sent = (
+            f"activation {verb} was sent for {', '.join(map(_label, sent))}; run"
+            " activation show for their state"
+        )
+        raise ObserveError(
+            "\n".join([str(error), *failure_lines(failed), told_sent])
+        ) from error
+    failures = {
+        one.name: failed.get(one.name, _NO_EFFECT)
+        for one in after
+        if one.name not in unsent
+        and one.state is not change.effect
+        and (one.name in failed or one.state is not None)
+    }
+    return ActivationsChanged(tuple(after), failures, (), unsent)
+
+
+def _failure_told(error: Exception, vco: str) -> str:
+    if isinstance(error, httpx2.RequestError):
+        return told(connection_error(vco, error))
+    return told(error)
+
+
+def failure_lines(failures: Mapping[str, str]) -> list[str]:
+    """A line for each edge of *failures*, which has the reason by edge."""
+    return [f"{_label(name)}: {why}" for name, why in failures.items()]
+
+
+def _label(name: str) -> str:
+    return ResourceKey("Edge", name).label
+
+
+def activations_text(found: Sequence[EdgeActivation], unsent: Mapping[str, str]) -> str:
+    """A line for each edge, which holds its key where a device can use it.
+
+    *unsent* = why nothing was sent for an edge, by its name.
+    """
     rows = [
-        (ResourceKey("Edge", one.name).label, _state_told(one.state), _key_told(one))
+        (
+            _label(one.name),
+            _state_told(one.state),
+            "  ".join(filter(None, (_key_told(one), _unsent_told(one, unsent)))),
+        )
         for one in found
     ]
     return f"{aligned(rows)}\n"
@@ -146,6 +346,10 @@ def activations_text(found: Sequence[EdgeActivation]) -> str:
 
 def _state_told(state: ActivationState | None) -> str:
     return "not in the VCO" if state is None else state.lower().replace("_", " ")
+
+
+def _unsent_told(one: EdgeActivation, unsent: Mapping[str, str]) -> str:
+    return f"nothing sent: {unsent[one.name]}" if one.name in unsent else ""
 
 
 def _key_told(one: EdgeActivation) -> str:

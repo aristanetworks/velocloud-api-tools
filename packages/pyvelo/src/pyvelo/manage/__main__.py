@@ -12,10 +12,14 @@ from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.activation import (
+    ACTIVATION_RIGHTS,
+    ActivationVerb,
     activations_json,
     activations_text,
+    change_activations,
     edges_left_out,
     edges_named,
+    failure_lines,
     read_activations,
 )
 from pyvelo.manage.adopt import adopt
@@ -30,7 +34,7 @@ from pyvelo.manage.plan import holds_refusals, plan_offline, render_plan
 from pyvelo.manage.plan_run import BeforeWrites, Planned, plan_unwritten
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.read import read_snapshot, render_observations
-from pyvelo.manage.rights import lacking
+from pyvelo.manage.rights import Right, lacking
 from pyvelo.manage.run import apply, rights_needed, roll_back, tried_rights
 from pyvelo.manage.run_plan import Shown, show_drift, show_run_plan
 from pyvelo.manage.run_report import RunReport, render_report
@@ -78,6 +82,22 @@ def _add_activation_commands(activation: argparse.ArgumentParser) -> None:
     show.add_argument(
         "--json", dest="as_json", action="store_true", help="print them as JSON"
     )
+    reactivate = commands.add_parser(
+        "reactivate",
+        help="let another device take the place of each edge named; prints the keys",
+        description=(
+            "Request a reactivation of each edge named and print its new key, for the"
+            " device that takes its place. When that device is of another model, run"
+            " drift once the edge is up: the change can alter its settings."
+        ),
+    )
+    cancel = commands.add_parser(
+        "cancel", help="withdraw the reactivation that each edge named waits for"
+    )
+    for verb in (reactivate, cancel):
+        verb.add_argument("directory", type=Path)
+        verb.add_argument("what", nargs="+")
+        verb.add_argument("--state", type=Path, required=True)
 
 
 class _Named(NamedTuple):
@@ -140,7 +160,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     _selecting(adopted)
     _add_activation_commands(
-        commands.add_parser("activation", help="show the activation keys of edges")
+        commands.add_parser(
+            "activation", help="show the activation keys of edges, or reactivate edges"
+        )
     )
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")
     schema.add_argument("kind", choices=sorted(json_schemas()))
@@ -167,9 +189,15 @@ def _way(
         yield client
         return
     with access(documents.target, trial=trial) as found:
-        if trial is None and found.another:
-            sys.stderr.write(f"{found.lines}\n")
+        if trial is None:
+            _tell_other_token(found)
         yield found
+
+
+def _tell_other_token(way: _Way) -> None:
+    """Say on standard error whose token *way* has, if not the enterprise's own."""
+    if isinstance(way, Access) and way.another:
+        sys.stderr.write(f"{way.lines}\n")
 
 
 def _done[T](
@@ -386,6 +414,8 @@ def _show_activations(
     left_out = edges_left_out(selection, held)
     sys.stderr.writelines(f"{line}\n" for line in left_out)
     if not edges:
+        if as_json:
+            sys.stdout.write(activations_json(()))
         return NOT_DONE
     with _way(documents, client, trial=None) as way:
         found = _done(
@@ -395,9 +425,58 @@ def _show_activations(
             ),
             read_only=True,
         )
-    sys.stdout.write(activations_json(found) if as_json else activations_text(found))
+    sys.stdout.write(
+        activations_json(found) if as_json else activations_text(found, {})
+    )
     gone = any(one.state is None for one in found)
     return NOT_DONE if gone or left_out else 0
+
+
+def _change_activations(
+    documents: Documents,
+    state: Path,
+    words: Sequence[str],
+    client: VcoClientProtocol | None,
+    verb: ActivationVerb,
+) -> int:
+    held = read_state(state, documents.target.name)
+    selection = _selection(documents, _Named(words, everything=False))
+    edges = edges_named(selection, held)
+
+    async def rights(_: VcoClientProtocol) -> frozenset[Right]:
+        return ACTIVATION_RIGHTS[verb]
+
+    with _way(documents, client, trial=rights) as way:
+        _tell_other_token(way)
+        changed = _done(
+            way,
+            lambda vco: change_activations(
+                vco, documents.target, held, edges, verb, now=datetime.now(UTC)
+            ),
+            read_only=False,
+        )
+    if changed.refused:
+        refusals = SelectionRefused(changed.refused)
+        sys.stdout.write(f"{refusals}\nnothing was sent for any edge\n")
+        return REFUSED
+    sys.stdout.write(activations_text(changed.found, changed.unsent))
+    sys.stderr.writelines(f"{line}\n" for line in failure_lines(changed.failures))
+    if changed.failures and len(changed.failures) == len(edges) - len(changed.unsent):
+        return FAILED
+    gone = any(one.state is None for one in changed.found)
+    return NOT_DONE if gone or changed.failures else 0
+
+
+def _activation(
+    args: argparse.Namespace, documents: Documents, client: VcoClientProtocol | None
+) -> int:
+    if args.activation_command == "show":
+        return _show_activations(
+            documents, args.state, _named(args), client, as_json=args.as_json
+        )
+    return _change_activations(
+        documents, args.state, args.what, client, args.activation_command
+    )
 
 
 def _explained(command: Callable[[], int]) -> int:
@@ -459,9 +538,7 @@ def main(
         "adopt": lambda: _adopt(
             documents, args.directory, args.state, _named(args), client
         ),
-        "activation": lambda: _show_activations(
-            documents, args.state, _named(args), client, as_json=args.as_json
-        ),
+        "activation": lambda: _activation(args, documents, client),
         "plan": lambda: (
             _print_plan(documents)
             if args.state is None
