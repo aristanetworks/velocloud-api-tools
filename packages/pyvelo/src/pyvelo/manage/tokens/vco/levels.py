@@ -6,7 +6,7 @@ from typing import ClassVar, Final, Literal, NamedTuple, final
 
 from pydantic import BaseModel, SecretStr
 
-from pyvelo.client.endpoints import Call
+from pyvelo.client.endpoints import Call, WriteCall
 from pyvelo.client.enums import UserType
 from pyvelo.client.exceptions import VcoOperationError, is_credential_refusal
 from pyvelo.client.groups.enterprise import EnterpriseGroup
@@ -36,7 +36,7 @@ from pyvelo.client.token_owner import (
     MSP_USER_BY_NAME,
     ApiTokenDetails,
 )
-from pyvelo.core import RowsModifiedConfirmation, VcoModel
+from pyvelo.core import VcoModel
 from pyvelo.manage.tokens.messages import printable, told
 from pyvelo.manage.tokens.saved.file import (
     OwnedSection,
@@ -58,7 +58,7 @@ class LevelCalls(NamedTuple):
     create: _Sent[CreateApiToken, CreatedApiToken]
     """Makes a token for the user of the level."""
     download: _Sent[ApiTokenId, ApiTokenValue]
-    revoke: _Sent[ApiTokenId, RowsModifiedConfirmation]
+    revoke: _Sent[ApiTokenId, None]
 
 
 class Owner(NamedTuple):
@@ -89,6 +89,13 @@ class OwnerKind:
 
 def _sent[Req: VcoModel, Res: BaseModel](call: Call[..., Req, Res]) -> _Sent[Req, Res]:
     return lambda sender, request: sender.send(call, request)
+
+
+def _sent_write[Req: VcoModel](call: WriteCall[..., Req]) -> _Sent[Req, None]:
+    async def send(sender: Sender, request: Req) -> None:
+        call.confirm(await sender.send(call.counted, request))
+
+    return send
 
 
 def _sent_for(
@@ -126,7 +133,7 @@ MSP: Final = OwnerKind(
     calls=lambda user_id: LevelCalls(
         _sent_for(user_id, EnterpriseProxyGroup.create_enterprise_proxy_api_token),
         _sent(EnterpriseProxyGroup.download_enterprise_proxy_api_token),
-        _sent(EnterpriseProxyGroup.revoke_enterprise_proxy_api_token),
+        _sent_write(EnterpriseProxyGroup.revoke_enterprise_proxy_api_token),
     ),
 )
 ENTERPRISE: Final = OwnerKind(
@@ -141,7 +148,7 @@ ENTERPRISE: Final = OwnerKind(
     calls=lambda user_id: LevelCalls(
         _sent_for(user_id, EnterpriseGroup.create_enterprise_api_token),
         _sent(EnterpriseGroup.download_enterprise_api_token),
-        _sent(EnterpriseGroup.revoke_enterprise_api_token),
+        _sent_write(EnterpriseGroup.revoke_enterprise_api_token),
     ),
 )
 OWNER_KINDS: Final[Mapping[OwnerType, OwnerKind]] = {
@@ -324,7 +331,7 @@ def level_calls(level: Level) -> LevelCalls:
     return LevelCalls(
         _sent(NetworkGroup.create_network_api_token),
         _sent(NetworkGroup.download_network_api_token),
-        _sent(NetworkGroup.revoke_network_api_token),
+        _sent_write(NetworkGroup.revoke_network_api_token),
     )
 
 

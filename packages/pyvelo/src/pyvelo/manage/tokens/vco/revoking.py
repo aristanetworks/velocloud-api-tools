@@ -4,10 +4,13 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import Final, NamedTuple
 
 from pyvelo.client.exceptions import (
+    NOT_CONFIRMED,
     VcoCredentialsError,
+    VcoNothingChangedError,
     VcoOperationError,
     VcoTokenFormatError,
     VcoTokenOwnerError,
+    VcoUnconfirmedError,
     is_dead_token,
     is_revoke_of_ended_token,
 )
@@ -47,15 +50,15 @@ async def _revoked(
 ) -> Revocation:
     """Revoke the token *token_id*; *is_over* tells which refusals say it was dead."""
     try:
-        answer = await level_calls(level).revoke(sender, ApiTokenId(id_=token_id))
+        await level_calls(level).revoke(sender, ApiTokenId(id_=token_id))
+    except VcoNothingChangedError:
+        return Revocation(NOT_CONFIRMED)
+    except VcoUnconfirmedError as error:
+        return Revocation(printable(error.error))
     except VCO_FAILURES as error:
         if isinstance(error, VcoOperationError) and is_over(error):
             return Revocation(was_dead=True)
         return Revocation(told(error), refused=isinstance(error, VcoOperationError))
-    if answer.error or answer.rows != 1:
-        return Revocation(
-            printable(answer.error) if answer.error else "the VCO did not confirm it"
-        )
     return Revocation()
 
 

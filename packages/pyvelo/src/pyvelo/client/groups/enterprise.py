@@ -15,6 +15,7 @@ from pyvelo.client.endpoints import (
     Group,
     ListCall,
     PagedRead,
+    WriteCall,
 )
 from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
 from pyvelo.client.exceptions import (
@@ -601,11 +602,10 @@ class EnterpriseGroup(Group):
     )
     """Fetch the value of a newly created API token. The VCO gives it only once."""
 
-    revoke_enterprise_api_token = Call(
+    revoke_enterprise_api_token = WriteCall(
         method="enterprise/revokeApiToken",
         request=ApiTokenId,
         attributes=OperationAttributes(kind="access", effect="delete"),
-        result=RowsModifiedConfirmation,
     )
     """Revoke an API token by ID. It stops working at once."""
 
