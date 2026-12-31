@@ -51,6 +51,7 @@ from pyvelo.client.schemas.monitoring import (
     NvsDataCenter,
     TunnelStateCounts,
 )
+from pyvelo.core.base import VcoModel
 
 from ._type_support import JsonObject, JsonValue, require_present
 
@@ -300,6 +301,26 @@ class TestBackwardsCompatibility:
             {"gatewayState": "CONNECTED"}
         )
         assert item.gateway_state == "CONNECTED"
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            GetNetworkGatewayStatusResultItem,
+            GetEnterpriseBgpPeerStatusResultItem,
+            GetEnterpriseBfdPeerStatusResultItem,
+        ],
+    )
+    @pytest.mark.parametrize(
+        "state", ["NEVER_ACTIVATED", "QUIESCED", "DISABLED", "OUT_OF_SERVICE"]
+    )
+    def test_a_gateway_that_is_not_in_service_is_read(
+        self, model: type[VcoModel], state: str
+    ) -> None:
+        record = model.model_validate({"gatewayState": state})
+
+        assert record.model_dump(mode="json", exclude_unset=True) == {
+            "gatewayState": state
+        }
 
     def test_gateway_status_preserves_flat_health_metrics(self) -> None:
         item = GetNetworkGatewayStatusResultItem.model_validate(
