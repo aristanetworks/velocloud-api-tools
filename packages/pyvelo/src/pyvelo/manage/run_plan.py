@@ -41,12 +41,14 @@ def _files_by_any_name(documents: Documents) -> Mapping[ResourceKey, PurePosixPa
 
 
 def _coming_lines(planned: Planned, documents: Documents) -> Iterator[str]:
-    """What the run stops managing, and the high availability it sets."""
+    """What the run stops managing, removes unseen and sets of high availability."""
     for key in planned.forgotten:
         yield (
             f"{key.label}: listed under stop_managing; an apply stops managing it"
             " and sends nothing for it"
         )
+    for key, what in planned.lost:
+        yield f"{key.label}: an apply {what}"
     pairs = changed_high_availability(planned.plan, planned.scheduled, planned.snapshot)
     yield from planned_lines(documents.edges, pairs)
 

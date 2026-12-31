@@ -5,12 +5,18 @@ from typing import Final
 import pytest
 from execute_helpers import converged, run, u1_applied, writes
 from fake_vco import FakeVco
+from pyvelo.core.json import Json
+from pyvelo.manage.plan_run import Planned, plan_unwritten
+from pyvelo.manage.run_plan import Shown, show_run_plan
 from pyvelo.manage.run_report import render_report
+from pyvelo.manage.state_files import opened_store
 from schedule_edits import (
+    GUEST_VLAN,
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
     add_spoke_b,
     remove_guest_addresses,
+    renumber,
     trade_vlans,
 )
 from schedule_helpers import copy_hub_and_spokes, edit, load
@@ -19,6 +25,7 @@ from vlan_override_helpers import append, edge_device_settings, spoke_2_vlan
 SPOKE_2_FILE: Final = SPOKE_EDGE_FILES[1]
 SERVES: Final = "dhcp: {mode: server, lease: 4h}"
 OFF: Final = "dhcp: {mode: off}"
+CORP_SERVES: Final = "dhcp: {mode: server, lease: 24h}"
 RELAYS: Final = "dhcp: {mode: relay, servers: [10.9.9.9]}"
 ADDRESS: Final = "  20: {address: 10.2.20.1/24"
 OWN: Final = "address: 10.2.20.1/24, advertise: true"
@@ -207,13 +214,6 @@ async def test_fixed_ips_stay_stored_while_the_dhcp_server_stays_off(
     assert spoke_2_vlan(fake, state, 20)["fixedIp"] == ROWS
 
 
-async def test_removing_a_local_vlan_removes_its_fixed_ips(tmp_path: Path) -> None:
-    fake, state, files = await stored_while_off(tmp_path, local(OFF), 60)
-    text = (files / SPOKE_2_FILE).read_text()
-    _ = (files / SPOKE_2_FILE).write_text(text[: text.index("local_vlans:")])
-    assert (await outcome(fake, files, state))[0] is None
-
-
 async def test_an_edge_that_the_run_does_not_write_does_not_refuse_it(
     tmp_path: Path,
 ) -> None:
@@ -273,6 +273,20 @@ async def test_a_fixed_ip_stated_for_another_device_does_not_hide_the_stored_one
     assert (await outcome(fake, files, state))[0] == lost("vlans.20", advice=REMOVE)
 
 
+async def test_a_stranded_fixed_ip_refuses_a_run_that_drops_those_of_a_shared_vlan(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stranded(tmp_path)
+    spoke_2_vlan(fake, state, 30)["fixedIp"] = [
+        {"macAddress": "00:00:5e:00:53:02", "lanIp": "10.9.9.9", "description": ""}
+    ]
+    move_voice(files)
+    refused, sent = await outcome(fake, files, state)
+    assert refused is not None
+    assert "outside 10.2.20.0/24: 10.8.8.8" in refused
+    assert sent == 0
+
+
 @pytest.mark.parametrize("dhcp", [OFF, SERVES], ids=["off", "server"])
 async def test_a_shared_vlan_given_another_network_does_not_lose_fixed_ips(
     tmp_path: Path, dhcp: str
@@ -317,3 +331,378 @@ async def test_the_line_in_the_message_keeps_every_fixed_ip(
     assert rows[-1] == ROWS[0] | {"description": description}
     assert len(rows) == (2 if beside else 1)
     assert await converged(fake, load(files), state)
+
+
+def moved_to(
+    network: str, *also: Callable[[Path], None], vlan: int = 20
+) -> Callable[[Path], None]:
+    def change(files: Path) -> None:
+        for one in also:
+            one(files)
+        text = (files / SPOKE_2_FILE).read_text()
+        found = text.replace(f"10.2.{vlan}.1/24", network)
+        assert found != text
+        _ = (files / SPOKE_2_FILE).write_text(found)
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("setup", "change", "at", "network"),
+    [
+        (profile(SERVES, OFF), moved_to("10.2.99.1/24"), "vlans.20", "10.2.99.0/24"),
+        (
+            profile(SERVES, RELAYS),
+            moved_to("10.2.20.129/25"),
+            "vlans.20",
+            "10.2.20.128/25",
+        ),
+        (
+            take_over(OFF),
+            moved_to("10.2.99.1/24"),
+            "overrides.vlans.20",
+            "10.2.99.0/24",
+        ),
+        (
+            local(OFF),
+            moved_to("10.2.99.1/24", vlan=60),
+            "local_vlans.60",
+            "10.2.99.0/24",
+        ),
+        (
+            profile(SERVES, OFF),
+            moved_to("10.2.99.1/24", take_over(OFF), profile(OFF, SERVES)),
+            "overrides.vlans.20",
+            "10.2.99.0/24",
+        ),
+        (
+            take_over(OFF),
+            moved_to("10.2.99.1/24", give_back, profile(SERVES, OFF)),
+            "vlans.20",
+            "10.2.99.0/24",
+        ),
+    ],
+    ids=["inherited", "smaller", "take-over", "local", "taken over", "given back"],
+)
+async def test_a_network_without_the_hidden_fixed_ips_refuses_the_run(
+    tmp_path: Path,
+    setup: Callable[[Path], None],
+    change: Callable[[Path], None],
+    at: str,
+    network: str,
+) -> None:
+    fake, state, files = await stored_while_off(
+        tmp_path, setup, int(at.rpartition(".")[2])
+    )
+    if at.startswith("local"):
+        spoke_2_vlan(fake, state, 60)["fixedIp"][0]["lanIp"] = "10.2.60.9"
+    ip = "10.2.60.9" if at.startswith("local") else "10.2.20.9"
+    change(files)
+    assert await outcome(fake, files, state) == (
+        outside(at, network, f"{ip} ({MAC})"),
+        0,
+    )
+
+
+def outside(at: str, network: str, what: str = f"10.2.20.9 ({MAC})") -> str:
+    vlan = LABELS[at.rpartition(".")[2]]
+    return (
+        f"refused: edges/ut1-spoke-2.yaml:{at}.address: the VCO stores fixed IPs of"
+        f" {vlan} on this edge that no file shows, and refuses the edge's settings"
+        f" while they are outside {network}: {what}; remove them in the VCO first"
+    )
+
+
+async def test_vlans_that_trade_ids_with_dhcp_off_do_not_strand_fixed_ips(
+    tmp_path: Path,
+) -> None:
+    def all_off(files: Path) -> None:
+        profile(SERVES, OFF)(files)
+        edit(files, SPOKE_FILE, f"{CORP_SERVES}\n  20:", f"{OFF}\n  20:")
+
+    fake, state, files = await stored_while_off(tmp_path, all_off)
+    trade_vlans(files, 10, 20, SPOKE_FILE, *SPOKE_EDGE_FILES)
+    assert await outcome(fake, files, state) == (outside("vlans.20", "10.2.10.0/24"), 0)
+
+
+async def test_a_fixed_ip_that_cannot_be_read_is_outside_a_network_too(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    spoke_2_vlan(fake, state, 20)["fixedIp"][0]["hostname"] = "printer"
+    moved_to("10.2.99.1/24")(files)
+    assert await outcome(fake, files, state) == (outside("vlans.20", "10.2.99.0/24"), 0)
+
+
+async def test_turning_dhcp_off_and_moving_the_network_names_the_fixed_ips(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_2_FILE, ADDRESS, f"{ADDRESS}{FIXED}")
+    assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKE_2_FILE, FIXED, "")
+    moved_to("10.2.99.1/24", profile(SERVES, OFF))(files)
+    refused, sent = await outcome(fake, files, state)
+    assert "outside 10.2.99.0/24: 10.2.20.9" in (refused or "")
+    assert sent == 0
+
+
+@pytest.mark.parametrize("address", ["10.2.20.2/24", "10.2.20.1/25", "10.2.0.1/16"])
+async def test_a_network_that_keeps_the_hidden_fixed_ips_is_written(
+    tmp_path: Path, address: str
+) -> None:
+    def alone(files: Path) -> None:
+        edit(files, SPOKE_2_FILE, "10.2.10.1/24", "10.9.10.1/24")
+
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    moved_to(address, alone)(files)
+    assert (await outcome(fake, files, state))[0] is None
+    assert spoke_2_vlan(fake, state, 20)["fixedIp"] == ROWS
+
+
+async def test_a_profile_vlan_made_the_edges_own_does_not_lose_fixed_ips(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    remove_guest_from_the_profile(files)
+    append(files, f"local_vlans:\n  20: {{name: guest, {OWN}, {OFF}}}\n")
+    refused, sent = await outcome(fake, files, state)
+    assert refused == (
+        "refused: edges/ut1-spoke-2.yaml:local_vlans.20.fixed: the VCO stores fixed IPs"
+        " of VLAN 20 (guest) on this edge that no file shows, and making it the edge's"
+        f" own would remove them: 10.2.20.9 ({MAC}); remove them in the VCO first"
+    )
+    assert sent == 0
+
+
+def to_spoke_b(files: Path) -> None:
+    edit(files, SPOKE_2_FILE, "profile: ut1-spoke\n", "profile: ut1-spoke-b\n")
+
+
+def guest_off_no_port(files: Path) -> None:
+    profile(SERVES, OFF)(files)
+    add_spoke_b(files)
+    edit(files, SPOKE_FILE, "[10, 20, ", "[10, ")
+
+
+def guest_off_beside_spoke_b(files: Path) -> None:
+    profile(SERVES, OFF)(files)
+    add_spoke_b(files)
+
+
+async def test_a_vlan_taken_off_the_profile_an_edge_leaves_does_not_lose_fixed_ips(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, guest_off_beside_spoke_b)
+    to_spoke_b(files)
+    edit(files, SPOKE_FILE, GUEST_VLAN.replace(SERVES, OFF), "")
+    edit(files, SPOKE_FILE, "[10, 20, ", "[10, ")
+    remove_guest_addresses(files, SPOKE_EDGE_FILES[0])
+    refused, sent = await outcome(fake, files, state)
+    assert refused == (
+        "refused: edges/ut1-spoke-2.yaml:vlans.20.fixed: the VCO stores fixed IPs of"
+        " VLAN 20 (guest) on this edge that no file shows, and taking the VLAN off"
+        " profile ut1-spoke before the edge leaves it would remove them:"
+        f" 10.2.20.9 ({MAC}); remove them in the VCO first, or move the edge in a run"
+        " before"
+    )
+    assert sent == 0
+
+
+@pytest.mark.parametrize("is_removed", [False, True], ids=["moves", "removed after"])
+async def test_an_edge_that_leaves_its_profile_first_keeps_its_hidden_fixed_ips(
+    tmp_path: Path, *, is_removed: bool
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, guest_off_no_port)
+    to_spoke_b(files)
+    if is_removed:
+        edit(files, SPOKE_FILE, GUEST_VLAN.replace(SERVES, OFF), "")
+        remove_guest_addresses(files, SPOKE_EDGE_FILES[0])
+    assert (await outcome(fake, files, state))[0] is None
+    assert spoke_2_vlan(fake, state, 20)["fixedIp"] == ROWS
+
+
+def remove_guest_from_the_profile(files: Path) -> None:
+    edit(files, SPOKE_FILE, GUEST_VLAN.replace(SERVES, OFF), "")
+    edit(files, SPOKE_FILE, "[10, 20, ", "[10, ")
+    remove_guest_addresses(files, *SPOKE_EDGE_FILES)
+
+
+def renumber_guest(files: Path) -> None:
+    renumber(files, corp=10, guest=21)
+
+
+def renumber_cams(files: Path) -> None:
+    edit(files, SPOKE_2_FILE, "  60:", "  61:")
+
+
+def remove_cams(files: Path) -> None:
+    text = (files / SPOKE_2_FILE).read_text()
+    _ = (files / SPOKE_2_FILE).write_text(text[: text.index("local_vlans:")])
+
+
+def going(
+    vlan: str, what: str = f"10.2.20.9 ({MAC})", which: str = "no file shows"
+) -> str:
+    return (
+        f"Edge ut1-spoke-2: an apply removes {vlan} from the edge, and with it fixed"
+        f" IPs that {which}: {what}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("setup", "change", "vlan"),
+    [
+        (profile(SERVES, OFF), renumber_guest, 20),
+        (profile(SERVES, RELAYS), renumber_guest, 20),
+        (profile(SERVES, OFF), remove_guest_from_the_profile, 20),
+        (local(OFF), renumber_cams, 60),
+        (local(OFF), remove_cams, 60),
+    ],
+    ids=["renumbered", "relay", "removed", "local renumbered", "local removed"],
+)
+async def test_a_plan_names_the_hidden_fixed_ips_that_go_with_their_vlan(
+    tmp_path: Path,
+    setup: Callable[[Path], None],
+    change: Callable[[Path], None],
+    vlan: int,
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, setup, vlan)
+    before = await shown_plan(fake, files, state)
+    change(files)
+    shown = await shown_plan(fake, files, state)
+    assert "no file shows" not in before.text
+    assert shown.text.count("no file shows") == 1
+    assert going(LABELS[str(vlan)]) in shown.text
+    assert shown.status == before.status == 0
+    assert (await outcome(fake, files, state))[0] is None
+    assert "no file shows" not in (await shown_plan(fake, files, state)).text
+
+
+UNREAD: Final = "the files may not show"
+
+
+@pytest.mark.parametrize(
+    ("stored", "what"),
+    [
+        ([{**ROWS[0], "hostname": "printer"}], f"10.2.20.9 ({MAC})"),
+        ("none", 'edge row: fixedIp is "none", not a list'),
+        ([{"macAddress": MAC}], "edge row fixedIp[0]: lanIp: Field required"),
+    ],
+    ids=["unknown key", "no list", "no address"],
+)
+async def test_a_plan_names_going_fixed_ips_that_cannot_be_read(
+    tmp_path: Path, stored: Json, what: str
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    spoke_2_vlan(fake, state, 20)["fixedIp"] = stored
+    renumber_guest(files)
+    assert going(LABELS["20"], what) in (await shown_plan(fake, files, state)).text
+
+
+async def test_a_plan_does_not_say_that_no_file_shows_fixed_ips_of_an_unread_edge(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_2_FILE, ADDRESS, f"{ADDRESS}{FIXED}")
+    assert (await run(fake, load(files), state)).ok
+    settings = edge_device_settings(fake, state)
+    settings["lan"]["networks"].append({"vlanId": 77})
+    renumber_guest(files)
+    text = (await shown_plan(fake, files, state)).text
+    assert "no file shows" not in text
+    assert going(LABELS["20"], which=UNREAD) in text
+
+
+def move_corp(files: Path) -> None:
+    edit(files, SPOKE_2_FILE, "10.2.10.1/24", "10.2.11.1/24")
+
+
+def corp_renumbered(files: Path) -> None:
+    renumber(files, corp=11, guest=20)
+
+
+def rename_voice(files: Path) -> None:
+    edit(files, SPOKE_FILE, "name: voice", "name: phones")
+
+
+def turn_corp_off(files: Path) -> None:
+    edit(files, SPOKE_FILE, f"{CORP_SERVES}\n  20:", f"{OFF}\n  20:")
+
+
+def move_voice(files: Path) -> None:
+    edit(files, SPOKE_FILE, "172.16.30.1/24", "172.16.31.1/24")
+
+
+async def stranded(tmp_path: Path) -> tuple[FakeVco, Path, Path]:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    spoke_2_vlan(fake, state, 20)["fixedIp"][0]["lanIp"] = "10.8.8.8"
+    return fake, state, files
+
+
+@pytest.mark.parametrize("change", [rename_voice, turn_corp_off, move_voice])
+async def test_a_stranded_fixed_ip_does_not_refuse_a_run_that_leaves_the_edge(
+    tmp_path: Path, change: Callable[[Path], None]
+) -> None:
+    fake, state, files = await stranded(tmp_path)
+    change(files)
+    assert (await outcome(fake, files, state))[0] is None
+    assert spoke_2_vlan(fake, state, 20)["fixedIp"][0]["lanIp"] == "10.8.8.8"
+
+
+@pytest.mark.parametrize("change", [move_corp, corp_renumbered])
+async def test_a_stranded_fixed_ip_refuses_a_run_that_writes_the_edge(
+    tmp_path: Path, change: Callable[[Path], None]
+) -> None:
+    fake, state, files = await stranded(tmp_path)
+    change(files)
+    assert await outcome(fake, files, state) == (
+        outside("vlans.20", "10.2.20.0/24", f"10.8.8.8 ({MAC})"),
+        0,
+    )
+
+
+@pytest.mark.parametrize("dhcp", [OFF, SERVES], ids=["off", "server"])
+async def test_a_plan_names_fixed_ips_outside_a_shared_network_that_a_write_drops(
+    tmp_path: Path, dhcp: str
+) -> None:
+    def shared(files: Path) -> None:
+        old = f"{{mode: per_edge}}\n    advertise: true\n    {SERVES}"
+        new = "{mode: shared, address: 172.16.20.1/24}\n    advertise: true\n"
+        edit(files, SPOKE_FILE, old, f"{new}    {dhcp}")
+        remove_guest_addresses(files, *SPOKE_EDGE_FILES)
+
+    fake, state, files = await stored_while_off(tmp_path, shared)
+    assert "no file shows" not in (await shown_plan(fake, files, state)).text
+    move_corp(files)
+    shown = await shown_plan(fake, files, state)
+    assert (
+        "Edge ut1-spoke-2: an apply writes the edge without fixed IPs of VLAN 20"
+        " (guest) that no file shows, as the VCO takes none outside the VLAN's shared"
+        f" network: 10.2.20.9 ({MAC})\n"
+    ) in shown.text
+    assert shown.status == 0
+    assert (await outcome(fake, files, state))[0] is None
+    assert spoke_2_vlan(fake, state, 20)["fixedIp"] == []
+
+
+async def test_a_plan_does_not_name_fixed_ips_that_the_files_remove(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_2_FILE, ADDRESS, f"{ADDRESS}{FIXED}")
+    assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKE_2_FILE, FIXED, "")
+    renumber_guest(files)
+    assert "no file shows" not in (await shown_plan(fake, files, state)).text
+
+
+async def shown_plan(fake: FakeVco, files: Path, state: Path) -> Shown:
+    documents = load(files)
+    with opened_store(state, documents.target.name) as store:
+        planned = await plan_unwritten(documents, fake.client(), store.state)
+    assert isinstance(planned, Planned), planned.refused
+    return show_run_plan(planned, documents)

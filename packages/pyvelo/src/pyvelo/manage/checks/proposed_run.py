@@ -18,6 +18,7 @@ from pyvelo.manage.read import Seen
 from pyvelo.manage.safety import ScheduleInputs
 from pyvelo.manage.schedule_cascade import (
     Found,
+    add_rewrites,
     inputs_of,
     less_covered,
     steps_alone,
@@ -53,6 +54,25 @@ class ProposedRun:
     def settings_write(self, key: ResourceKey) -> Write | None:
         """The write of the device settings of *key*, if the run changes any."""
         return self._steps.get(key, ResourceSteps()).settings_write
+
+    @cached_property
+    def _rewritten(self) -> Found:
+        """The steps with each write that the change of another resource adds."""
+        found = dict(self._steps)
+        inputs = self._inputs
+        _ = add_rewrites(found, inputs.comparisons, inputs.wanted, self.seen)
+        return found
+
+    def schedules_settings(self, key: ResourceKey) -> bool:
+        """Whether the run has a write of the device settings of *key*.
+
+        One that another resource's change adds is sent only if it changes something.
+        """
+        steps = self._rewritten.get(key, ResourceSteps())
+        return any(
+            isinstance(step, Write) and step.source == "deviceSettings"
+            for step in (*steps.first, *steps.build, *steps.remove)
+        )
 
     def writes_first(self, edge: ResourceKey, profile: ResourceKey) -> bool:
         """Whether the device settings of *edge* are written before *profile*'s.
