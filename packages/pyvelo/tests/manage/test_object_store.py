@@ -12,15 +12,19 @@ from pyvelo.client.enums.enterprise import (
 )
 from pyvelo.client.schemas.configuration import DeleteConfiguration
 from pyvelo.client.schemas.edge import (
+    CancelEdgeReactivation,
     CreateEdge,
     DeleteEdge,
     GetEdge,
+    RequestEdgeReactivation,
 )
+from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import (
     DeleteEnterpriseNetworkSegment,
     DeleteEnterpriseService,
     DeleteObjectGroup,
     GetEnterpriseEdgeList,
+    GetEnterpriseEdges,
     GetEnterpriseServices,
     GetObjectGroups,
     InsertEnterpriseService,
@@ -536,6 +540,39 @@ async def test_the_edge_list_answers_each_edge_as_its_json() -> None:
     assert rows == [
         {"id": 7, "logicalId": EDGE_LOGICAL_ID, "name": "e1", "modelNumber": "x1"}
     ]
+
+
+async def test_a_canceled_reactivation_leaves_the_first_key_and_the_later_expiry() -> (
+    None
+):
+    client = MockVcoClient()
+    client.store.add_edge(7, logical_id=EDGE_LOGICAL_ID, name="e1")
+    client.store.edges[7].update(
+        activationState="ACTIVATED",
+        activationKey="FIRST",
+        activationKeyExpires="2020-01-01T00:00:00.000Z",
+    )
+
+    async def activation() -> tuple[object, ...]:
+        (edge,) = await client.enterprise.get_enterprise_edges.where(
+            EVERY_EDGE_STATE
+        ).send(GetEnterpriseEdges(edge_ids=[7]))
+        return edge.activation_state, edge.activation_key, edge.activation_key_expires
+
+    request, cancel = RequestEdgeReactivation(edge_id=7), CancelEdgeReactivation(id_=7)
+    with pytest.raises(VcoError, match="for this operation: ACTIVATED"):
+        _ = await client.edge.cancel_edge_reactivation.send(cancel)
+    made = await client.edge.request_edge_reactivation.send(request)
+    assert made.activation_key != "FIRST"
+    assert await activation() == (
+        "REACTIVATION_PENDING",
+        made.activation_key,
+        made.activation_key_expires,
+    )
+    with pytest.raises(VcoError, match="for this operation: REACTIVATION_PENDING"):
+        _ = await client.edge.request_edge_reactivation.send(request)
+    _ = await client.edge.cancel_edge_reactivation.send(cancel)
+    assert await activation() == ("ACTIVATED", "FIRST", made.activation_key_expires)
 
 
 async def test_a_stack_answers_each_configuration_with_its_module_rows() -> None:

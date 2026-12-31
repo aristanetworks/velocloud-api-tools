@@ -16,6 +16,8 @@ from pyvelo.client.endpoints import (
 )
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.edge import (
+    ActivationKeyResult,
+    CancelEdgeReactivation,
     ClientVisibilityModeResult,
     CreateEdge,
     CreateEdgeResult,
@@ -44,6 +46,7 @@ from pyvelo.client.schemas.edge import (
     HaInterfaceItem,
     InterconnectGatewayItem,
     RequestEdgeHaFailover,
+    RequestEdgeReactivation,
     SecureDeviceSecretsOptionResult,
     SetEdgeEnterpriseConfiguration,
     SetSecureDeviceSecretsOption,
@@ -104,6 +107,28 @@ class EdgeGroup(Group):
         result=RowsModifiedConfirmation,
     )
     """Change an edge's own attributes, such as its name."""
+
+    request_edge_reactivation = Call(
+        method="edge/edgeRequestReactivation",
+        request=RequestEdgeReactivation,
+        attributes=OperationAttributes(kind="inventory", effect="update"),
+        result=ActivationKeyResult,
+    )
+    """Give an activated edge a new activation key, for another device to use.
+
+    Refused while an earlier request waits, also when its key has expired.
+    """
+
+    cancel_edge_reactivation = Call(
+        method="edge/edgeCancelReactivation",
+        request=CancelEdgeReactivation,
+        attributes=OperationAttributes(kind="inventory", effect="update"),
+        result=RowsModifiedConfirmation,
+    )
+    """Withdraw an edge's reactivation request; refused when none waits.
+
+    The edge gets its earlier key back, but keeps the expiry of the request's.
+    """
 
     set_edge_enterprise_configuration = Call(
         method="edge/setEdgeEnterpriseConfiguration",

@@ -47,6 +47,9 @@ _FIRST_ID: Final = 90_000
 _TIME: Final = "2024-01-01T00:00:00.000Z"
 _EDGE_CONFIGURATION: Final = "Edge Specific Profile"
 _EDGE_DATA_LISTED: Final = frozenset({"QOS", "firewall"})
+_ACTIVATION: Final = ("activationState", "activationKey", "activationKeyExpires")
+_KEY_EXPIRES: Final = "2099-01-28T00:00:00.000Z"
+_REQUESTED_KEY_EXPIRES: Final = "2099-02-27T00:00:00.000Z"
 _DELEGATED: Final = {"delegateToEnterprise": True, "delegateToEnterpriseProxy": True}
 
 
@@ -131,6 +134,9 @@ class ObjectStore:
     """The plain text ``enterprise/decodeEnterpriseKey`` answers for a ciphertext."""
     _count_write: Callable[[], bool]
     _services: Handler
+    _first_keys: dict[int, str]
+    """The key that a cancel gives back, by the ID of the edge."""
+    _keys_made: int
 
     def __init__(
         self,
@@ -145,6 +151,8 @@ class ObjectStore:
         self.ciphertexts = {}
         self._count_write = count_write
         self._services = services
+        self._first_keys = {}
+        self._keys_made = 0
 
     @staticmethod
     def _refused(message: str) -> RpcError:
@@ -180,6 +188,8 @@ class ObjectStore:
             "configuration/deleteConfiguration": self._delete_configuration,
             "edge/edgeProvision": self._provision_edge,
             "edge/deleteEdge": self._delete_edge,
+            "edge/edgeRequestReactivation": self._request_reactivation,
+            "edge/edgeCancelReactivation": self._cancel_reactivation,
             "enterprise/getEnterpriseEdgeList": self._list_edges,
             "enterprise/getEnterpriseEdges": self._page_edges,
             "license/getEnterpriseEdgeLicenses": self._list_licenses,
@@ -667,6 +677,7 @@ class ObjectStore:
             raise self._validation("name", "Name must be unique")
         edge_id = self._new_id()
         site = params.get("site")
+        key = f"KEY-{edge_id}"
         self.store.edges[edge_id] = {
             "id": edge_id,
             "logicalId": _logical_id(edge_id),
@@ -675,6 +686,9 @@ class ObjectStore:
             "modelNumber": model,
             "description": params.get("description"),
             "edgeLicenseId": params.get("edgeLicenseId"),
+            "activationState": "PENDING",
+            "activationKey": key,
+            "activationKeyExpires": _KEY_EXPIRES,
             "site": {
                 "id": edge_id,
                 "logicalId": _logical_id(edge_id),
@@ -692,8 +706,41 @@ class ObjectStore:
         return {
             "id": edge_id,
             "logicalId": _logical_id(edge_id),
-            "activationKey": f"KEY-{edge_id}",
+            "activationKey": key,
         }
+
+    def _edge_in(self, edge_id: int, state: str) -> dict[str, Any]:
+        edge = self.store.edges.get(edge_id)
+        if edge is None:
+            raise self._validation("id", f"edge not found with ID: {edge_id}")
+        held = edge.get("activationState", "PENDING")
+        if held != state:
+            raise self._refused(
+                f"edge in invalid current state for this operation: {held}"
+            )
+        return edge
+
+    def _request_reactivation(self, params: dict[str, Any]) -> object:
+        edge_id = self._required(params, "edgeId", "edge/edgeRequestReactivation")
+        self._write()
+        edge = self._edge_in(edge_id, "ACTIVATED")
+        self._first_keys[edge_id] = edge["activationKey"]
+        self._keys_made += 1
+        made = {
+            "activationKey": f"KEY-{self._keys_made}-{edge_id}",
+            "activationKeyExpires": _REQUESTED_KEY_EXPIRES,
+        }
+        edge.update(made, activationState="REACTIVATION_PENDING")
+        return made
+
+    def _cancel_reactivation(self, params: dict[str, Any]) -> object:
+        edge_id = self._required(params, "id", "edge/edgeCancelReactivation")
+        self._write()
+        edge = self._edge_in(edge_id, "REACTIVATION_PENDING")
+        if edge_id in self._first_keys:
+            edge["activationKey"] = self._first_keys.pop(edge_id)
+        edge["activationState"] = "ACTIVATED"
+        return {"rows": 1}
 
     def _edge_row(self, edge: Mapping[str, Any], with_: object) -> dict[str, Any]:
         keys = ("id", "logicalId", "name", "modelNumber", "description")
@@ -738,15 +785,21 @@ class ObjectStore:
 
     def _page_edges(self, params: dict[str, Any]) -> object:
         with_ = params.get("with") or []
+        edge_ids, fields = params.get("edgeIds"), params.get("fieldsNeeded")
         rows: list[dict[str, Any]] = []
         for edge_id, edge in sorted(self.store.edges.items()):
+            if edge_ids is not None and edge_id not in edge_ids:
+                continue
             state = edge.get("edgeState", "NEVER_ACTIVATED")
             if not _state_kept(params.get("filters"), state):
                 continue
             row = self._edge_row(edge, with_) | {"edgeState": state}
+            row.update({key: edge[key] for key in _ACTIVATION if key in edge})
             if "configuration" in row:
                 stack = self.store.stacks[edge_id]
                 row["configuration"]["enterprise"]["modules"] = self._own_modules(stack)
+            if fields is not None:
+                row = {key: value for key, value in row.items() if key in fields}
             rows.append(row)
         start, limit = int(params.get("nextPageLink") or 0), params["limit"]
         end = start + limit

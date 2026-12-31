@@ -9,6 +9,7 @@ from uuid import UUID
 import httpx2
 from api_tokens import jwt_with
 from fake_vco import (
+    CANCEL_REACTIVATION,
     CLONE,
     DELETE_EDGE,
     DISABLE_BACKHAUL,
@@ -20,6 +21,7 @@ from fake_vco import (
     MOVE,
     PROFILES,
     PROVISION,
+    REQUEST_REACTIVATION,
     SECRETS,
     SERVICES_READ,
     STACK,
@@ -132,6 +134,8 @@ NEEDED: Final[Mapping[str, frozenset[Right]]] = {
     EDGE_LIST: _on("EDGE", "READ"),
     STACK: _on("EDGE", "READ") | _on(_PROFILE, "READ"),
     PROVISION: _on("EDGE", "CREATE"),
+    REQUEST_REACTIVATION: _on("EDGE", "CREATE"),
+    CANCEL_REACTIVATION: _on("EDGE", "CREATE"),
     DELETE_EDGE: _on("EDGE", "DELETE"),
     RENAME_EDGE: _UPDATE_EDGE,
     ENABLE_HUB: _UPDATE_EDGE,
