@@ -2,9 +2,9 @@
 
 Take-over row: the profile's row for the port with the take-over keys it lacks
     added, `override: true`, and the override's side, addressing, segment and
-    edge values; the same rule on every device family.
-    It keeps the edge's DHCP server settings; a port the edge addresses for
-    the first time gets the DHCP server keys of a first address.
+    edge values; only `vnfInsertion` depends on the device family.
+    It keeps the edge's DHCP server settings. A port the edge addresses for the
+    first time gets a DHCP server that is off; the next save completes its keys.
 Inherited row: the profile's row for the port, `override: false`, with the
     edge's own address and DHCP server settings; a DHCP server block the
     take-over added is dropped.
@@ -53,7 +53,7 @@ from pyvelo.manage.model.edge_overrides import (
 )
 from pyvelo.manage.model.profile import Disabled
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.wire.families import PortType
+from pyvelo.wire.families import PortType, states_vnf_insertion
 from pyvelo.wire.routed_rows import (
     DEFAULT_LACP,
     EDGE_DHCP,
@@ -129,9 +129,26 @@ def _address(label: str, addressing: _Addressing) -> Read[EdgeInterface]:
 
 
 def _options_listed(row: dict[str, Json]) -> None:
-    # The UI's take-over stores the first address's null DHCP options as [].
+    # The UI's second save of an address stores the first one's null options as [].
     if is_dict(server := row.get("dhcpServer")) and server.get("options") is None:
         server["options"] = []
+
+
+def _v6_server_completed(row: dict[str, Json]) -> None:
+    # The UI's second save of an address adds these to the IPv6 DHCP server.
+    path = ("v6Detail", "dhcpServer")
+    if is_dict(server := dig(row, *path)):
+        first = stamped("edge_routed_first_address")
+        for key in ("ip", "options", "prefixDelegation"):
+            _ = server.setdefault(key, dig(first, *path, key))
+
+
+def with_vnf_insertion(row: Mapping[str, Json], family: str) -> dict[str, Json]:
+    """Take-over *row*, with VNF insertion off where *family* has it and it is unset."""
+    stated: dict[str, Json] = (
+        {"vnfInsertion": False} if states_vnf_insertion(family) else {}
+    )
+    return stated | dict(row)
 
 
 def _added_by_take_over(path: FieldPath, value: Json) -> bool:
@@ -148,7 +165,7 @@ def _keep_edge_local(
     for key in IGNORED:
         if key in stored:
             row[key] = copy_json(stored[key])
-        else:
+        elif given_back:
             row.pop(key, None)
     for path in EDGE_DHCP:
         *parent, key = path
@@ -189,7 +206,8 @@ def override_row(
     row = _taken_over(made, of=of)
     own_dhcp = "dhcpServer" in stored
     if not own_dhcp and port.address is not None:
-        row = merged(row, stamped("edge_routed_first_address"))
+        first = stamped("edge_routed_first_address")
+        row = merged(row, {"dhcpServer": first["dhcpServer"]})
     row |= {
         "segmentId": segment_id,
         "wanOverlay": wire_overlay(port),
@@ -209,8 +227,10 @@ def override_row(
     addressing["type"] = WIRE_ADDRESSING[port.addressing]
     address_row(addressing, port)
     _keep_edge_local(row, stored, given_back=False)
-    if own_dhcp or port.address is not None:
+    if own_dhcp:
         _options_listed(row)
+        if port.address is not None:
+            _v6_server_completed(row)
     return row
 
 

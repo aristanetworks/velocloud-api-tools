@@ -72,6 +72,7 @@ async def test_a_lag_is_taken_over_and_its_members_hold_only_membership(
         True,
         [{"name": "GE3"}, {"name": "GE4"}],
     )
+    assert row["vnfInsertion"] is False
     for port in ("GE3", "GE4"):
         assert port_row(fake, state, port) == MEMBER_ROW | {"name": port}
     assert await converged(fake, with_lags(tmp_path, MEMBERS), state)

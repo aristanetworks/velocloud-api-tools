@@ -8,6 +8,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from lab_pair_rows import Pair
 from lab_pairs import NORMALISATIONS, PAIRS, after_of, before_of
+from lab_replay import unexpected
 from lab_stages import FIXTURES, ROOTS, STAGES, Stage
 from put_context import (
     LAWS,
@@ -291,7 +292,7 @@ def test_creation(pair: Pair, put: AnyPut) -> None:
 
 @pytest.mark.parametrize(("pair", "put"), pair_cases(ui=False))
 def test_writes_the_stored_shape(pair: Pair, put: AnyPut) -> None:
-    assert written_as_stored(pair, put, lenient=False) == []
+    assert unexpected(written_as_stored(pair, put, lenient=False)) == []
 
 
 @pytest.mark.parametrize("normalisation", NORMALISATIONS, ids=lambda n: n[3][:2])

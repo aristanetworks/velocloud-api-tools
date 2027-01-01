@@ -29,6 +29,7 @@ from pyvelo.manage.bindings.interface_rows import wire_overlay
 from pyvelo.manage.bindings.override_rows import (
     override_row,
     read_override,
+    with_vnf_insertion,
 )
 from pyvelo.manage.bindings.puts import EDGE_OVERRIDES_PUT
 from pyvelo.manage.bindings.wan_links_get import WAN_LINKS, read_link
@@ -142,8 +143,9 @@ def test_a_ui_take_over_reads_and_is_rebuilt_as_the_ui_wrote_it(
     found = read_override("port", case["ui"], case["profile"], {}, of=of)
     assert found == UI_WAN_DHCP
     assert isinstance(found, RoutedOverride)
-    built = override_row(case["profile"], found, -1, of=of, stored=case["ui"])
-    assert built == case["ui"]
+    for stored in (case["ui"], {}):
+        built = override_row(case["profile"], found, -1, of=of, stored=stored)
+        assert with_vnf_insertion(built, case["family"]) == case["ui"]
 
 
 def test_an_addressed_ui_take_over_reads_and_is_rebuilt() -> None:
@@ -179,12 +181,32 @@ def test_an_addressed_take_over_with_null_dhcp_options_reads() -> None:
     assert isinstance(found, RoutedOverride)
 
 
-def test_a_static_override_is_written_with_the_dhcp_server_keys_the_ui_stores() -> None:
+V6_DHCP_OF_A_LATER_SAVE: Final = {
+    "ip": None,
+    "options": None,
+    "prefixDelegation": {"enabled": True, "pdlist": []},
+}
+
+
+def test_a_static_override_has_the_dhcp_keys_of_the_uis_first_and_later_save() -> None:
     wire, edge = hub()
-    row = routed(written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC)), "GE3")
-    ui = UI_ADDRESSED["ui"]
-    assert row["dhcpServer"] == ui["dhcpServer"]
-    assert row["v6Detail"]["dhcpServer"] == ui["v6Detail"]["dhcpServer"]
+    first = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
+    moved = LAN_STATIC.model_copy(update={"address": IPv4Interface("192.0.2.6/30")})
+    later = written_at(STAGE, first, taking_over(edge, GE3=moved))
+    server = UI_ADDRESSED["ui"]["dhcpServer"]
+    v6 = {
+        k: v
+        for k, v in UI_ADDRESSED["ui"]["v6Detail"]["dhcpServer"].items()
+        if k not in V6_DHCP_OF_A_LATER_SAVE
+    }
+    row = routed(first, "GE3")
+    assert row["dhcpServer"] == server | {"options": None}
+    assert row["v6Detail"]["dhcpServer"] == v6
+    row = routed(later, "GE3")
+    assert row["dhcpServer"] == server | {"options": []}
+    assert row["v6Detail"]["dhcpServer"] == v6 | V6_DHCP_OF_A_LATER_SAVE
+    for wire_now, port in ((first, LAN_STATIC), (later, moved)):
+        assert edge_in(read_back(wire_now)).port_overrides == {"GE3": port}
 
 
 P1_CASES: Final = {
@@ -643,22 +665,41 @@ def test_the_edge_dhcp_server_survives_a_take_over_and_a_give_back() -> None:
     ge4 = LAN_STATIC.model_copy(update={"address": IPv4Interface("192.0.2.2/30")})
     taken = written_at(STAGE, serving, taking_over(edge, GE4=ge4))
     assert routed(taken, "GE4")["dhcpServer"] == {**stored["dhcpServer"], "options": []}
-    assert (
-        routed(taken, "GE4")["v6Detail"]["dhcpServer"]
-        == stored["v6Detail"]["dhcpServer"]
-    )
+    v6 = stored["v6Detail"]["dhcpServer"] | V6_DHCP_OF_A_LATER_SAVE
+    assert routed(taken, "GE4")["v6Detail"]["dhcpServer"] == v6
     assert edge_in(read_back(taken)).port_overrides == {"GE4": ge4}
     back = routed(written_at(STAGE, taken, edge), "GE4")
     assert back["dhcpServer"] == {**stored["dhcpServer"], "options": []}
-    assert back["v6Detail"]["dhcpServer"] == stored["v6Detail"]["dhcpServer"]
+    assert back["v6Detail"]["dhcpServer"] == v6
 
 
-def test_an_ignored_key_the_edge_row_lacks_is_not_written() -> None:
+def test_a_later_save_completes_no_dhcp_server_that_lacks_other_keys() -> None:
     wire, edge = hub()
-    wire = in_profile(wire, "GE3", lambda row: row.update(vnfInsertion=False))
+    first = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
+    partial = {"enabled": True, "dhcpRelay": {"enabled": False, "servers": []}}
+    routed(first, "GE3")["dhcpServer"] = partial
+    assert edge_in(read_back(first)).port_overrides == {"GE3": LAN_STATIC}
+    moved = LAN_STATIC.model_copy(update={"address": IPv4Interface("192.0.2.6/30")})
+    later = written_at(STAGE, first, taking_over(edge, GE3=moved))
+    assert routed(later, "GE3")["dhcpServer"] == partial | {"options": []}
+
+
+def test_a_take_over_keeps_the_profiles_vnf_insertion() -> None:
+    wire, edge = hub()
+    wire = in_profile(wire, "GE3", lambda row: row.update(vnfInsertion=True))
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
+    assert routed(after, "GE3")["vnfInsertion"] is True
+
+
+def test_a_take_over_turns_vnf_insertion_off_where_the_row_does_not_state_it() -> None:
+    wire, edge = hub()
     assert "vnfInsertion" not in routed(wire, "GE3")
     after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
-    assert "vnfInsertion" not in routed(after, "GE3")
+    assert routed(after, "GE3")["vnfInsertion"] is False
+    routed(after, "GE3")["vnfInsertion"] = True
+    moved = LAN_STATIC.model_copy(update={"address": IPv4Interface("192.0.2.6/30")})
+    later = written_at(STAGE, after, taking_over(edge, GE3=moved))
+    assert routed(later, "GE3")["vnfInsertion"] is True
 
 
 def with_link_on(wire: EdgeWire, port: str) -> EdgeWire:

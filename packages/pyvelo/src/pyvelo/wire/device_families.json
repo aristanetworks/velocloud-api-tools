@@ -21,6 +21,7 @@
     },
     "edge1000qat": {
       "models": ["edge1000qat"],
+      "vnf_insertion": true,
       "ports": [
         {"name": "GE1", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": true},
         {"name": "GE2", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
@@ -38,6 +39,7 @@
     },
     "edge3X00": {
       "models": ["edge3400", "edge3800", "edge3X00"],
+      "vnf_insertion": true,
       "ports": [
         {"name": "GE1", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": true},
         {"name": "GE2", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
@@ -197,6 +199,7 @@
     },
     "edge5X0": {
       "models": ["edge520", "edge520-v", "edge540", "edge540-poe", "edge540-v", "edge5X0"],
+      "vnf_insertion": true,
       "ports": [
         {"name": "GE1", "type": "wired", "mode": "ROUTED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
         {"name": "GE2", "type": "wired", "mode": "ROUTED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
@@ -239,6 +242,7 @@
     },
     "edge6X0": {
       "models": ["edge610", "edge610-n", "edge620", "edge620-n", "edge640", "edge640-n", "edge680", "edge680-n", "edge6X0"],
+      "vnf_insertion": true,
       "ports": [
         {"name": "GE1", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": true},
         {"name": "GE2", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
@@ -256,6 +260,7 @@
     },
     "edge710": {
       "models": ["edge710"],
+      "vnf_insertion": true,
       "ports": [
         {"name": "GE1", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": true},
         {"name": "GE2", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
@@ -269,6 +274,7 @@
     },
     "edge7105g": {
       "models": ["edge710-5g", "edge7105g"],
+      "vnf_insertion": true,
       "ports": [
         {"name": "CELL1", "type": "cell", "mode": "ROUTED", "mode_options": ["ROUTED"], "rates": [], "auto_negotiation": [false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
         {"name": "CELL2", "type": "cell", "mode": "ROUTED", "mode_options": ["ROUTED"], "rates": [], "auto_negotiation": [false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
@@ -285,6 +291,7 @@
     },
     "edge7X0": {
       "models": ["edge720", "edge722", "edge740", "edge742", "edge7X0"],
+      "vnf_insertion": true,
       "ports": [
         {"name": "GE1", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]], ["2500M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": true},
         {"name": "GE2", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]], ["2500M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},
@@ -300,6 +307,7 @@
     },
     "edge840": {
       "models": ["edge840"],
+      "vnf_insertion": true,
       "ports": [
         {"name": "GE1", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": true},
         {"name": "GE2", "type": "wired", "mode": "SWITCHED", "mode_options": ["SWITCHED", "ROUTED"], "rates": [["10M", ["HALF", "FULL"]], ["100M", ["HALF", "FULL"]], ["1000M", ["FULL"]]], "auto_negotiation": [true, false], "los_detection": [true, false], "probe_interval": ["1", "3", "5", "10"], "ha_default": false},

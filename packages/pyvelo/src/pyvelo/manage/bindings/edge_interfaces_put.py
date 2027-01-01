@@ -14,6 +14,7 @@ from pyvelo.manage.bindings.override_rows import (
     inherited_row,
     override_row,
     profile_row,
+    with_vnf_insertion,
 )
 from pyvelo.manage.bindings.put_helpers import (
     edge_family_of,
@@ -126,4 +127,4 @@ def put_override_port(
     row = override_row(
         made, want, segment, of=lan_ports(family)[port].type, stored=stored or {}
     )
-    _ = rewritten(module, ROUTED, port, row)
+    _ = rewritten(module, ROUTED, port, with_vnf_insertion(row, family))
