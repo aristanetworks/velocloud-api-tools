@@ -14,8 +14,7 @@ from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlan,
     ProfileVlans,
 )
-from pyvelo.manage.bindings.helpers import as_object, built, segment_id_in
-from pyvelo.manage.bindings.vlan_dhcp_put import with_idle_settings
+from pyvelo.manage.bindings.helpers import built, segment_id_in
 from pyvelo.manage.bindings.vlan_override_rows import (
     WholeVlan,
     local_base,
@@ -52,10 +51,7 @@ def _whole[V: VlanOverride](
     segment = segment_id_in(segments, value.segment)
     if segment is None:
         return Unrepresentable(f"{label}: no segment named {value.segment!r}")
-    dhcp = with_idle_settings(
-        as_object(base.get("dhcp")), as_object(raw.get("dhcp")), value.dhcp
-    )
-    expected = taken_over_row({**base, "dhcp": dhcp}, value, segment, stored=raw)
+    expected = taken_over_row(base, value, segment, stored=raw)
     return unchanged(label, raw, expected) or value
 
 

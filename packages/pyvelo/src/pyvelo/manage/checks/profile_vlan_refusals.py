@@ -19,7 +19,8 @@ from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.bindings.vlans_get import override_networks, row_name, vlan_id_of
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.proposed_run import ProposedRun
-from pyvelo.manage.flatten import FieldPath, entry_of, render_path
+from pyvelo.manage.compare import vlans_changed
+from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.local_vlan_waits import by_name, local_vlans_waiting
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS
@@ -270,8 +271,7 @@ def _local_vlans(
 ) -> _LocalVlans:
     """The local VLANs of *edge*: *stored*, with what the run writes, less *waiting*."""
     key = ResourceKey("Edge", edge)
-    entries = (entry_of(change.path, LOCAL_VLANS) for change in after.changes(key))
-    written = {int(entry) for entry in entries if entry is not None}
+    written = vlans_changed(after.changes(key), LOCAL_VLANS)
     if not stored and not written:
         return _LocalVlans({}, written)
     found: dict[int, VlanName] = {}

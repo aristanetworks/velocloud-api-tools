@@ -104,6 +104,8 @@ class Planned:
     """The plan's reads of edges, with each edge that a check read."""
     lost: tuple[LostFixedIps, ...]
     """The fixed IPs that no file shows and that the run removes."""
+    previous: Mapping[ResourceKey, Flat]
+    """What was last applied, or what a rollback goes back from."""
 
     @property
     def context(self) -> Context:
@@ -514,6 +516,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             forgotten.keys,
             proposed.edges,
             (*lost_fixed_ips(proposed), *await lost_on_other_edges(proposed)),
+            previous,
         )
         _ask(before_writes, run)
     except (

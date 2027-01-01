@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from pyvelo.core.json import ABSENT
+from pyvelo.manage.compare import vlans_changed
 from pyvelo.manage.flatten import entry_of
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import Edge, Profile, ResourceKey, Wanted
@@ -27,8 +28,7 @@ def _renames(steps: ResourceSteps) -> bool:
 
 def _fits(edge: Edge, write: Write, profile: Profile, observed: Seen) -> bool:
     """Whether the VCO can take *write*, which makes *edge*, while it has *profile*."""
-    entries = (entry_of(change.path, VLAN_OVERRIDES) for change in write.changes)
-    taken_over = {int(entry) for entry in entries if entry is not None}
+    taken_over = vlans_changed(write.changes, VLAN_OVERRIDES)
     per_edge = {
         n for n, v in profile.vlans.items() if isinstance(v.addressing, PerEdge)
     }

@@ -64,7 +64,7 @@ def show_drift(planned: Planned | RunReport, documents: Documents) -> Shown:
         unread = unread_lines(seen, _files_by_any_name(documents))
         return Shown(_refusal(planned) + _text([*outside, *unread]), REFUSED)
     outside += role_lines(planned.plan, planned.scheduled, seen, files)
-    settled = with_settled(seen, documents, planned.context.previous)
+    settled = with_settled(seen, documents, planned.previous)
     unread = [*unread_lines(settled, files)]
     status = NOT_DONE if outside else HELD if unread else 0
     return Shown(_text([*outside, *unread, *_coming_lines(planned, documents)]), status)

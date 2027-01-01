@@ -222,24 +222,26 @@ def _vlan_problem(
     """Where the file of *edge* loses or strands fixed IPs of *vlan*, and a message."""
     now = vlan.now
     inherited = (*VLANS_FIELD, str(vlan.vlan_id), "address")
-    if now is None or (vlan.is_unread and inherited not in wanted):
-        return None
-    # `shared_vlan_problems` covers a VLAN that the edge already inherits.
-    if now.is_shared and vlan.row.get("override") is not True:
+    # `shared_vlan_problems` covers a shared VLAN that the edge already inherits.
+    if (
+        now is None
+        or (vlan.is_unread and inherited not in wanted)
+        or (now.is_shared and vlan.row.get("override") is not True)
+    ):
         return None
     found = f"the VCO stores fixed IPs of {vlan.label} on this edge that no file shows"
     is_unseen = vlan.is_hidden or vlan.is_unread
     fixed, address = (*now.at, "fixed"), (*now.at, "address")
-    if now.serves:
-        if is_unseen and (loss := _loss(vlan.row, wanted, now.at)):
-            why = "with its DHCP server on the run would remove them"
-            return fixed, f"{found}, and {why}: {loss}"
-        return None
-    if now.is_shared:
-        if is_unseen and (loss := _loss(vlan.row, wanted, now.at)):
-            why = "the run would remove them as it gives the VLAN back to the profile"
-            return fixed, f"{found}, and {why}, which shares it: {loss}"
-        return None
+    if now.is_shared or now.serves:
+        if not is_unseen or not (loss := _loss(vlan.row, wanted, now.at)):
+            return None
+        why = (
+            "the run would remove them as it gives the VLAN back to the profile, which"
+            " shares it"
+            if now.is_shared
+            else "with its DHCP server on the run would remove them"
+        )
+        return fixed, f"{found}, and {why}: {loss}"
     if (rebuilt := _rebuilt(edge, vlan)) is not None:
         why, advice = rebuilt
         message = f"{found}, and {why}: {_shown(vlan.row)}; {advice}"

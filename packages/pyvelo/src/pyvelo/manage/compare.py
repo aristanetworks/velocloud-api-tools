@@ -5,13 +5,20 @@ the VCO holds; ABSENT is an ordinary value in each. Under a field the read holds
 what the files left as it was is one held change at that field.
 """
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
 from pyvelo.core.json import ABSENT, Value, same_json
-from pyvelo.manage.flatten import FieldPath, Flat, Leaves, path_order, starts_with
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Flat,
+    Leaves,
+    entry_of,
+    path_order,
+    starts_with,
+)
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
@@ -123,6 +130,12 @@ class ResourceComparison:
     def refusal(self) -> RefusalKind | None:
         """Why the resource is refused, when its reason is a refusal."""
         return self.reason if isinstance(self.reason, RefusalKind) else None
+
+
+def vlans_changed(changes: Iterable[FieldChange], vlans: FieldPath) -> set[int]:
+    """The IDs of the VLANs in the map at *vlans* that *changes* touch."""
+    entries = (entry_of(change.path, vlans) for change in changes)
+    return {int(entry) for entry in entries if entry is not None}
 
 
 def same_value(a: Value, b: Value) -> bool:

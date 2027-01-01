@@ -571,9 +571,11 @@ def taken(dhcp: str) -> str:
     return TAKEN.replace("{mode: server}", dhcp).replace(f", {FIXED}", "")
 
 
-@pytest.mark.parametrize(
-    "dhcp", ["{mode: 'off'}", "{mode: relay, servers: [10.9.9.9]}"]
-)
+OFF: Final = "{mode: 'off'}"
+RELAY: Final = "{mode: relay, servers: [10.9.9.9]}"
+
+
+@pytest.mark.parametrize("dhcp", [OFF, RELAY])
 @pytest.mark.parametrize("end", ["shared", "trades with a shared one", "removed"])
 async def test_a_take_over_without_a_dhcp_server_is_given_back_as_the_lease_changes(
     tmp_path: Path, end: str, dhcp: str
@@ -674,3 +676,41 @@ def test_a_plan_does_not_list_a_take_over_that_the_run_settles_as_unread(
     command = ["plan", str(files), "--state", str(state)]
     assert main(command, client=fake.client(read_only=True)) == 0
     assert "cannot be read" not in capsys.readouterr().out
+
+
+LAB_OFF: Final = (
+    "local_vlans:\n"
+    f"  40: {{name: lab, address: 10.2.40.1/26, advertise: true, dhcp: {OFF}}}\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("vlan_id", "text"),
+    [(20, taken(OFF)), (20, taken(RELAY)), (40, LAB_OFF)],
+)
+async def test_an_edges_vlan_keeps_the_lease_and_options_of_its_idle_dhcp_server(
+    tmp_path: Path, vlan_id: int, text: str
+) -> None:
+    def own(files: Path) -> None:
+        if vlan_id == 20:
+            edit(files, SPOKE_2_FILE, GUEST, "")
+        append(files, text)
+
+    fake, state, files = await applied(tmp_path, own)
+    option = {"option": 66, "type": "text", "value": "tftp.example"}
+    dhcp = spoke_2_vlan(fake, state, vlan_id)["dhcp"]
+    dhcp |= {"leaseTimeSeconds": 43200, "options": [option]}
+    before = deepcopy(dhcp)
+    edit(files, SPOKE_2_FILE, f"10.2.{vlan_id}.1/", f"10.2.{vlan_id}.2/")
+    assert (await run(fake, load(files), state)).ok
+    row = spoke_2_vlan(fake, state, vlan_id)
+    assert (row["cidrIp"], row["dhcp"]) == (f"10.2.{vlan_id}.2", before)
+
+
+def test_a_rollback_does_not_list_a_take_over_that_it_settles_as_unread(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, state, files = asyncio.run(shared_in_the_vco(tmp_path))
+    command = ["rollback", str(files), "--state", str(state), "--all", "--commit", "c2"]
+    assert main(command, client=fake.client()) == 0
+    assert "overrides.vlans.20" not in capsys.readouterr().out

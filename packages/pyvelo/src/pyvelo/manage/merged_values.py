@@ -9,11 +9,15 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from pyvelo.manage.bindings.base import Names
-from pyvelo.manage.compare import OUTSIDE, FieldChange, ResourceComparison
+from pyvelo.manage.compare import (
+    OUTSIDE,
+    FieldChange,
+    ResourceComparison,
+    vlans_changed,
+)
 from pyvelo.manage.execute_context import Context, comparison_of, new_resources
 from pyvelo.manage.flatten import (
     FieldPath,
-    entry_of,
     overlaps,
     render_bare,
     render_path,
@@ -54,12 +58,6 @@ def _after(step: Write, reading: Observation, value: Resource) -> Observation:
     released = released_by(step, reading.held)
     held = {path: why for path, why in reading.held.items() if path not in released}
     return replace(reading, value=value, held=held)
-
-
-def _overrides_written(step: Write) -> set[int]:
-    """The profile VLANs of which *step* changes an edge's take-over."""
-    entries = (entry_of(change.path, VLAN_OVERRIDES) for change in step.changes)
-    return {int(entry) for entry in entries if entry is not None}
 
 
 def _refreshed(change: FieldPath) -> tuple[FieldPath, ...]:
@@ -144,11 +142,9 @@ def _problems(steps: Sequence[Step], context: Context) -> Iterator[str]:
         if reading is None:
             continue
         # The VCO leaves these rows as they are when it writes the profile.
-        kept = [
-            (*VLAN_OVERRIDES, str(vlan_id))
-            for vlan_id in reading.outgrown.keys() & _overrides_written(step)
-        ]
-        reading = showing(reading, _overrides_written(step))
+        shown = reading.outgrown.keys() & vlans_changed(step.changes, VLAN_OVERRIDES)
+        kept = [(*VLAN_OVERRIDES, str(vlan_id)) for vlan_id in shown]
+        reading = showing(reading, shown)
         try:
             value = merged_value(step, reading, context, new=False)
         except UnfitValue as error:
