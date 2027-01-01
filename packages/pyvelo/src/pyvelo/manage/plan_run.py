@@ -13,6 +13,7 @@ from pyvelo.core.errors import VcoError
 from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
+from pyvelo.manage.checks.hidden_fixed_ips import LostFixedIps, lost_fixed_ips
 from pyvelo.manage.checks.hubs_in_use import HubInUse, LostHub, hubs_in_use
 from pyvelo.manage.checks.ports_between_writes import check_ports_between_writes
 from pyvelo.manage.checks.profile_refusals import lost_hubs
@@ -96,6 +97,8 @@ class Planned:
     """The listed objects the run stops managing."""
     edges: EdgeReader
     """The plan's reads of edges, with each edge that a check read."""
+    lost: tuple[LostFixedIps, ...]
+    """The fixed IPs that no file shows and that the run removes."""
 
     @property
     def context(self) -> Context:
@@ -433,21 +436,18 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     seen = with_waiting_links(seen, desired, previous)
     planned = plan_from(desired, previous, seen, state.unfinished, found.compared)
     managed = {key for key, _ in documents.resources()} | {*state.ids, *renames.moved}
-    edges = EdgeReader(client, snapshot)
-    after = AfterRun.of_plan(planned, desired, snapshot, seen)
+    proposed = ProposedRun(
+        client,
+        desired,
+        snapshot,
+        seen,
+        planned,
+        after=AfterRun.of_plan(planned, desired, snapshot, seen),
+        edges=EdgeReader(client, snapshot),
+    )
     try:
         _check_plan(planned)
-        await check_run(
-            ProposedRun(
-                client,
-                desired,
-                snapshot,
-                seen,
-                planned,
-                after=after,
-                edges=edges,
-            )
-        )
+        await check_run(proposed)
         scheduled = _unblocked(
             schedule(
                 planned,
@@ -463,8 +463,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         in_use = await hubs_in_use(
             client,
             snapshot,
-            edges,
-            _hubs_to_lose(desired, seen, after, scheduled.steps),
+            proposed.edges,
+            _hubs_to_lose(desired, seen, proposed.after, scheduled.steps),
             _policies_unwritten(seen),
         )
         if in_use:
@@ -507,7 +507,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             renames,
             found,
             forgotten.keys,
-            edges,
+            proposed.edges,
+            tuple(lost_fixed_ips(proposed)),
         )
         _ask(before_writes, run)
     except (

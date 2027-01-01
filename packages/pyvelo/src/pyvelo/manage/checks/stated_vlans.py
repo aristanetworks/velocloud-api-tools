@@ -62,6 +62,10 @@ class EdgeOnProfile(NamedTuple):
     """The profile the edge is on after the run."""
     before: StatedVlans
     after: StatedVlans
+    left: str | None
+    """The profile that the run takes the edge off, if it moves the edge."""
+    left_after: StatedVlans
+    """The VLANs after the run of the profile the edge is on now."""
 
 
 def edges_on_profiles(run: ProposedRun) -> Iterator[EdgeOnProfile]:
@@ -82,4 +86,12 @@ def edges_on_profiles(run: ProposedRun) -> Iterator[EdgeOnProfile]:
         stays_on = vco_name(wire.profile.record)
         profile = edge.profile if run.after.moves(name) else stays_on
         key = ResourceKey("Edge", name)
-        yield EdgeOnProfile(key, wire, profile, before(stays_on), after(profile))
+        yield EdgeOnProfile(
+            key,
+            wire,
+            profile,
+            before(stays_on),
+            after(profile),
+            left=stays_on if run.after.moves(name) else None,
+            left_after=after(stays_on),
+        )
