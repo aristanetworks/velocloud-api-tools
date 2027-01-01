@@ -56,10 +56,12 @@ def kept_through(  # noqa: PLR0913 (the three settings, the family and the ports
     *,
     ports: Collection[str],
     own_rows: Mapping[str, frozenset[int]],
+    outlive_profile: Collection[int],
 ) -> tuple[FieldChange, ...] | None:
     """The take-overs that keep each of *ports* as it is through its profile's write.
 
-    *own_rows* holds the VLANs in the row of each port that the edge has as its own.
+    *own_rows* holds the VLANs in the row of each port that the edge has as its own, and
+    *outlive_profile* those that can be read on the edge once the profile lacks them.
     None when a port or a VLAN cannot be taken over exactly as the edge has it.
     """
     lost = vlans_lost(profile_before, profile_after)
@@ -80,10 +82,13 @@ def kept_through(  # noqa: PLR0913 (the three settings, the family and the ports
         carried.update(vlans_carried(inherited))
     units: list[FieldPath] = [(*OWN_PORTS, port) for port in interfaces]
     taken = under(flatten(EdgeOverrides(interfaces=interfaces)).leaves, units)
-    for vlan_id in map(str, sorted(carried & lost)):
-        if under(edge, ((*VLAN_OVERRIDES, vlan_id),)):
+    for vlan_id in sorted(carried & lost):
+        entry = str(vlan_id)
+        if under(edge, ((*VLAN_OVERRIDES, entry),)):
             continue
-        at = (*VLANS_FIELD, vlan_id)
+        if vlan_id not in outlive_profile:
+            return None
+        at = (*VLANS_FIELD, entry)
         if (vlan := _vlan_as_it_is(edge, profile_before, at)) is None:
             return None
         units.append(at)

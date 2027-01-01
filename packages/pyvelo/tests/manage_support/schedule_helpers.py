@@ -67,9 +67,18 @@ def hub_objects_of(value: Resource) -> dict[tuple[str, str], bool]:
     }
 
 
+def _observation(
+    key: ResourceKey, value: Resource, hubs: Mapping[tuple[str, str], bool]
+) -> Observation:
+    vlans = value.vlans if isinstance(value, Profile) else {}
+    return Observation(
+        value, {}, shown_roles(key, hubs), outlive_profile=frozenset(vlans)
+    )
+
+
 def observed(docs: Documents) -> dict[ResourceKey, Observation]:
     return {
-        key: Observation(value, {}, shown_roles(key, hub_objects_of(value)))
+        key: _observation(key, value, hub_objects_of(value))
         for key, value in with_defaults(docs, {}).resources()
     }
 
@@ -334,6 +343,6 @@ def observed_after(
             case other:
                 raise AssertionError(f"no effect stated for {render_step(Call(other))}")
     return {
-        key: Observation(value, {}, shown_roles(key, objects.get(key, {})))
+        key: _observation(key, value, objects.get(key, {}))
         for key, value in values.items()
     }

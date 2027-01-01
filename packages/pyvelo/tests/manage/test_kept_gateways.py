@@ -5,8 +5,17 @@ from pathlib import Path
 from typing import Final, NamedTuple
 
 import pytest
-from execute_helpers import converged, finished_after_each_stop, run
+from execute_helpers import (
+    configuration_named,
+    converged,
+    device_settings_row,
+    edge_configuration_named,
+    finished_after_each_stop,
+    run,
+    writes,
+)
 from fake_vco import FakeVco
+from fill_helpers import row_named
 from port_views import View, view, watched
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.run_report import render_report
@@ -280,3 +289,41 @@ async def test_a_gateway_is_kept_in_a_run_that_swaps_a_hub_too(tmp_path: Path) -
     report = await run(fake, load(files), state)
     assert report.ok, render_report(report)
     assert without_a_gateway(seen) == []
+
+
+def store_on_guest(fake: FakeVco, key: str, value: str) -> None:
+    edges = [edge_configuration_named(fake, edge.name) for edge in BOTH]
+    for configuration in [configuration_named(fake, SPOKE.name), *edges]:
+        lan = device_settings_row(fake, configuration)["data"]["lan"]
+        row_named(lan["networks"], "guest")[key] = value
+
+
+UNKNOWN_TO_A_LOCAL_VLAN: Final = [("description", "Guest"), ("newerKey", "x")]
+
+
+@pytest.mark.parametrize(("key", "value"), UNKNOWN_TO_A_LOCAL_VLAN)
+async def test_a_vlan_that_an_edge_could_not_keep_by_itself_is_not_taken_over(
+    tmp_path: Path, key: str, value: str
+) -> None:
+    fake, state, files = await applied(tmp_path)
+    store_on_guest(fake, key, value)
+    guest_to(21)(files)
+    await finished_after_each_stop((fake, state), files)
+    report = await run(fake, load(files), state)
+    assert report.ok, render_report(report)
+    assert report.schedule is not None
+    assert tuple(step.resource for step in report.schedule.steps) == ONCE
+
+
+@pytest.mark.parametrize(("key", "value"), UNKNOWN_TO_A_LOCAL_VLAN)
+async def test_a_port_on_a_vlan_that_the_edge_could_not_keep_refuses_the_run(
+    tmp_path: Path, key: str, value: str
+) -> None:
+    fake, state, files = await applied(tmp_path, own("{mode: access, vlan: 20}"))
+    store_on_guest(fake, key, value)
+    guest_to(21)(files)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert report.refused is not None
+    assert "port GE1 of edge ut1-spoke-2 carries it in the VCO" in report.refused
+    assert writes(fake, since) == []

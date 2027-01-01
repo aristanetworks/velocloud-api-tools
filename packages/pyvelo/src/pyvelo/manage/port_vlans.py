@@ -27,7 +27,7 @@ from pyvelo.manage.model.profile import (
     Trunk,
     vlans_carried,
 )
-from pyvelo.manage.model.vlan import VLANS_FIELD, name_key, vlan_names_at
+from pyvelo.manage.model.vlan import VLANS_FIELD, name_key, vlan_names_at, vlans_lost
 from pyvelo.manage.read import Seen, held_in, observed_flat
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import Write
@@ -206,8 +206,7 @@ def visits(
     states = [each.ports(edge.model) for each in settings]
     first, last = states[0], states[-1]
     had = vlan_names_at(VLANS_FIELD, start.profile.leaves)
-    has = vlan_names_at(VLANS_FIELD, settings[-1].profile.leaves)
-    removed = frozenset(had.keys() - has.keys())
+    removed = vlans_lost(start.profile.leaves, settings[-1].profile.leaves)
     local = vlan_names_at(LOCAL_VLANS, settings[-1].edge.leaves)
     replaced = {
         n for n in removed & local.keys() if name_key(local[n]) != name_key(had[n])

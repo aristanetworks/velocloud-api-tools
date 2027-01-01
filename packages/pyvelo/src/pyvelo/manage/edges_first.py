@@ -312,6 +312,7 @@ class _Pair:
             self.edge.model,
             ports=ports,
             own_rows=self.seen.own_port_rows,
+            outlive_profile=self.observed[self.profile].outlive_profile,
         )
         if not changes:
             return None

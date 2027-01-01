@@ -45,6 +45,7 @@ __all__ = [
     "shared_address_at",
     "vlan_ids_at",
     "vlan_label",
+    "vlans_lost",
 ]
 
 

@@ -1,7 +1,8 @@
 """Reads of the VLANs an edge takes over from its profile, and of its local VLANs."""
 
 from collections.abc import Callable, Mapping
-from typing import NamedTuple
+from ipaddress import IPv4Interface
+from typing import Final, NamedTuple
 
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import (
@@ -14,7 +15,7 @@ from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlan,
     ProfileVlans,
 )
-from pyvelo.manage.bindings.helpers import built, segment_id_in
+from pyvelo.manage.bindings.helpers import built, segment_id_in, segment_ids
 from pyvelo.manage.bindings.vlan_override_rows import (
     WholeVlan,
     local_base,
@@ -24,14 +25,16 @@ from pyvelo.manage.bindings.vlan_override_rows import (
 )
 from pyvelo.manage.bindings.vlans_get import (
     listed_twice,
+    networks,
     override_networks,
+    read_vlan,
     row_label,
     same_names,
     vlan_id_of,
 )
 from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
 from pyvelo.manage.model.vlan import Shared, local_vlan_label, vlan_label
-from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
 
 
@@ -93,6 +96,39 @@ def reads_as_local(
 ) -> bool:
     """Whether take-over row *raw* can be read once the profile lacks its VLAN."""
     return not isinstance(_local(raw, name, vlan_id, segments), Unrepresentable)
+
+
+_ANY_ADDRESS: Final = IPv4Interface("192.0.2.1/24")
+
+
+def outlive_their_profile(wire: ProfileWire) -> frozenset[int]:
+    """The per-edge VLANs of a profile whose take-over can be read once they are gone.
+
+    A take-over copies the profile's row, and a local VLAN has no place for some of
+    what that may hold, such as a description.
+    """
+    segments = segment_ids(wire)
+    found: set[int] = set()
+    for raw in networks(wire):
+        read = read_vlan(raw, segments)
+        if isinstance(read, Unrepresentable) or isinstance(read[1].addressing, Shared):
+            continue
+        vlan_id, vlan = read
+        segment = segment_id_in(segments, vlan.segment)
+        if segment is None:
+            continue
+        taken = VlanOverride(
+            address=_ANY_ADDRESS,
+            segment=vlan.segment,
+            dhcp=vlan.dhcp,
+            ping_response=vlan.ping_response,
+            dns_proxy=vlan.dns_proxy,
+            advertise=vlan.advertise,
+        )
+        row = taken_over_row(raw, taken, segment, stored=raw)
+        if reads_as_local(row, vlan.name, vlan_id, segments):
+            found.add(vlan_id)
+    return frozenset(found)
 
 
 def _local(

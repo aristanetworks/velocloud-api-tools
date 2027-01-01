@@ -21,6 +21,7 @@ from pyvelo.manage.bindings.base import (
     by_key,
 )
 from pyvelo.manage.bindings.edge_lan import EdgeLan, EdgeReadingField
+from pyvelo.manage.bindings.edge_vlan_overrides_get import outlive_their_profile
 from pyvelo.manage.bindings.helpers import refusal
 from pyvelo.manage.bindings.vpn_get import hub_objects, shown_roles, shown_vpn
 from pyvelo.manage.flatten import (
@@ -75,6 +76,8 @@ class Observation:
         default_factory=dict[str, frozenset[int]]
     )
     """The VLANs in the row of each switched port an edge takes over, hidden or not."""
+    outlive_profile: frozenset[int] = frozenset()
+    """The VLANs of a profile that an edge can take over and still have read once they are gone."""  # noqa: E501 (one-line docstring)
 
 
 type Seen = Mapping[ResourceKey, Observation]
@@ -213,7 +216,7 @@ def read_profile(
     shown = shown_roles(key, hub_objects(wire, names))
     if refused := names.ignored_family_edges:
         return Observation(value, {(): refused}, shown, details=held)
-    return Observation(value, held, shown)
+    return Observation(value, held, shown, outlive_profile=outlive_their_profile(wire))
 
 
 def read_edge(wire: EdgeWire, names: Names) -> Observation:
