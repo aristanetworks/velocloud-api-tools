@@ -154,7 +154,7 @@ def name_other(request: VcoModel, field: str) -> None:
     if isinstance(named, list):
         named.append(OTHER)
     else:
-        setattr(request, field, OTHER)
+        vars(request)[field] = OTHER
 
 
 async def assert_refused(
@@ -205,7 +205,6 @@ def test_a_checked_request_is_out_of_the_caller_s_reach(
     assert vars(checked)[field] == vars(before)[field] != vars(request)[field]
 
 
-@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
 @pytest.mark.parametrize(("name", "field"), LAZY_NAMING_FIELDS)
 async def test_a_lazy_read_sends_the_enterprise_that_was_checked(
     sent: list[JsonObject], name: str, field: str

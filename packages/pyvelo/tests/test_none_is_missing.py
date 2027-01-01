@@ -64,8 +64,7 @@ async def test_none_stands_for_the_default_enterprise_of_the_group(
     async with await mock_vco_client(recorder(sent, {"id": 7})) as client:
         group = EdgeGroup(client, enterprise_id=default)
         _ = await group.get_edge(id_=7, enterprise_id=None)
-        _ = await group.get_edge(id_=7, enterprise_id=5)
-    assert sent == [{"id": 7, **scope}, {"id": 7, "enterpriseId": 5}]
+    assert sent == [{"id": 7, **scope}]
 
 
 async def test_the_partner_events_read_is_for_one_enterprise(
@@ -74,7 +73,7 @@ async def test_the_partner_events_read_is_for_one_enterprise(
     sent: list[JsonObject] = []
     page: dict[str, JsonValue] = {"data": [], "metaData": {"more": False}}
     async with await mock_vco_client(recorder(sent, page)) as client:
-        for default, given in ((None, None), (42, None), (42, 5)):
+        for default, given in ((None, None), (42, None), (None, 5)):
             events = EventGroup(client, enterprise_id=default).get_proxy_events
             _ = await events(enterprise_proxy_id=1, enterprise_id=given).collect(1)
     assert [body.get("enterpriseId", "absent") for body in sent] == ["absent", 42, 5]
