@@ -13,7 +13,11 @@ from pyvelo.core.errors import VcoError
 from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
-from pyvelo.manage.checks.hidden_fixed_ips import LostFixedIps, lost_fixed_ips
+from pyvelo.manage.checks.hidden_fixed_ips import (
+    LostFixedIps,
+    lost_fixed_ips,
+    lost_on_other_edges,
+)
 from pyvelo.manage.checks.hubs_in_use import HubInUse, LostHub, hubs_in_use
 from pyvelo.manage.checks.ports_between_writes import check_ports_between_writes
 from pyvelo.manage.checks.profile_refusals import lost_hubs
@@ -508,7 +512,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             found,
             forgotten.keys,
             proposed.edges,
-            tuple(lost_fixed_ips(proposed)),
+            (*lost_fixed_ips(proposed), *await lost_on_other_edges(proposed)),
         )
         _ask(before_writes, run)
     except (

@@ -21,14 +21,18 @@ from pyvelo.manage.checks.stated_vlans import (
     EdgeOnProfile,
     StatedVlans,
     edges_on_profiles,
+    vlans_leaving,
 )
 from pyvelo.manage.flatten import FieldPath, Leaves, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_MAPS, VLAN_OVERRIDES
 from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.manage.model.vlan import VLANS_FIELD, dhcp_serves, vlan_label
+from pyvelo.manage.observe import ObserveError
+from pyvelo.manage.plan import removed_edges, resource_order
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in, observed_flat
+from pyvelo.manage.snapshot import vco_id, vco_name
 from pyvelo.manage.steps import holding
 from pyvelo.manage.yaml import dump_yaml
 
@@ -96,6 +100,17 @@ def _loss(row: Mapping[str, Json], wanted: Leaves, at: FieldPath) -> str | None:
     return f"{what}; {_REMOVE}, {keep}: {line}"
 
 
+def _shown(row: Mapping[str, Json]) -> str:
+    """The fixed IPs that VLAN *row* stores, or why they cannot be read."""
+    rows = rows_at(dict(row), "fixedIp")
+    if rows and all(fixed.get("lanIp") and fixed.get("macAddress") for fixed in rows):
+        return _named((fixed["lanIp"], fixed["macAddress"]) for fixed in rows)
+    read = fixed_ips("edge row", row)
+    if isinstance(read, Unrepresentable):
+        return read.reason
+    return _named((fixed.address, fixed.mac) for fixed in read)
+
+
 class _StoredVlan(NamedTuple):
     """An edge's VLAN row that holds fixed IPs, and what the run makes of it."""
 
@@ -116,17 +131,6 @@ class _StoredVlan(NamedTuple):
     @property
     def label(self) -> str:
         return vlan_label(self.vlan_id, row_name(self.row))
-
-    @property
-    def fixed(self) -> str:
-        """The stored fixed IPs, or why they cannot be read."""
-        rows = rows_at(self.row, "fixedIp")
-        if rows and all(row.get("lanIp") and row.get("macAddress") for row in rows):
-            return _named((row["lanIp"], row["macAddress"]) for row in rows)
-        read = fixed_ips("edge row", self.row)
-        if isinstance(read, Unrepresentable):
-            return read.reason
-        return _named((fixed.address, fixed.mac) for fixed in read)
 
     def outside(self, network: IPv4Network) -> str:
         """The stored fixed IPs outside *network*; empty if there are none."""
@@ -229,7 +233,7 @@ def _vlan_problem(
         return None
     if (rebuilt := _rebuilt(edge, vlan)) is not None:
         why, advice = rebuilt
-        message = f"{found}, and {why}: {vlan.fixed}; {advice}"
+        message = f"{found}, and {why}: {_shown(vlan.row)}; {advice}"
         return (fixed, message) if is_unseen else None
     if is_written and isinstance(stated := wanted.get(address), str):
         network = IPv4Interface(stated).network
@@ -273,13 +277,20 @@ class LostFixedIps(NamedTuple):
     """What an apply does to them, as a message says it."""
 
 
+def _gone(label: str, row: Mapping[str, Json], which: str = "no file shows") -> str:
+    """That the VLAN *label* of *row* leaves the edge with fixed IPs *which* says of."""
+    return (
+        f"removes {label} from the edge, and with it fixed IPs that {which}:"
+        f" {_shown(row)}"
+    )
+
+
 def _lost(edge: EdgeOnProfile, vlan: _StoredVlan, *, is_written: bool) -> str | None:
     """What the run does to the fixed IPs of *vlan* that it removes, if it does."""
     if vlan.now is None:
         which = "the files may not show" if vlan.is_unread else "no file shows"
         goes = vlan.leaves_with_profile if vlan.is_unread else vlan.is_hidden
-        gone = f"removes {vlan.label} from the edge, and with it fixed IPs that {which}"
-        return f"{gone}: {vlan.fixed}" if goes else None
+        return _gone(vlan.label, vlan.row, which) if goes else None
     is_unseen = vlan.is_hidden or vlan.was_shared
     if not is_written or not is_unseen or not (dropped := _dropped(edge, vlan)):
         return None
@@ -290,10 +301,54 @@ def _lost(edge: EdgeOnProfile, vlan: _StoredVlan, *, is_written: bool) -> str | 
 
 
 def lost_fixed_ips(run: ProposedRun) -> Iterator[LostFixedIps]:
-    """The fixed IPs that no file shows and that the run removes from an edge."""
+    """The fixed IPs of the files' edges that no file shows and that the run removes."""
     for edge in edges_on_profiles(run):
         vlans = [*_stored_vlans(run, edge)]
         is_written = _is_written(run, edge, vlans)
         for vlan in vlans:
             if (what := _lost(edge, vlan, is_written=is_written)) is not None:
                 yield LostFixedIps(edge.key, what)
+
+
+async def _lost_on(
+    run: ProposedRun, record: Mapping[str, Json], leaving: StatedVlans
+) -> list[str]:
+    """What the run does to the fixed IPs of *leaving* VLANs on the edge of *record*."""
+    try:
+        edge = await run.edges.wire(record)
+    except ObserveError as error:
+        labels = ", ".join(vlan.label for vlan in leaving.values())
+        gone = f"removes {labels} from the edge, and any fixed IPs with it"
+        return [f"{gone}, which cannot be shown: {error}"]
+    return [
+        _gone(vlan_label(vlan_id, row_name(row)), row)
+        for row in networks(edge)
+        if (vlan_id := vlan_id_of(row)) is not None
+        and vlan_id in leaving
+        and row.get("override") is not True
+        and row.get("fixedIp")
+    ]
+
+
+async def lost_on_other_edges(run: ProposedRun) -> tuple[LostFixedIps, ...]:
+    """The fixed IPs that the run removes from edges that are not in the files.
+
+    An edge is read only if its profile loses a VLAN; one that cannot be read is named
+    too. One that the run deletes is left out.
+    """
+    named = run.documents.edges.keys() | removed_edges(run.plan)
+    left_out = {
+        vco_id(wire.record)
+        for name, wire in run.snapshot.edges.items()
+        if name in named
+    }
+    lost: list[LostFixedIps] = []
+    for name in run.documents.profiles.keys() & run.snapshot.profiles.keys():
+        if not (leaving := vlans_leaving(run, name)):
+            continue
+        for record in await run.edges.records_on(ResourceKey("Profile", name)):
+            if vco_id(record) not in left_out:
+                key = ResourceKey("Edge", vco_name(record))
+                whats = await _lost_on(run, record, leaving)
+                lost += (LostFixedIps(key, what) for what in whats)
+    return tuple(sorted(lost, key=lambda each: resource_order(each.edge)))

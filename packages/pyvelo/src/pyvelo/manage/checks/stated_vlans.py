@@ -53,6 +53,14 @@ def _stated_vlans(profile: Leaves) -> dict[int, StatedVlan]:
     return found
 
 
+def vlans_leaving(run: ProposedRun, profile: str) -> StatedVlans:
+    """The VLANs that *run* takes off *profile*, by ID."""
+    around = run.after.profile(profile)
+    kept = _stated_vlans(around.after)
+    before = _stated_vlans(around.before)
+    return {vlan_id: vlan for vlan_id, vlan in before.items() if vlan_id not in kept}
+
+
 class EdgeOnProfile(NamedTuple):
     """An edge in the VCO, and the VLANs of its profile around the run."""
 

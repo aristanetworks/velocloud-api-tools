@@ -1,9 +1,18 @@
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
-from execute_helpers import converged, run, u1_applied, writes
+from execute_helpers import (
+    converged,
+    device_settings_row,
+    edge_configuration,
+    edge_configuration_named,
+    provision_spoke,
+    run,
+    u1_applied,
+    writes,
+)
 from fake_vco import FakeVco
 from pyvelo.core.json import Json
 from pyvelo.manage.plan_run import Planned, plan_unwritten
@@ -19,8 +28,12 @@ from schedule_edits import (
     renumber,
     trade_vlans,
 )
-from schedule_helpers import copy_hub_and_spokes, edit, load
-from vlan_override_helpers import append, edge_device_settings, spoke_2_vlan
+from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
+from vlan_override_helpers import (
+    append,
+    edge_device_settings,
+    spoke_2_vlan,
+)
 
 SPOKE_2_FILE: Final = SPOKE_EDGE_FILES[1]
 SERVES: Final = "dhcp: {mode: server, lease: 4h}"
@@ -698,6 +711,125 @@ async def test_a_plan_does_not_name_fixed_ips_that_the_files_remove(
     edit(files, SPOKE_2_FILE, FIXED, "")
     renumber_guest(files)
     assert "no file shows" not in (await shown_plan(fake, files, state)).text
+
+
+TARGET: Final = PurePosixPath("target.yaml")
+
+
+def not_in_the_files(under: str) -> Callable[[Path], None]:
+    def change(files: Path) -> None:
+        (files / SPOKE_2_FILE).unlink()
+        append(files, f"{under}:\n  edges: [ut1-spoke-2]\n", to=TARGET)
+
+    return change
+
+
+def remove_guest_but_for_spoke_2(dhcp: str) -> Callable[[Path], None]:
+    def change(files: Path) -> None:
+        edit(files, SPOKE_FILE, GUEST_VLAN.replace(SERVES, dhcp), "")
+        edit(files, SPOKE_FILE, "[10, 20, ", "[10, ")
+        remove_guest_addresses(files, SPOKE_EDGE_FILES[0])
+
+    return change
+
+
+@pytest.mark.parametrize("dhcp", [OFF, SERVES], ids=["off", "server"])
+@pytest.mark.parametrize("is_forgotten", [False, True], ids=["stopping", "stopped"])
+async def test_a_plan_names_fixed_ips_that_go_from_an_edge_that_is_not_in_the_files(
+    tmp_path: Path, dhcp: str, *, is_forgotten: bool
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, dhcp))
+    number = edge_configuration(fake, state, SPOKE_2)
+    not_in_the_files("stop_managing")(files)
+    if is_forgotten:
+        assert (await outcome(fake, files, state))[0] is None
+    remove_guest_but_for_spoke_2(dhcp)(files)
+    shown = await shown_plan(fake, files, state)
+    assert shown.text.count("no file shows") == 1
+    assert going(LABELS["20"]) in shown.text
+    assert shown.status == 0
+    assert (await outcome(fake, files, state))[0] is None
+    settings = device_settings_row(fake, number)["data"]
+    assert 20 not in {row["vlanId"] for row in settings["lan"]["networks"]}
+
+
+async def with_two_other_edges(tmp_path: Path) -> tuple[FakeVco, Path, Path]:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    for name in ("other-2", "other-1"):
+        _ = provision_spoke(fake, name)
+        settings = device_settings_row(fake, edge_configuration_named(fake, name))
+        guest = next(
+            row for row in settings["data"]["lan"]["networks"] if row["vlanId"] == 20
+        )
+        guest["fixedIp"] = [dict(ROWS[0])]
+    remove_guest_from_the_profile(files)
+    return fake, state, files
+
+
+async def test_a_plan_names_the_fixed_ips_of_each_edge_that_is_not_in_the_files(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await with_two_other_edges(tmp_path)
+    text = (await shown_plan(fake, files, state)).text
+    named = [line.split(":")[0] for line in text.splitlines() if "no file" in line]
+    assert named == ["Edge ut1-spoke-2", "Edge other-1", "Edge other-2"]
+    assert (await outcome(fake, files, state))[0] is None
+
+
+async def test_an_edge_not_in_the_files_that_cannot_be_read_does_not_refuse_the_run(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await with_two_other_edges(tmp_path)
+    configuration = edge_configuration_named(fake, "other-1")
+    row_id = next(
+        number
+        for number, row in fake.store.rows.items()
+        if row["configurationId"] == configuration and row["name"] == "firewall"
+    )
+    del fake.store.rows[row_id]
+    shown = await shown_plan(fake, files, state)
+    assert (
+        "Edge other-1: an apply removes VLAN 20 (guest) from the edge, and any fixed"
+        " IPs with it, which cannot be shown: cannot read edge 'other-1': its"
+        " configuration lacks module firewall\n"
+    ) in shown.text
+    assert "Edge other-2: an apply removes VLAN 20 (guest)" in shown.text
+    assert shown.status == 0
+    assert (await outcome(fake, files, state))[0] is None
+
+
+async def test_a_plan_names_no_fixed_ips_of_an_edge_that_it_deletes(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    not_in_the_files("retire")(files)
+    remove_guest_but_for_spoke_2(OFF)(files)
+    assert "no file shows" not in (await shown_plan(fake, files, state)).text
+
+
+async def test_a_plan_names_no_fixed_ips_that_an_edge_not_in_the_files_keeps(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    spoke_2_vlan(fake, state, 20)["override"] = True
+    not_in_the_files("stop_managing")(files)
+    remove_guest_but_for_spoke_2(OFF)(files)
+    assert "no file shows" not in (await shown_plan(fake, files, state)).text
+
+
+async def test_edges_not_in_the_files_are_not_read_while_no_vlan_leaves_a_profile(
+    tmp_path: Path,
+) -> None:
+    fake, state, files = await stored_while_off(tmp_path, profile(SERVES, OFF))
+    not_in_the_files("stop_managing")(files)
+    assert (await outcome(fake, files, state))[0] is None
+    since = len(fake.calls)
+    _ = await shown_plan(fake, files, state)
+    unchanged = len(fake.calls) - since
+    turn_corp_off(files)
+    since = len(fake.calls)
+    _ = await shown_plan(fake, files, state)
+    assert len(fake.calls) - since == unchanged
 
 
 async def shown_plan(fake: FakeVco, files: Path, state: Path) -> Shown:

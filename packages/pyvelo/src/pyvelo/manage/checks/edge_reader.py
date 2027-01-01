@@ -36,19 +36,25 @@ class EdgeReader:
         self._read = {vco_id(edge.record): edge for edge in snapshot.edges.values()}
         self._listed: Sequence[Mapping[str, Json]] | None = None
 
-    async def on_profile(self, profile: ResourceKey) -> tuple[EdgeWire, ...]:
-        """Each edge on *profile*; lists the edges only if the snapshot lacks some."""
+    async def records_on(self, profile: ResourceKey) -> tuple[Mapping[str, Json], ...]:
+        """The record of each edge on *profile*, for `wire`.
+
+        Lists the edges only if the snapshot lacks some.
+        """
         snapshot = self._snapshot
         held = {str(edge.record["logicalId"]) for edge in snapshot.edges.values()}
         if snapshot.edge_names.keys() <= held:
             return tuple(
-                edge
+                edge.record
                 for edge in snapshot.edges.values()
                 if is_on(edge, snapshot, profile)
             )
         number = vco_id(snapshot.profiles[profile.name].record)
-        rows = await self._rows()
-        return tuple([await self.wire(r) for r in rows if _profile_id(r) == number])
+        return tuple(r for r in await self._rows() if _profile_id(r) == number)
+
+    async def on_profile(self, profile: ResourceKey) -> tuple[EdgeWire, ...]:
+        """Each edge on *profile*."""
+        return tuple([await self.wire(r) for r in await self.records_on(profile)])
 
     async def wire(self, record: Mapping[str, Json]) -> EdgeWire:
         """The edge with the VCO ID of *record*, read by it if it was not read yet.
