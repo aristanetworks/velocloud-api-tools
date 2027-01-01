@@ -115,8 +115,7 @@ def _carry_out(  # noqa: PLR0913 (the write, its resource and what it records)
 
 def _kind(step: Step) -> StepKind:
     if not isinstance(step, Call):
-        keeps = step.swap is not None and step.swap.stage == "keeps"
-        return StepKind.IN_BETWEEN if keeps else StepKind.WRITE
+        return StepKind.IN_BETWEEN if step.stage == "keeps" else StepKind.WRITE
     if is_create(step.operation):
         return StepKind.CREATE
     if is_rename(step.operation):

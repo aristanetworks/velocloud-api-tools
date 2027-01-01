@@ -2,7 +2,7 @@
 
 store write = one write to the store for one resource; step kind = what a step
 does to its resource: create it, rename it, call on it, write a module of it, or
-delete it; in between = the first of the two device settings writes of a hub swap.
+delete it; in between = the first of two writes of one module in a run.
 What a profile's write does to its edges is stored apart: see `profile_effects`.
 """
 

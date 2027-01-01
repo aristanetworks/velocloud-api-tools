@@ -236,14 +236,12 @@ def completing_steps(
 
     The blocks are those the module lacks after the write's put, as *put* gives it;
     the module as read when *put* cannot build it. An edge write its put changes
-    names the blocks it adds to rows the put leaves as read. The second write of a hub
-    swap adds none: the first did.
+    names the blocks it adds to rows the put leaves as read. The second of two writes
+    adds none: the first did.
     """
     return tuple(
         step
-        if isinstance(step, Write)
-        and step.swap is not None
-        and step.swap.stage == "removes"
+        if isinstance(step, Write) and step.stage == "ends"
         else _completing(step, decided, fill, read, put)
         for step in no_op_writes(steps, decided)
     )

@@ -5,7 +5,7 @@ pending = a create sent, ID not yet known; previous = last applied leaves;
 unfinished = a create with an ID but no applied leaves yet;
 claimed = an unfinished create whose ID was found only by its name;
 building = a resource's reading before the step in flight, kept for a new resource,
-    for the first write of a hub swap, and for an edge whose VLANs the write of its
+    for the first of two writes, and for an edge whose VLANs the write of its
     profile changes; sending = the step in flight, for such an edge what it does there;
 completed = the profile modules the engine completed with a release's fill;
 enterprise = the logical ID of the enterprise the state belongs to.

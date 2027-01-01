@@ -296,12 +296,12 @@ class _Run:
                 if module_changed(self.context.snapshot, fetched, key, source):
                     self.context.changed.add((key, source))
 
-    def _outside_a_swap(self, step: Write, before: Snapshot, index: int) -> None:
-        """Mark what a hub swap still writes if it changed since *before* *step*."""
+    def _outside_two_writes(self, step: Write, before: Snapshot, index: int) -> None:
+        """Mark each second write whose module changed since *before* *step*."""
         for later in self.steps[index + 1 :]:
             if (
                 isinstance(later, Write)
-                and later.swap is not None
+                and later.stage is not None
                 and later.source != step.source
                 and later.resource == step.resource
                 and module_changed(
@@ -351,8 +351,8 @@ class _Run:
         built, fetched = await self._built(step, index)
         unconfirmed: VcoUnconfirmedError | None = None
         if built.changes:
-            swaps = step.swap is not None and key in self.context.previous
-            self._before(step, _changing(step) if swaps else built.sending)
+            is_one_of_two = step.stage is not None and key in self.context.previous
+            self._before(step, _changing(step) if is_one_of_two else built.sending)
             self.effects = store_profile_effects(
                 step, built.value, fetched, self.context, self.store
             )
@@ -377,7 +377,7 @@ class _Run:
             self.sent += 1
         with _telling(unconfirmed):
             await self._reread(sent=bool(built.changes))
-            self._outside_a_swap(step, fetched, index)
+            self._outside_two_writes(step, fetched, index)
             self._verify_write(step, built)
             if unconfirmed is not None:
                 self._shows_the_write(step, built, fetched)
