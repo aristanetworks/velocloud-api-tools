@@ -39,6 +39,7 @@ from pyvelo.manage.execute_record import (
     store_profile_effects,
     store_write_before,
     store_write_unsent,
+    waiting,
 )
 from pyvelo.manage.execute_skip import module_label, needs_reading, skipped_told
 from pyvelo.manage.execute_write import (
@@ -53,10 +54,10 @@ from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.printable import printable
-from pyvelo.manage.profile_effects import EdgeEffect
+from pyvelo.manage.profile_effects import EdgeEffect, with_own_write
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot
-from pyvelo.manage.state import Sending, with_changes
+from pyvelo.manage.state import Building, Sending, with_changes
 from pyvelo.manage.state_store import Store, refusals_as_failed_saves
 from pyvelo.manage.steps import Call, Step, Write, render_step
 from pyvelo.manage.store_writes import StoreWrite
@@ -176,6 +177,8 @@ class _Run:
         default_factory=dict[ResourceKey, EdgeEffect]
     )
     """What the step in flight does to the edges of the profile it writes."""
+    earlier: Building | None = None
+    """What the store had waiting for the resource of the step in flight before it."""
 
     async def _read(self, *, sent: bool) -> Snapshot:
         try:
@@ -197,7 +200,23 @@ class _Run:
         if write is StoreWrite.PENDING:
             self.store.set_pending(key)
         elif write is StoreWrite.MARK_SENDING:
-            self.store.write_building(key, building_of(self.seen.get(key), sending))
+            entry = building_of(self.seen.get(key), sending)
+            if key.kind == "Edge" and key in self.context.previous:
+                own = with_own_write(entry.reading, sending, self.earlier)
+                if own is None:
+                    raise _Stopped(
+                        "what an earlier write did to the same VLANs cannot be told"
+                        " yet; nothing sent"
+                    )
+                entry = own
+            self.store.write_building(key, entry)
+
+    def _put_back(self, key: ResourceKey) -> None:
+        """Leave in the store what waited there before a step that sent nothing."""
+        if self.earlier is None:
+            self.store.drop_building(key)
+        else:
+            self.store.write_building(key, self.earlier)
 
     def _later_updates(self, step: Call, index: int) -> tuple[GroupUpdate, ...]:
         return tuple(
@@ -421,6 +440,7 @@ class _Run:
     async def run(self, index: int) -> None:
         step, sent, before = self.steps[index], self.sent, self.seen
         self.effects = {}
+        self.earlier = waiting(step.resource, self.context, self.store)
         try:
             if isinstance(step, Call):
                 await self._call(step, index)
@@ -433,7 +453,7 @@ class _Run:
                     case StoreWrite.DROP_LINE:
                         self.store.drop_pending(step.resource)
                     case StoreWrite.DROP_MARK:
-                        self.store.drop_building(step.resource)
+                        self._put_back(step.resource)
                     case _:
                         pass
             raise
@@ -444,6 +464,7 @@ class _Run:
             context=self.context,
             store=self.store,
             observations=self.seen,
+            earlier=self.earlier,
         )
         record_profile_effects(self.effects, self.context, self.store, after=self.seen)
         record_effects(later, self.context, self.store, before=before, after=self.seen)

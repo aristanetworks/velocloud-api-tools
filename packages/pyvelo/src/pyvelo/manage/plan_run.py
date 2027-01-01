@@ -175,7 +175,7 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: Store) -> Claims
 
 
 def _landed(stored: Flat, sent: Sending, found: Observation) -> frozenset[FieldPath]:
-    """The paths of a hub swap's first write that landed; none if it did not.
+    """The paths of a profile's first of two writes that landed; none if it did not.
 
     A write is sent whole, so one new value in the VCO shows that all of it landed.
     """
@@ -191,8 +191,8 @@ def _landed(stored: Flat, sent: Sending, found: Observation) -> frozenset[FieldP
 def _with_landed_writes(seen: Seen, store: Store) -> State:
     """The state with what a write that landed unconfirmed changed, if one did.
 
-    For a profile, that is a hub swap's first write; for an edge, what a write of
-    its profile did to its VLANs. What cannot be told yet stays in the store.
+    That is the first of two writes, and for an edge also what a write of its profile
+    did to its VLANs. What cannot be told yet stays in the store.
     """
     state = store.state
     for key, building in state.building.items():
@@ -200,7 +200,6 @@ def _with_landed_writes(seen: Seen, store: Store) -> State:
         if stored is None or sent is None or key not in seen:
             continue
         found = seen[key]
-        # An edge on record gets an entry only from a write of its profile.
         if key.kind == "Edge":
             landed = landing(building, found, seen)
         else:

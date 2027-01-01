@@ -920,7 +920,7 @@ def spoke_2_port_vlans(fake: FakeVco, state: Path) -> Json:
 
 @pytest.mark.parametrize("change", ["removed", "another ID"])
 @pytest.mark.parametrize("disabled", [False, True])
-async def test_a_vlan_that_an_edges_own_port_carries_is_not_taken_away(
+async def test_a_vlan_that_an_edges_own_port_carries_is_taken_away_in_one_run(
     tmp_path: Path, change: str, *, disabled: bool
 ) -> None:
     if disabled:
@@ -936,14 +936,9 @@ async def test_a_vlan_that_an_edges_own_port_carries_is_not_taken_away(
             edit(folder, SPOKE_2_FILE, "vlan: 20", "vlan: 10")
     else:
         renumber(folder, corp=10, guest=21)
-    since = len(fake.calls)
-    way_out = "give GE1 back" if disabled else "take it off GE1"
-    assert (await run(fake, load(folder), state)).refused == (
-        "refused: profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
-        " refused while port GE1 of edge ut1-spoke-2 carries it in the VCO, which"
-        f" refuses the change; {way_out} on the edge first"
-    )
-    assert writes(fake, since) == []
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
+    assert 20 not in spoke_vlans(fake, state, SPOKE_2)
 
 
 async def test_a_vlan_is_removed_once_the_edge_gives_its_disabled_port_back(

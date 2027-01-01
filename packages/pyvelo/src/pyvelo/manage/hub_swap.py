@@ -124,6 +124,6 @@ def in_two_writes(
     backhaul = tuple(sorted(gone["backhaul"] - gone["hubs"]))
     swap = HubSwap(hubs, backhaul)
     return (
-        replace(settings, changes=tuple(first), stage="keeps", swap=swap),
-        replace(settings, changes=tuple(last), stage="ends", swap=swap, resent={}),
+        replace(settings, changes=tuple(first), stage="keeps", kept=swap),
+        replace(settings, changes=tuple(last), stage="ends", kept=swap, resent={}),
     )

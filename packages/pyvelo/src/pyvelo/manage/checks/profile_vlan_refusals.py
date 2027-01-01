@@ -14,8 +14,8 @@ from typing import Final, NamedTuple, Self
 
 from pyvelo.core.json import Json, whole
 from pyvelo.manage.bindings.edge_vlan_overrides_get import reads_as_local
-from pyvelo.manage.bindings.helpers import as_list, module_data, segment_ids
-from pyvelo.manage.bindings.switched_rows import edge_switched_rows
+from pyvelo.manage.bindings.helpers import module_data, segment_ids
+from pyvelo.manage.bindings.switched_rows import edge_switched_rows, vlans_in_row
 from pyvelo.manage.bindings.vlans_get import override_networks, row_name, vlan_id_of
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.proposed_run import ProposedRun
@@ -68,8 +68,11 @@ def profile_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
         if (profile := profiles.get(vco_name(wire.profile.record))) is None:
             continue
         overrides = _overrides(wire)
-        given_up = run.gives_up(ResourceKey("Edge", name))
-        yield from _removed(profile, name, wire, overrides, given_up)
+        key = ResourceKey("Edge", name)
+        given_up = run.gives_up(key)
+        yield from _taken_over(profile, name, wire, overrides, given_up)
+        if not run.clears_its_ports(key):
+            yield from _on_a_port(profile, name, wire, overrides)
         yield from _added(profile, name, overrides, given_up)
         stored = {n: row for n, row in overrides.items() if n not in profile.had}
         local = _local_vlans(run.after, name, stored, segment_ids(wire.profile))
@@ -170,20 +173,19 @@ class _OwnPort(NamedTuple):
 def _own_ports(wire: EdgeWire) -> Iterator[_OwnPort]:
     for row in edge_switched_rows(module_data(wire, "deviceSettings")):
         if isinstance(name := row.get("name"), str):
-            carried = (*as_list(row.get("vlanIds")), row.get("untaggedVlan"))
-            ids = (whole(vlan_id) for vlan_id in carried)
-            carries = frozenset(n for n in ids if n is not None)
-            yield _OwnPort(name, carries, disabled=row.get("disabled") is True)
+            yield _OwnPort(
+                name, vlans_in_row(row), disabled=row.get("disabled") is True
+            )
 
 
-def _removed(
+def _taken_over(
     profile: _ProfileVlans,
     edge: str,
     wire: EdgeWire,
     overrides: _Rows,
     given_up: Collection[int],
 ) -> Iterator[Problem]:
-    """Each removed VLAN that the edge keeps in the VCO, but for those *given_up*."""
+    """Each removed VLAN that the edge takes over, but for those *given_up*."""
     segments = {} if wire.profile is None else segment_ids(wire.profile)
     taken_over = profile.removed & overrides.keys()
     for vlan_id in sorted(taken_over):
@@ -197,6 +199,12 @@ def _removed(
             f"edge {edge} takes it over in the VCO, which would keep it as a local"
             " VLAN of the edge; give it back on the edge first",
         )
+
+
+def _on_a_port(
+    profile: _ProfileVlans, edge: str, wire: EdgeWire, overrides: _Rows
+) -> Iterator[Problem]:
+    """Each removed VLAN that an own port of the edge carries in the VCO."""
     for port, vlan_id in _carried(profile, wire, overrides):
         yield profile.not_removed(
             vlan_id,

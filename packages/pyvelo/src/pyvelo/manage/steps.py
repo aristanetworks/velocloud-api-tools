@@ -99,6 +99,24 @@ class HubSwap:
 
 
 @dataclass(frozen=True)
+class KeptPorts:
+    """What an edge's first write takes over as it is, for its profile's write."""
+
+    ports: tuple[str, ...]
+    """The ports that stay as they are."""
+    vlans: tuple[int, ...]
+    """The VLANs taken over for them, by VLAN ID."""
+
+    def told(self, stage: Stage) -> str:
+        """What the write of *stage* does to the ports, as a plan shows it."""
+        if stage == "ends":
+            return ""
+        *rest, last = (*self.ports, *(f"VLAN {vlan_id}" for vlan_id in self.vlans))
+        listed = f"{', '.join(rest)} and {last}" if rest else last
+        return f"keeps {listed} until the profile is written"
+
+
+@dataclass(frozen=True)
 class Write:
     """One write of a resource's module with these changes."""
 
@@ -116,8 +134,8 @@ class Write:
     """First-reading leaves a rewrite sends again, as the run first read them."""
     stage: Stage | None = None
     """Which of two writes it is; None for the only one."""
-    swap: HubSwap | None = None
-    """The hub swap that the two writes make, if it is one."""
+    kept: HubSwap | KeptPorts | None = None
+    """What the first of two writes keeps; the same for both writes."""
     removes: tuple[UnreadableRule, ...] = ()
     """The rules that cannot be read and the write takes out; it changes no other."""
 
@@ -194,15 +212,23 @@ class ResourceSteps:
 
     @property
     def settings_write(self) -> Write | None:
-        """The first write that changes the device settings, in any phase."""
+        """The write that changes the device settings, in any phase; of two the last."""
         return next(
             (
                 step
                 for step in (*self.first, *self.build, *self.remove)
                 if isinstance(step, Write)
                 and step.source == "deviceSettings"
-                and step.changes
+                and (step.stage == "ends" or (step.changes and step.stage is None))
             ),
+            None,
+        )
+
+    @property
+    def keeping_write(self) -> Write | None:
+        """The first of an edge's two writes, which goes before every other resource."""
+        return next(
+            (s for s in self.first if isinstance(s, Write) and s.stage == "keeps"),
             None,
         )
 
@@ -441,9 +467,10 @@ def render_step(step: Step, *, show_defaults: bool = False) -> str:
 
 
 def _stage_told(step: Write) -> str:
-    if step.stage is None or step.swap is None:
+    if step.stage is None or step.kept is None:
         return ""
-    return f" ({step.swap.told(step.stage)})"
+    told = step.kept.told(step.stage)
+    return f" ({told})" if told else ""
 
 
 def count_of_defaults(count: int) -> str:

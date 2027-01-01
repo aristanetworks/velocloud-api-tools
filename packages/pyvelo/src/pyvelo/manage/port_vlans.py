@@ -104,7 +104,23 @@ def is_visit(
     )
 
 
-class _Settings(NamedTuple):
+def profile_port_at(family: str, port: str) -> FieldPath:
+    """Where a profile states *port* of device *family*."""
+    return ("models", family, "interfaces", port)
+
+
+def inherited_ports(profile: Leaves, family: str) -> dict[str, Interface]:
+    """Each port of device *family* as *profile* states it, by port name."""
+    return {
+        path[-1]: _PORT.validate_python(value)
+        for path, value in profile.items()
+        if path == profile_port_at(family, path[-1])
+    }
+
+
+class PortSettings(NamedTuple):
+    """What an edge and its profile hold at one point of a run."""
+
     edge: Flat
     profile: Flat
 
@@ -122,16 +138,20 @@ class _Settings(NamedTuple):
 
     def ports(self, family: str) -> dict[str, PortState]:
         """Each port of the edge, of device *family*."""
-        at: FieldPath = ("models", family, "interfaces")
         return {
-            **{
-                path[-1]: PortState.of(_PORT.validate_python(value))
-                for path, value in self.profile.leaves.items()
-                if path[:-1] == at
-            },
-            **_taken_over(self.edge.leaves),
+            **self.profile_ports(family),
+            **self.own_ports(),
             **dict.fromkeys(members_in(self.edge.leaves), OTHER),
         }
+
+    def profile_ports(self, family: str) -> dict[str, PortState]:
+        """Each port of device *family* as the profile sets it."""
+        ports = inherited_ports(self.profile.leaves, family)
+        return {port: PortState.of(stated) for port, stated in ports.items()}
+
+    def own_ports(self) -> dict[str, PortState]:
+        """Each port that the edge takes over."""
+        return _taken_over(self.edge.leaves)
 
 
 def _taken_over(leaves: Leaves) -> dict[str, PortState]:
@@ -181,8 +201,8 @@ def visits(
         return []
     if ("models",) in held_in(seen, profile):
         return []
-    start = _Settings(observed_flat(found), observed_flat(seen.get(profile)))
-    settings = [*accumulate(writes, _Settings.after, initial=start)]
+    start = PortSettings(observed_flat(found), observed_flat(seen.get(profile)))
+    settings = [*accumulate(writes, PortSettings.after, initial=start)]
     states = [each.ports(edge.model) for each in settings]
     first, last = states[0], states[-1]
     had = vlan_names_at(VLANS_FIELD, start.profile.leaves)

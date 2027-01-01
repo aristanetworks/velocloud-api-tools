@@ -83,8 +83,14 @@ def _drop(key: ResourceKey, context: Context, store: Store) -> None:
     _ = context.previous.pop(key, None)
 
 
-def _record(key: ResourceKey, flat: Flat, context: Context, store: Store) -> None:
-    store.record(key, flat, rest=_waiting(key, context, store))
+def _record(
+    key: ResourceKey,
+    flat: Flat,
+    context: Context,
+    store: Store,
+    rest: Building | None,
+) -> None:
+    store.record(key, flat, rest=rest)
     context.previous[key] = flat
 
 
@@ -96,12 +102,14 @@ def _carry_out(  # noqa: PLR0913 (the write, its resource and what it records)
     *,
     held: Collection[FieldPath],
     changes: Sequence[FieldChange],
+    rest: Building | None,
 ) -> None:
     desired = context.desired.get(key)
     if write is StoreWrite.FORGET:
         _drop(key, context, store)
     elif write is StoreWrite.RECORD_CHANGES:
-        _record(key, with_changes(context.previous[key], changes), context, store)
+        flat = with_changes(context.previous[key], changes)
+        _record(key, flat, context, store, rest)
     elif write is not StoreWrite.NOTHING:
         if desired is None:
             message = f"{key.label}: {write} needs the files to state it"
@@ -110,7 +118,7 @@ def _carry_out(  # noqa: PLR0913 (the write, its resource and what it records)
             None if write is StoreWrite.RECORD_WHOLE else context.previous.get(key)
         )
         after = state_after(previous, flatten(desired), held)
-        _record(key, with_changes(after, changes), context, store)
+        _record(key, with_changes(after, changes), context, store, rest)
 
 
 def _kind(step: Step) -> StepKind:
@@ -153,10 +161,19 @@ def _record_renaming(key: ResourceKey, context: Context, store: Store) -> None:
     store.rename(renaming.old, key, referrers)
 
 
-def record_step(
-    step: Step, *, last: bool, context: Context, store: Store, observations: Seen
+def record_step(  # noqa: PLR0913 (the step, where it is and what it leaves)
+    step: Step,
+    *,
+    last: bool,
+    context: Context,
+    store: Store,
+    observations: Seen,
+    earlier: Building | None = None,
 ) -> None:
-    """Write the state a verified *step* leaves; *last* for its resource's last."""
+    """Write the state a verified *step* leaves; *last* for its resource's last.
+
+    *earlier* is what waited in the store before *step*, the first of two writes.
+    """
     key = step.resource
     comparison = comparison_of(context, key)
     life = life_of(context, key, comparison)
@@ -190,6 +207,7 @@ def record_step(
         store,
         held=_held(context, key, comparison) if write in _RECORDS else (),
         changes=changes,
+        rest=earlier if kind is StepKind.IN_BETWEEN else waiting(key, context, store),
     )
     record_written_completions(step, last=last, context=context, store=store)
 
@@ -206,8 +224,8 @@ def _stored_as(key: ResourceKey, context: Context) -> ResourceKey:
     return key if renaming is None else renaming.old
 
 
-def _waiting(key: ResourceKey, context: Context, store: Store) -> Building | None:
-    """What an edge on record still has to record of a write of its profile."""
+def waiting(key: ResourceKey, context: Context, store: Store) -> Building | None:
+    """What an edge on record still has to record of an earlier write."""
     if key.kind != "Edge" or key not in context.previous:
         return None
     return store.building(_stored_as(key, context))
@@ -228,7 +246,7 @@ def store_profile_effects(
         value,
         fetched,
         context.previous,
-        lambda edge: _waiting(edge, context, store),
+        lambda edge: waiting(edge, context, store),
     )
     for key, effect in effects.items():
         store.write_building(_stored_as(key, context), effect.entry)
@@ -295,7 +313,7 @@ def record_effects(
             continue
         flat = taken_at(previous, now, changed)
         context.previous[key] = flat
-        rest = _waiting(key, context, store)
+        rest = waiting(key, context, store)
         store.record(_stored_as(key, context), flat, rest=rest)
 
 
@@ -388,4 +406,5 @@ def record_unstepped(
             store,
             held=held,
             changes=_released(comparison),
+            rest=waiting(key, context, store),
         )

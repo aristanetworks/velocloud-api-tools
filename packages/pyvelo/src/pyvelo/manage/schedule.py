@@ -16,9 +16,9 @@ from pyvelo.manage.compliance import (
     completing_steps,
     stateless_decisions,
 )
-from pyvelo.manage.edges_first import edges_first
+from pyvelo.manage.edges_first import profiles_and_edges
 from pyvelo.manage.flatten import FieldPath, entry_of, render_path
-from pyvelo.manage.freed_vlans import after_their_profile, freed_first
+from pyvelo.manage.freed_vlans import after_their_profile
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import map_keys, references
 from pyvelo.manage.model import Edge, Resource, ResourceKey, Wanted
@@ -269,8 +269,7 @@ def schedule(
         for key in found.keys() - takes_roles:
             found[key] = _without_role_calls(found[key])
     rewritten = add_rewrites(found, comparisons, wanted, observed)
-    found = freed_first(found, inputs, observed)
-    found = edges_first(found, wanted, observed)
+    found = profiles_and_edges(found, inputs, observed)
     found = after_their_profile(found, wanted, observed)
     for key, own in found.items():
         seen = observed.get(key)

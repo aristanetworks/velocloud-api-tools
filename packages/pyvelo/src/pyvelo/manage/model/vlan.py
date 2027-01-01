@@ -219,6 +219,12 @@ def vlan_names_at(vlans: FieldPath, leaves: Leaves) -> dict[int, VlanName]:
     return found
 
 
+def vlans_lost(before: Leaves, after: Leaves) -> frozenset[int]:
+    """The VLANs of a profile that it has *before* a change and not *after*."""
+    had, has = (vlan_names_at(VLANS_FIELD, leaves) for leaves in (before, after))
+    return frozenset(had.keys() - has.keys())
+
+
 def shared_address_at(vlan: FieldPath, leaves: Leaves) -> str | None:
     """The address every edge has on the profile VLAN at *vlan*, if it is shared."""
     address = dig(leaves.get((*vlan, "addressing")), "address")

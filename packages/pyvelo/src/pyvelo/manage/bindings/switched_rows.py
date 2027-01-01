@@ -13,7 +13,7 @@ Effective ports: the edge's switched rows, then the profile's rows it does not
 from collections.abc import Mapping, Sequence
 from typing import Final, Literal
 
-from pyvelo.core.json import Json, copy_json, dig, is_dict
+from pyvelo.core.json import Json, copy_json, dig, is_dict, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
@@ -60,6 +60,12 @@ def _profile_switched_rows(wire: EdgeWire, family: str) -> list[dict[str, Json]]
 def edge_switched_rows(data: dict[str, Json]) -> list[dict[str, Json]]:
     """The switched port rows in an edge's device settings data *data*."""
     return rows_at(data, *SWITCHED)
+
+
+def vlans_in_row(row: Mapping[str, Json]) -> frozenset[int]:
+    """The VLANs a switched port row names; a disabled one keeps those of before."""
+    carried = (*as_list(row.get("vlanIds")), row.get("untaggedVlan"))
+    return frozenset(n for v in carried if (n := whole(v)) is not None)
 
 
 def edge_routed_overrides(data: dict[str, Json]) -> list[dict[str, Json]]:

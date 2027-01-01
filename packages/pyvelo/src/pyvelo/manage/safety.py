@@ -21,6 +21,7 @@ from pyvelo.manage.safety_state import FieldState, State
 from pyvelo.manage.steps import (
     Call,
     Hold,
+    KeptPorts,
     Step,
     Write,
     binding_field,
@@ -112,6 +113,9 @@ def removed_keys(
 def _apply_write(
     state: State, plan: Mapping[ResourceKey, ResourceComparison], step: Write
 ) -> None:
+    if step.stage == "keeps" and isinstance(step.kept, KeptPorts):
+        # It names nothing that the edge does not already use.
+        return
     key = step.resource
     comparison = plan.get(key)
     cascades = [

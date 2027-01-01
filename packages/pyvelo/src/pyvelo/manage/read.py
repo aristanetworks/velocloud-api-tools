@@ -71,6 +71,10 @@ class Observation:
         default_factory=dict[int, VlanOverride]
     )
     """The held take-overs of VLANs that the profile shares now, by VLAN ID."""
+    own_port_rows: Mapping[str, frozenset[int]] = dataclasses.field(
+        default_factory=dict[str, frozenset[int]]
+    )
+    """The VLANs in the row of each switched port an edge takes over, hidden or not."""
 
 
 type Seen = Mapping[ResourceKey, Observation]
@@ -230,7 +234,9 @@ def read_edge_view(lan: EdgeLan) -> Observation:
     for guard in bindings.EDGE_GUARDS:
         if problem := guard(wire):
             return Observation(value, {(): problem.reason}, details=held)
-    return Observation(value, held, outgrown=lan.outgrown)
+    return Observation(
+        value, held, outgrown=lan.outgrown, own_port_rows=lan.own_port_rows
+    )
 
 
 def read_object_group(

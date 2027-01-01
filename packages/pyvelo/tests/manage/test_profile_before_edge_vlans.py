@@ -22,6 +22,7 @@ from fake_vco import UPDATE, FakeVco, rpc
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.run_report import render_report
+from pyvelo.manage.steps import render_step
 from schedule_edits import (
     FIXED_ROW,
     LAB_VLAN,
@@ -528,16 +529,27 @@ async def test_a_take_over_of_a_vlan_that_the_run_cannot_unshare_is_held(
     assert "write Edge ut1-spoke-2 device settings" not in render_report(report)
 
 
-async def test_an_edge_does_not_change_a_take_over_before_its_vlan_is_unshared(
+async def written_twice(fake: FakeVco, files: Path, state: Path) -> None:
+    report = await run(fake, load(files), state)
+    assert report.ok, render_report(report)
+    assert report.schedule is not None
+    first, *_, last = report.schedule.steps
+    assert "(keeps GE1 until the profile is written)" in render_step(first)
+    assert (first.resource, last.resource) == (SPOKE_2, SPOKE_2)
+    assert await converged(fake, load(files), state)
+
+
+async def test_an_edge_changes_a_take_over_once_its_vlan_is_unshared(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await stopped_then(tmp_path, LOCAL_SHARED, LOCAL_TAKEN, 1)
     keep_port(files)
     append(files, f"  interfaces:\n    GE1: {CORP}\n")
-    assert "port GE1 would go from" in await refused(fake, files, state)
+    await written_twice(fake, files, state)
+    assert edge_rows(fake, state) == CASES["local VLAN's ID, taken over"].rows
 
 
-async def test_an_edge_written_first_to_keep_its_port_does_not_give_a_vlan_up(
+async def test_an_edge_that_keeps_its_port_gives_a_vlan_up_after_the_profile(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await applied(tmp_path, take_guest_over)
@@ -545,17 +557,19 @@ async def test_an_edge_written_first_to_keep_its_port_does_not_give_a_vlan_up(
     remove_guest(files)
     keep_port(files)
     append(files, own_port(CORP))
-    assert await refused(fake, files, state) == takes_over(SPOKE_2)
+    await written_twice(fake, files, state)
+    assert edge_rows(fake, state) == KEPT
 
 
-async def test_a_port_that_would_visit_another_vlan_refuses_the_run(
+async def test_an_edge_keeps_its_port_while_its_own_vlan_gets_another_id(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await applied(tmp_path, take_guest_over)
     move_guest(files)
     keep_port(files)
     append(files, f"  interfaces:\n    GE1: {CORP}\n")
-    assert "port GE1 would go from" in await refused(fake, files, state)
+    await written_twice(fake, files, state)
+    assert edge_rows(fake, state) == {**KEPT, 21: GUEST_TAKEN}
 
 
 async def test_a_plan_names_no_local_vlan_that_the_profiles_write_leaves(
