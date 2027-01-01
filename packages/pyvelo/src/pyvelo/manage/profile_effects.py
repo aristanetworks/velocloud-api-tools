@@ -19,7 +19,6 @@ from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
     Leaves,
-    entry_of,
     flatten,
     overlaps,
     under,
@@ -30,6 +29,7 @@ from pyvelo.manage.model.edge_overrides import (
     LOCAL_VLANS,
     VLAN_MAPS,
     VLAN_OVERRIDES,
+    vlan_entry_of,
 )
 from pyvelo.manage.model.vlan import (
     VLANS_FIELD,
@@ -108,9 +108,8 @@ def _by_vlan(paths: Iterable[FieldPath]) -> dict[str, set[FieldPath]]:
     """Those of *paths* that lie in a VLAN of an edge, by VLAN ID."""
     found: dict[str, set[FieldPath]] = {}
     for path in paths:
-        for at in VLAN_MAPS:
-            if (vlan_id := entry_of(path, at)) is not None:
-                found.setdefault(vlan_id, set()).add(path)
+        if (vlan_id := vlan_entry_of(path)) is not None:
+            found.setdefault(vlan_id, set()).add(path)
     return found
 
 
@@ -155,7 +154,7 @@ def _is_own(path: FieldPath, reading: Leaves) -> bool:
     That write changes ports, and VLANs the edge had an address on. An effect changes
     only VLANs, and has its profile's in the reading, which state no such address.
     """
-    vlan_id = next((v for at in VLAN_MAPS if (v := entry_of(path, at))), None)
+    vlan_id = vlan_entry_of(path)
     return vlan_id is None or (*VLANS_FIELD, vlan_id, "address") in reading
 
 

@@ -298,11 +298,11 @@ def _gone(label: str, row: Mapping[str, Json], which: str = "no file shows") -> 
 
 def _lost(edge: EdgeOnProfile, vlan: _StoredVlan, *, is_written: bool) -> str | None:
     """What the run does to the fixed IPs of *vlan* that it removes, if it does."""
+    is_unseen = vlan.is_hidden or vlan.was_shared
     if vlan.now is None:
         which = "the files may not show" if vlan.is_unread else "no file shows"
-        goes = vlan.leaves_with_profile if vlan.is_unread else vlan.is_hidden
+        goes = vlan.leaves_with_profile if vlan.is_unread else is_unseen
         return _gone(vlan.label, vlan.row, which) if goes else None
-    is_unseen = vlan.is_hidden or vlan.was_shared
     if not is_written or not is_unseen or not (dropped := _dropped(edge, vlan)):
         return None
     return (

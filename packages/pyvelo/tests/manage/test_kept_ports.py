@@ -171,6 +171,17 @@ CASES: Final[Mapping[str, Case]] = {
         (ON_20, ON_10),
         TWICE,
     ),
+    "removed, both disable the port, the profile first": Case(
+        (
+            profile_port(ON_CORP, ON_GUEST),
+            own(ACCESS),
+            profile_port(ON_GUEST, "GE1: {mode: disabled}"),
+        ),
+        (drop_guest, rewrite_edge(GUEST, ""), rewrite_edge(ACCESS, "{mode: disabled}")),
+        (ON_20, None),
+        TWICE,
+        "GE1 and VLAN 20",
+    ),
     "removed, the edge's own port leaves it": Case(
         (own(ACCESS),),
         (drop_guest, rewrite_edge(GUEST, ""), rewrite_edge(ACCESS, CORP)),

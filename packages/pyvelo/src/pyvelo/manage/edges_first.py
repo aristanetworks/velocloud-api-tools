@@ -22,7 +22,6 @@ from pyvelo.manage.compare import (
 )
 from pyvelo.manage.flatten import (
     FieldPath,
-    Leaves,
     entry_of,
     name_order,
     overlaps,
@@ -41,7 +40,13 @@ from pyvelo.manage.model.edge_overrides import (
     VLAN_OVERRIDES,
 )
 from pyvelo.manage.model.profile import vlans_carried
-from pyvelo.manage.model.vlan import VLANS_FIELD, PerEdge, same_vlan, vlans_lost
+from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
+    PerEdge,
+    same_vlan,
+    vlan_ids_at,
+    vlans_lost,
+)
 from pyvelo.manage.operations import is_rename
 from pyvelo.manage.port_vlans import PortSettings, profile_port_at, visits
 from pyvelo.manage.read import Observation, Seen, held_in, is_read_on, observed_flat
@@ -106,12 +111,6 @@ def _only_removes_vlans(write: Write) -> bool:
     )
 
 
-def _taken_over(edge: Leaves) -> set[int]:
-    """The IDs of the VLANs that *edge* takes over."""
-    entries = (entry_of(path, VLAN_OVERRIDES) for path in edge)
-    return {int(entry) for entry in entries if entry is not None}
-
-
 def _without_changes(key: ResourceKey, steps: ResourceSteps) -> Write:
     """The device settings write of *steps* that only sends rows again, or a new one."""
     found = (s for s in steps.build if isinstance(s, Write) and not s.creation)
@@ -171,11 +170,12 @@ class _Pair:
         """Each own port for which the VCO refuses the profile's write among *writes*.
 
         A newly disabled port gets the VLANs of the profile's, and keeps them hidden.
+        Which those are is not known when the profile's is disabled too.
         """
         now, rows = self.start, dict(self.seen.own_port_rows)
         for write in writes:
             if write.resource == self.profile:
-                refused = self.lost - _taken_over(now.edge.leaves)
+                refused = self.lost - vlan_ids_at(VLAN_OVERRIDES, now.edge.leaves)
                 yield from (port for port, vlans in rows.items() if vlans & refused)
                 now = now.after(write)
                 continue
@@ -188,7 +188,8 @@ class _Pair:
                 elif port in was and was[port].kind == "disabled":
                     after[port] = rows.get(port, frozenset())
                 elif port in inherited:
-                    after[port] = inherited[port].vlans
+                    hidden = inherited[port].kind == "disabled"
+                    after[port] = self.lost if hidden else inherited[port].vlans
             rows = after
 
     def astray(self, *writes: Write) -> frozenset[str]:
@@ -203,7 +204,7 @@ class _Pair:
             isinstance(profile, Profile)
             and bool(self.write.changes)
             and not self.astray(self.write, self.before)
-            and not self.lost & _taken_over(self.start.edge.leaves)
+            and not self.lost & vlan_ids_at(VLAN_OVERRIDES, self.start.edge.leaves)
             and _only_removes_vlans(self.before)
             and _only_ports_and_vlans(self.edge, self.write, self.before)
             and _fits(self.edge, self.write, profile, self.observed)

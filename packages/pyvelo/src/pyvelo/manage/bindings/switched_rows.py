@@ -62,6 +62,12 @@ def edge_switched_rows(data: dict[str, Json]) -> list[dict[str, Json]]:
     return rows_at(data, *SWITCHED)
 
 
+def named_switched_rows(data: dict[str, Json]) -> dict[str, dict[str, Json]]:
+    """The rows of `edge_switched_rows` by port name."""
+    rows = edge_switched_rows(data)
+    return {name: row for row in rows if isinstance(name := row.get("name"), str)}
+
+
 def vlans_in_row(row: Mapping[str, Json]) -> frozenset[int]:
     """The VLANs a switched port row names; a disabled one keeps those of before."""
     carried = (*as_list(row.get("vlanIds")), row.get("untaggedVlan"))

@@ -30,7 +30,7 @@ from pyvelo.manage.bindings.helpers import built, module_data
 from pyvelo.manage.bindings.interfaces_get import edge_profile_ports
 from pyvelo.manage.bindings.lag_rows import lag_of_ports, read_lags
 from pyvelo.manage.bindings.resources_get import edge_family
-from pyvelo.manage.bindings.switched_rows import edge_switched_rows, vlans_in_row
+from pyvelo.manage.bindings.switched_rows import named_switched_rows, vlans_in_row
 from pyvelo.manage.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
@@ -101,12 +101,8 @@ class EdgeLan:
     @property
     def own_port_rows(self) -> dict[str, frozenset[int]]:
         """The VLANs in each switched row that takes a port over, by port name."""
-        rows = edge_switched_rows(module_data(self.wire, "deviceSettings"))
-        return {
-            name: vlans_in_row(row)
-            for row in rows
-            if isinstance(name := row.get("name"), str)
-        }
+        rows = named_switched_rows(module_data(self.wire, "deviceSettings"))
+        return {name: vlans_in_row(row) for name, row in rows.items()}
 
     def overrides(self) -> FieldRead[Read[EdgeOverrides | None]]:
         """Combine the two typed maps and retain the path of each unreadable key."""

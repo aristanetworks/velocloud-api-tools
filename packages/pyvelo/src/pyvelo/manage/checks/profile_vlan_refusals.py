@@ -15,7 +15,7 @@ from typing import Final, NamedTuple, Self
 from pyvelo.core.json import Json, whole
 from pyvelo.manage.bindings.edge_vlan_overrides_get import reads_as_local
 from pyvelo.manage.bindings.helpers import module_data, segment_ids
-from pyvelo.manage.bindings.switched_rows import edge_switched_rows, vlans_in_row
+from pyvelo.manage.bindings.switched_rows import named_switched_rows, vlans_in_row
 from pyvelo.manage.bindings.vlans_get import override_networks, row_name, vlan_id_of
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.proposed_run import ProposedRun
@@ -171,11 +171,9 @@ class _OwnPort(NamedTuple):
 
 
 def _own_ports(wire: EdgeWire) -> Iterator[_OwnPort]:
-    for row in edge_switched_rows(module_data(wire, "deviceSettings")):
-        if isinstance(name := row.get("name"), str):
-            yield _OwnPort(
-                name, vlans_in_row(row), disabled=row.get("disabled") is True
-            )
+    rows = named_switched_rows(module_data(wire, "deviceSettings"))
+    for name, row in rows.items():
+        yield _OwnPort(name, vlans_in_row(row), disabled=row.get("disabled") is True)
 
 
 def _taken_over(

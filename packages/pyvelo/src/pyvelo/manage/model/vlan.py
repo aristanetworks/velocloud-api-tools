@@ -1,6 +1,6 @@
 """The VLANs of a profile and how their Edges are addressed."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Annotated, Final, Literal, NamedTuple, Protocol
@@ -8,7 +8,7 @@ from typing import Annotated, Final, Literal, NamedTuple, Protocol
 from pydantic import AfterValidator, Field
 
 from pyvelo.core.json import Json, dig
-from pyvelo.manage.flatten import FieldPath, Leaves
+from pyvelo.manage.flatten import FieldPath, Leaves, entry_of
 from pyvelo.manage.model.common import (
     GLOBAL_SEGMENT,
     Duration,
@@ -43,6 +43,7 @@ __all__ = [
     "same_name_problems",
     "same_vlan",
     "shared_address_at",
+    "vlan_ids_at",
     "vlan_label",
 ]
 
@@ -217,6 +218,12 @@ def vlan_names_at(vlans: FieldPath, leaves: Leaves) -> dict[int, VlanName]:
             if isinstance(segment, str):
                 found[int(at[-1])] = VlanName(name, segment)
     return found
+
+
+def vlan_ids_at(vlans: FieldPath, paths: Iterable[FieldPath]) -> set[int]:
+    """The IDs of the VLANs in the map at *vlans* that *paths* lie in."""
+    entries = (entry_of(path, vlans) for path in paths)
+    return {int(entry) for entry in entries if entry is not None}
 
 
 def vlans_lost(before: Leaves, after: Leaves) -> frozenset[int]:
