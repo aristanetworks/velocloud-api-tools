@@ -13,7 +13,7 @@ from execute_helpers import (
     record_all,
     steps_of,
 )
-from fake_vco import CLONE, PROVISION, UPDATE, FakeVco
+from fake_vco import CLONE, LICENCES, PROVISION, UPDATE, FakeVco
 from fake_vco_seed import LICENCE
 from json_strings import strings
 from lab_replay import is_write
@@ -45,7 +45,6 @@ CHANGED: Final = (
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
 CORP_DHCP: Final[FieldPath] = ("vlans", "10", "dhcp")
 TWELVE_HOURS: Final[Json] = {"mode": "server", "lease": "12h"}
-LICENCES: Final = "license/getEnterpriseEdgeLicenses"
 
 
 def with_rule_priority(profile: Profile, priority: str) -> Profile:
@@ -196,7 +195,7 @@ async def test_a_failed_create_stops_and_drops_its_line() -> None:
     done = await execute([Call(CreateProfile(SPOKE))], context, store)
     assert done.stop is not None
     assert done.stop.step == 1
-    assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
+    assert done.stop.reason.startswith("the VCO refused the call: ")
     assert SPOKE not in store.id_lines()
 
 
@@ -280,7 +279,7 @@ async def test_a_failed_module_write_stops() -> None:
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
     assert (done.done, done.sent, done.stop.step) == (0, 0, 1)
-    assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
+    assert done.stop.reason.startswith("the VCO refused the call: ")
     assert store.state == before
 
 

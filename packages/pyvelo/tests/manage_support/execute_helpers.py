@@ -17,6 +17,7 @@ from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
 from pyvelo.core.json import Json
 from pyvelo.manage import run as run_module
 from pyvelo.manage.bindings.helpers import as_list
+from pyvelo.manage.execute import Executed, Stop
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.identity import ids_by_name
 from pyvelo.manage.lives import lives
@@ -183,6 +184,12 @@ def updates(fake: FakeVco, since: int = 0) -> list[dict[str, Any]]:
 
 def writes(fake: FakeVco, since: int = 0) -> list[str]:
     return [m for m, _ in sent_since(fake, since)]
+
+
+def stopped(report: RunReport) -> tuple[Executed, Stop]:
+    assert report.executed is not None
+    assert report.executed.stop is not None
+    return report.executed, report.executed.stop
 
 
 async def converged(fake: FakeVco, docs: Documents, root: Path) -> bool:

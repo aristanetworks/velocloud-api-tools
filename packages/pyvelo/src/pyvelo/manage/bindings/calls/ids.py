@@ -35,6 +35,10 @@ class OperationError(Exception):
     """An ID the snapshot cannot resolve, named."""
 
 
+class CallRefusedError(Exception):
+    """A call that the VCO refused, with the reason in pyvelo's words."""
+
+
 def enterprise_of(snapshot: Snapshot) -> int:
     """The enterprise ID *snapshot* was read from."""
     if snapshot.enterprise_id is None:

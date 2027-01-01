@@ -13,6 +13,7 @@ from execute_helpers import (
     group_applied,
     run,
     steps_of,
+    stopped,
     u1_applied,
     writes,
 )
@@ -22,10 +23,9 @@ from fake_vco_renames import RENAME_PROFILE
 from hub_role_ways import HUB, OTHER, Wanted, documents, files_at
 from pyvelo.core.json import Json
 from pyvelo.manage import execute as execute_module
-from pyvelo.manage.execute import Executed, Stop, execute
+from pyvelo.manage.execute import execute
 from pyvelo.manage.execute_write import ModuleWrite
 from pyvelo.manage.model.profile import Vpn
-from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.state import Sending
 from pyvelo.manage.steps import Write
 from schedule_documents import DOCS, GROUP_ONLY, retiring
@@ -56,12 +56,6 @@ UNCONFIRMED: Final = "the VCO did not confirm the step"
 def add_firewall_ref(fake: FakeVco, profile: str) -> None:
     row = held(fake, configuration_named(fake, profile), "firewall")
     row["refs"] = FIREWALL_REFS
-
-
-def stopped(report: RunReport) -> tuple[Executed, Stop]:
-    assert report.executed is not None
-    assert report.executed.stop is not None
-    return report.executed, report.executed.stop
 
 
 async def test_a_run_goes_on_when_the_reread_shows_what_an_unconfirmed_call_did(

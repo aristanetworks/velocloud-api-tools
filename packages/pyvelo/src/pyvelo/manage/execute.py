@@ -15,13 +15,18 @@ from pydantic import ValidationError
 from pyvelo.client.exceptions import (
     NOT_CONFIRMED,
     ConfigConflictError,
-    VcoOperationError,
+    VcoHttpError,
     VcoUnconfirmedError,
 )
 from pyvelo.core.errors import VcoError
 from pyvelo.manage import operations as ops
 from pyvelo.manage.bindings.calls import send, write_module
-from pyvelo.manage.bindings.calls.ids import OperationError, enterprise_of, unchanged
+from pyvelo.manage.bindings.calls.ids import (
+    CallRefusedError,
+    OperationError,
+    enterprise_of,
+    unchanged,
+)
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.module_writes import module_changed
 from pyvelo.manage.execute_completion import (
@@ -30,6 +35,7 @@ from pyvelo.manage.execute_completion import (
     unwritten_fill,
 )
 from pyvelo.manage.execute_context import Context, call_fields
+from pyvelo.manage.execute_failure import Fate, fate_of
 from pyvelo.manage.execute_record import (
     drop_profile_effects,
     record_effects,
@@ -65,37 +71,11 @@ from pyvelo.manage.verify import call_problems, write_problems
 _FAILED: Final = (
     VcoError,
     httpx2.HTTPError,
+    CallRefusedError,
     OperationError,
     ObserveError,
     PutError,
     ValidationError,
-)
-
-_UNSENT: Final = (
-    OperationError,
-    PutError,
-    ConfigConflictError,
-    httpx2.ConnectError,
-    httpx2.ConnectTimeout,
-)
-
-
-def _made_nothing(error: BaseException | None) -> bool:
-    """A refusal before sending or by the VCO, or a connection never made.
-
-    A write that the VCO skipped may have changed edges: it counts as sent.
-    """
-    if isinstance(error, VcoOperationError):
-        return error.code is not None
-    return isinstance(error, _UNSENT)
-
-
-_MAYBE_SENT: Final = (
-    httpx2.ReadTimeout,
-    httpx2.ReadError,
-    httpx2.RemoteProtocolError,
-    httpx2.WriteTimeout,
-    httpx2.WriteError,
 )
 
 
@@ -122,12 +102,14 @@ class Executed:
 class _Stopped(Exception):  # noqa: N818 (a stop, not an error)
     """A step's reason to stop."""
 
+    def __init__(self, reason: str, *, made_nothing: bool = False) -> None:
+        """*made_nothing* takes back what the store got before the call was sent."""
+        self.made_nothing: bool = made_nothing
+        super().__init__(reason)
 
-def _lost(error: Exception) -> _Stopped:
-    return _Stopped(
-        f"the step was sent, but its answer was lost: {error};"
-        " the VCO may have applied it"
-    )
+
+def _maybe_applied(what_came: str) -> _Stopped:
+    return _Stopped(f"the step was sent, but {what_came}; the VCO may have applied it")
 
 
 def _unconfirmed_told(unconfirmed: VcoUnconfirmedError) -> str:
@@ -208,6 +190,24 @@ class _Run:
             and ops.is_group_update(later.operation)
         )
 
+    def _failed(self, error: Exception) -> _Stopped:
+        """The stop for a call that raised *error*; counted if it may be applied."""
+        match fate_of(error):
+            case Fate.UNSENT:
+                told = f"the call failed: {error}; nothing sent"
+                return _Stopped(told, made_nothing=True)
+            case Fate.REFUSED:
+                told = (
+                    printable(str(error)) if isinstance(error, VcoHttpError) else error
+                )
+                return _Stopped(f"the VCO refused the call: {told}", made_nothing=True)
+            case Fate.ANSWER_LOST:
+                self.sent += 1
+                return _maybe_applied(f"its answer was lost: {error}")
+            case Fate.UNCLEAR:
+                self.sent += 1
+                return _maybe_applied(f"answered with {printable(str(error))}")
+
     async def _send(
         self,
         step: Call,
@@ -229,12 +229,11 @@ class _Run:
             )
         except VcoUnconfirmedError as error:
             self.sent += 1
+            if ops.is_create(op):
+                raise _maybe_applied(_unconfirmed_told(error)) from error
             return _Answered(unconfirmed=error)
-        except _MAYBE_SENT as error:
-            self.sent += 1
-            raise _lost(error) from error
         except _FAILED as error:
-            raise _Stopped(f"the call failed: {error}; nothing sent") from error
+            raise self._failed(error) from error
         self.sent += 1
         if ops.is_create(op):
             if made is None:
@@ -335,7 +334,8 @@ class _Run:
         if not error.skipped:
             return _Stopped(
                 f"the VCO refused the write: {module_label(step)} changed outside"
-                " the run since it was read; nothing stored"
+                " the run since it was read; nothing stored",
+                made_nothing=True,
             )
         self.sent += 1
         after: Snapshot | Exception | None = None
@@ -369,11 +369,8 @@ class _Run:
                 raise await self._conflict(step, built, fetched, error) from error
             except VcoUnconfirmedError as error:
                 unconfirmed = error
-            except _MAYBE_SENT as error:
-                self.sent += 1
-                raise _lost(error) from error
             except _FAILED as error:
-                raise _Stopped(f"the call failed: {error}; nothing sent") from error
+                raise self._failed(error) from error
             self.sent += 1
         with _telling(unconfirmed):
             await self._reread(sent=bool(built.changes))
@@ -419,7 +416,7 @@ class _Run:
             raise _Stopped(f"{module_label(step)} reads differently after the write")
 
     async def run(self, index: int) -> None:
-        step, sent, before = self.steps[index], self.sent, self.seen
+        step, before = self.steps[index], self.seen
         self.effects = {}
         try:
             if isinstance(step, Call):
@@ -427,7 +424,7 @@ class _Run:
             else:
                 await self._write(step, index)
         except _Stopped as stopped:
-            if self.sent == sent and _made_nothing(stopped.__cause__):
+            if stopped.made_nothing:
                 drop_profile_effects(self.effects, self.context, self.store)
                 match store_write_unsent(step, self.context):
                     case StoreWrite.DROP_LINE:

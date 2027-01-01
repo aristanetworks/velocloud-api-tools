@@ -39,6 +39,7 @@ STACK: Final = "edge/getEdgeConfigurationStack"
 CLONE: Final = "configuration/cloneEnterpriseTemplate"
 SECRETS: Final = "edge/setSecureDeviceSecretsOption"
 MOVE: Final = "edge/setEdgeEnterpriseConfiguration"
+LICENCES: Final = "license/getEnterpriseEdgeLicenses"
 PROVISION: Final = "edge/edgeProvision"
 DELETE_EDGE: Final = "edge/deleteEdge"
 REQUEST_REACTIVATION: Final = "edge/edgeRequestReactivation"
@@ -92,6 +93,7 @@ class FakeVco:
         self._unchanged: set[str] = set()
         self._unchanged_once: dict[str, set[int]] = {}
         self._answers: dict[str, dict[int, Json]] = {}
+        self._statuses: dict[str, dict[int, int]] = {}
         self.encrypts_secrets = False
         self._before: dict[str, Callable[[], None]] = {}
         self._edits: dict[str, tuple[str, Callable[[Row], None]]] = {}
@@ -127,6 +129,11 @@ class FakeVco:
 
     def answer_next(self, method: str, result: Json, *, nth: int = 1) -> None:
         self._answers.setdefault(method, {})[self.count(method) + nth] = result
+
+    def answer_next_with_status(
+        self, method: str, status: int, *, nth: int = 1
+    ) -> None:
+        self._statuses.setdefault(method, {})[self.count(method) + nth] = status
 
     def leave_unchanged(self, method: str, *, nth: int | None = None) -> None:
         if nth is None:
@@ -177,6 +184,9 @@ class FakeVco:
     ) -> httpx2.Response:
         if (named := self._edits.pop(method, None)) is not None:
             answered = _edited(answered, *named)
+        status = self._statuses.get(method, {}).pop(number, None)
+        if status is not None:
+            return httpx2.Response(status, text="simulated status")
         answers = self._answers.get(method)
         if answers is not None and number in answers:
             return httpx2.Response(200, json=make_jsonrpc_response(answers.pop(number)))
