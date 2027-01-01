@@ -82,6 +82,7 @@ class MonitoringGroup(Group):
     """The monitoring operations."""
 
     get_enterprise_edge_link_status = ListCall(
+        enterprise_list="enterprises",
         method="monitoring/getEnterpriseEdgeLinkStatus",
         request=GetEnterpriseEdgeLinkStatus,
         attributes=read("status"),
@@ -187,6 +188,7 @@ class MonitoringGroup(Group):
     """
 
     get_aggregate_enterprise_events = Call(
+        ignores_enterprise=True,
         method="monitoring/getAggregateEnterpriseEvents",
         request=GetAggregateEnterpriseEvents,
         attributes=read("metrics"),
@@ -194,9 +196,11 @@ class MonitoringGroup(Group):
     )
     """Page through events across enterprises, with severity, message, time and
     associated enterprise and Edge IDs. Partner tokens see only managed enterprises.
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
     """
 
     get_aggregates = Call(
+        ignores_enterprise=True,
         method="monitoring/getAggregates",
         request=GetAggregates,
         attributes=read("metrics"),
@@ -204,6 +208,7 @@ class MonitoringGroup(Group):
     )
     """Read the total Edge count, enterprise details and a map of Edge counts by
     enterprise.
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
     """
 
     get_enterprise_aggregate_edge_nvs_tunnel_status = ListCall(
@@ -237,6 +242,7 @@ class MonitoringGroup(Group):
     """
 
     get_network_gateway_status = ListCall(
+        ignores_enterprise=True,
         method="monitoring/getNetworkGatewayStatus",
         request=GetNetworkGatewayStatus,
         attributes=read("status"),
@@ -244,6 +250,7 @@ class MonitoringGroup(Group):
     )
     """Check gateway status at the absolute sample time supplied in time. Omit it for
     the latest available status.
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
     """
 
     get_wss_location_creation_status = ExpandedRead(
@@ -258,6 +265,7 @@ class MonitoringGroup(Group):
     """
 
     get_aggregate_edge_link_metrics = ListCall(
+        enterprise_list="enterprises",
         method="monitoring/getAggregateEdgeLinkMetrics",
         request=GetAggregateEdgeLinkMetrics,
         attributes=read("metrics"),

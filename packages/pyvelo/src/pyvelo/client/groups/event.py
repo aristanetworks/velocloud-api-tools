@@ -28,7 +28,7 @@ from pyvelo.client._event_slices import (
 )
 from pyvelo.client._stream_cursor import StreamCursor
 from pyvelo.client.attributes import helper, read
-from pyvelo.client.endpoints import Call, Group, PagedRead
+from pyvelo.client.endpoints import Call, Group, PagedRead, own_or_named
 from pyvelo.client.exceptions import StreamCursorError
 from pyvelo.client.schemas.event import (
     EVENT_PAGE_LIMIT,
@@ -126,6 +126,9 @@ class EventGroup(Group):
         can be missed. Events received in a later calendar month may lack an
         Edge ID unless scoped to one Edge.
         """
+        enterprise_id = missing_if_none(
+            own_or_named(self.enterprise_id, missing_or(enterprise_id, None))
+        )
         return await read_sliced_events(
             EventReads(
                 page=self._read_enterprise_event_list_page.send,
@@ -161,7 +164,7 @@ class EventGroup(Group):
         EventRecoveryError carries unchecked ranges and the original checkpoint.
         StreamCursorError indicates an invalid or mismatched checkpoint.
         """
-        enterprise_id = self.enterprise_or_default(enterprise_id)
+        enterprise_id = own_or_named(self.enterprise_id, enterprise_id)
         if cursor is None:
             position = StreamCursor.events(
                 self.client,

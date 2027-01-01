@@ -10,6 +10,7 @@ from pyvelo.client.endpoints import (
     CountedRead,
 )
 from pyvelo.client.enums.software_update import SoftwareUpdateType
+from pyvelo.client.exceptions import OtherEnterpriseNamedError
 from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
@@ -31,18 +32,30 @@ from ._type_support import (
 _PAGE: JsonObject = {"metaData": {"more": False}, "data": []}
 
 
-async def test_a_named_enterprise_wins_over_the_default(
+async def test_a_group_bound_to_no_enterprise_sends_the_one_named(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
     async with await mock_vco_client(recorder(sent, {"id": 7})) as client:
-        _ = await EdgeGroup(client, enterprise_id=42).get_edge(enterprise_id=5, id_=7)
+        _ = await client.edge.get_edge(enterprise_id=5, id_=7)
         _ = await client.edge.get_edge(id_=7)
 
     assert sent == [
         {"enterpriseId": 5, "id": 7},
         {"id": 7},
     ]
+
+
+async def test_a_group_bound_to_an_enterprise_refuses_another(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    async with await mock_vco_client(recorder(sent, {"id": 7})) as client:
+        with pytest.raises(OtherEnterpriseNamedError):
+            _ = await EdgeGroup(client, enterprise_id=42).get_edge(
+                enterprise_id=5, id_=7
+            )
+    assert sent == []
 
 
 @pytest.mark.parametrize(
@@ -182,21 +195,20 @@ async def test_module_version_read_refuses_data(
     assert not sent
 
 
-async def test_an_alternative_enterprise_selector_supersedes_the_default(
+async def test_each_way_to_name_an_enterprise_is_sent_as_given(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
     async with await mock_vco_client(
         recorder(sent, {"id": 7, "name": "test", "created": "2026-01-01T00:00:00Z"})
     ) as client:
-        client.enterprise.enterprise_id = 42
         _ = await client.enterprise.get_enterprise(id_=7)
         _ = await client.enterprise.get_enterprise(enterprise_logical_id=UUID(int=7))
         _ = await client.enterprise.get_enterprise()
     assert sent == [
         {"id": 7},
         {"enterpriseLogicalId": str(UUID(int=7))},
-        {"enterpriseId": 42},
+        {},
     ]
 
 

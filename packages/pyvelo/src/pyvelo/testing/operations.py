@@ -142,6 +142,7 @@ class StubGroups:
     of two of these groups is refused when the class is made.
     """
 
+    own_enterprise: int | None = None
     configuration: _StubGroup[ConfigurationGroup] = _StubGroup(ConfigurationGroup)
     enterprise: _StubGroup[EnterpriseGroup] = _StubGroup(EnterpriseGroup)
     license: _StubGroup[LicenseGroup] = _StubGroup(LicenseGroup)

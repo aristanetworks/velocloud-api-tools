@@ -14,6 +14,9 @@ The canonical entry points are re-exported here for convenience:
 
 from pyvelo.client import (
     ConfigConflictError,
+    EnterpriseClient,
+    NotForOneEnterpriseError,
+    OtherEnterpriseNamedError,
     VcoApiError,
     VcoAuth,
     VcoClient,
@@ -58,8 +61,11 @@ __all__ = [
     "BaseResolver",
     "ConfigConflictError",
     "EdgeResolver",
+    "EnterpriseClient",
     "LicenseResolver",
     "LinkResolver",
+    "NotForOneEnterpriseError",
+    "OtherEnterpriseNamedError",
     "ProfileResolver",
     "ResolutionError",
     "Resolver",

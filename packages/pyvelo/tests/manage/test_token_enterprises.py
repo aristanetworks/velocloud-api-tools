@@ -5,15 +5,15 @@ from typing import Final, Literal
 import pytest
 from change_sets import sets_in_order
 from execute_helpers import sent_since
-from fake_vco import EDGES, PROFILES, UPDATE, FakeVco
+from fake_vco import EDGES, PROFILES, UPDATE, FakeVco, client_of
 from lab_vco import ENTERPRISE
 from manage_testing import RpcError
-from pyvelo.client import VcoClient
 from pyvelo.client.exceptions import (
     VcoHttpError,
     VcoOperationError,
     is_access_refusal,
 )
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.json import Json
 from pyvelo.manage.load import Documents
 from pyvelo.manage.rights import Right, held_rights
@@ -58,7 +58,7 @@ def two_enterprises() -> TokenVco:
 
 
 def session(vco: TokenVco, token: Token) -> TokenSession:
-    return TokenSession("vco.example.invalid", vco.client(token))
+    return TokenSession("vco.example.invalid", client_of(vco, token.value))
 
 
 def everything_retired(docs: Documents) -> Documents:
@@ -66,7 +66,7 @@ def everything_retired(docs: Documents) -> Documents:
 
 
 async def writes_of_whole_run(
-    fake: FakeVco, root: Path, client: VcoClient
+    fake: FakeVco, root: Path, client: VcoClientProtocol
 ) -> list[tuple[str, Json]]:
     changes = [load(files) for _, files in sets_in_order()]
     for docs in (DOCS, *changes, everything_retired(changes[-1])):
@@ -256,7 +256,7 @@ async def test_the_fake_vco_needs_the_enterprise_in_a_call(level: LevelName) -> 
 
 async def test_the_fake_vco_answers_no_call_whose_rights_it_does_not_know() -> None:
     vco = two_enterprises()
-    client = vco.client(vco.add_token("msp"), enterprise_id=ID)
+    client = vco.client(vco.add_token("msp"))
     with pytest.raises(AssertionError, match="is not in NEEDED"):
         _ = await client.role.get_user_type_roles()
 

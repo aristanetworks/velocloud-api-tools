@@ -15,6 +15,7 @@ from anyio import Lock
 
 from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group, ListCall
+from pyvelo.client.enterprise_client import EnterpriseClient
 from pyvelo.client.exceptions import (
     VcoOperationError,
     VcoTokenFormatError,
@@ -43,7 +44,7 @@ _JWT_SEGMENTS: Final = 3
 
 @final
 class _TokenOwnerCalls(Group):
-    """The reads of the lookup, sent without the client's default enterprise."""
+    """The reads of the lookup, sent with no enterprise named."""
 
     network_tokens = ListCall(
         method="network/getApiTokens",
@@ -285,6 +286,8 @@ async def token_details(client: VcoClientProtocol) -> ApiTokenDetails:
 
 
 async def _found(client: VcoClientProtocol) -> _Found:
+    if isinstance(client, EnterpriseClient):
+        client = client.whole
     remembered = _REMEMBERED.get(client)
     if remembered is None:
         remembered = _REMEMBERED[client] = _Remembered()

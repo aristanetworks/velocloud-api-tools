@@ -176,6 +176,7 @@ class FirewallGroup(Group):
     """
 
     get_malicious_ip_categories = Call(
+        about_the_vco=True,
         method="firewall/getMaliciousIpCategories",
         request=GetMaliciousIpCategories,
         attributes=read("catalog"),

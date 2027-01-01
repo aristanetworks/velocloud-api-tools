@@ -59,13 +59,11 @@ def client_of(
     answers: Callable[[httpx2.Request], httpx2.Response],
     token: str,
     *,
-    enterprise_id: int | None = None,
     read_only: bool = False,
 ) -> VcoClient:
     return VcoClient(
         "vco.example.invalid",
         token,
-        enterprise_id=enterprise_id,
         max_retries=0,
         transport=make_transport(answers),
         read_only=read_only,

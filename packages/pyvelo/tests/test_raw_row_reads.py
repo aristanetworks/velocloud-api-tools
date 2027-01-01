@@ -4,8 +4,8 @@ from typing import Any, NamedTuple
 import httpx2
 import pytest
 from pydantic import MISSING
-from pyvelo.client import VcoClient
 from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseEdges,
@@ -16,7 +16,7 @@ from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core.filters import F
 from pyvelo.testing import make_jsonrpc_response
 
-from ._client_support import make_client
+from ._client_support import make_client, whole_or_of_enterprise_1
 from ._type_support import JsonObject, JsonValue, parse_json_object
 
 ROWS: list[JsonValue] = [
@@ -24,7 +24,9 @@ ROWS: list[JsonValue] = [
     {"id": 2, "name": "b", "anotherUnknown": True},
 ]
 
-type Read = Callable[[VcoClient, int | MISSING], Awaitable[list[dict[str, Any]]]]
+type Read = Callable[
+    [VcoClientProtocol, int | MISSING], Awaitable[list[dict[str, Any]]]
+]
 
 
 class ReadCase(NamedTuple):
@@ -104,21 +106,20 @@ def _answering(
 @pytest.mark.parametrize("case", READS, ids=[case.method for case in READS])
 @pytest.mark.parametrize("read_only", [False, True])
 @pytest.mark.parametrize(
-    ("client_default", "enterprise_id"),
-    [(None, 1), (1, MISSING)],
-    ids=["stated enterprise", "default enterprise"],
+    ("of_one_enterprise", "enterprise_id"),
+    [(False, 1), (True, MISSING)],
+    ids=["stated enterprise", "enterprise of the client"],
 )
 async def test_rows_come_back_as_sent_unknown_keys_included(
     case: ReadCase,
-    client_default: int | None,
     enterprise_id: int | MISSING,
     *,
+    of_one_enterprise: bool,
     read_only: bool,
 ) -> None:
     sent: list[JsonObject] = []
-    client = make_client(
-        _answering(case.answer, sent), enterprise_id=client_default, read_only=read_only
-    )
+    whole = make_client(_answering(case.answer, sent), read_only=read_only)
+    client = whole_or_of_enterprise_1(whole, of_one_enterprise=of_one_enterprise)
     assert await case.read(client, enterprise_id) == ROWS
     assert [(body["method"], body["params"]) for body in sent] == [
         (case.method, case.params)

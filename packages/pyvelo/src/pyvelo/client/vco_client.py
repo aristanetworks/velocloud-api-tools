@@ -17,10 +17,12 @@ from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import SecretStr
 
 from pyvelo.client.auth import clean_token
+from pyvelo.client.enterprise_client import EnterpriseClient
 from pyvelo.client.exceptions import VcoRateLimitError
 from pyvelo.client.method_classes import READ_METHODS
 from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol, group_types
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
+from pyvelo.core.identity import EnterpriseIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +53,6 @@ class VcoClient(VcoClientProtocol):
         vco_fqdn: str,
         token: str,
         *,
-        enterprise_id: int | None = None,
         verify_ssl: bool | ssl.SSLContext = True,
         timeout: float = 60.0,
         max_retries: int = _DEFAULT_MAX_RETRIES,
@@ -64,7 +65,6 @@ class VcoClient(VcoClientProtocol):
     ) -> None:
         """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
 
-        *enterprise_id* is sent with every request that takes one and leaves it unset.
         *max_concurrent_requests* caps the requests in flight, and
         *max_requests_per_window* the requests sent in each 5-second window; ``None``
         sets no cap. A request answered 429 is sent again up to *max_retries* times,
@@ -74,7 +74,7 @@ class VcoClient(VcoClientProtocol):
         raises ``VcoReadOnlyError`` before it sends a method that can change state.
         """
         for name, group in group_types():
-            setattr(self, name, group(self, enterprise_id=enterprise_id))
+            setattr(self, name, group(self))
         self._vco_fqdn: str = vco_fqdn
         self._token: SecretStr = SecretStr(clean_token(token))
         self._verify_ssl: bool | ssl.SSLContext = verify_ssl
@@ -117,6 +117,18 @@ class VcoClient(VcoClientProtocol):
     def host(self) -> str:
         """The host name of the VCO, as given."""
         return self._vco_fqdn
+
+    def for_enterprise(self, enterprise: int | EnterpriseIdentity) -> EnterpriseClient:
+        """The client of one *enterprise*, sharing this one's connection and limits.
+
+        It sends nothing, so an enterprise that does not exist shows at the first call.
+        """
+        return EnterpriseClient(
+            self,
+            enterprise.enterprise_id
+            if isinstance(enterprise, EnterpriseIdentity)
+            else enterprise,
+        )
 
     # -- Retry / rate-limit infrastructure ----------------------------------
 

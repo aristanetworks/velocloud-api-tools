@@ -11,8 +11,11 @@ from pyvelo.client._event_slices import (
 from pyvelo.client.auth import VcoAuth
 from pyvelo.client.availability import method_availability, parse_vco_version
 from pyvelo.client.credentials import get_vco_credentials
+from pyvelo.client.enterprise_client import EnterpriseClient
 from pyvelo.client.exceptions import (
     ConfigConflictError,
+    NotForOneEnterpriseError,
+    OtherEnterpriseNamedError,
     StreamCursorError,
     VcoApiError,
     VcoClientNotInitializedError,
@@ -48,12 +51,15 @@ from pyvelo.core.errors import (
 __all__ = [
     "Collected",
     "ConfigConflictError",
+    "EnterpriseClient",
     "EnterpriseEvents",
     "EventBatch",
     "EventRecoveryError",
     "Exchange",
     "ExchangeHook",
     "FilterError",
+    "NotForOneEnterpriseError",
+    "OtherEnterpriseNamedError",
     "PageFault",
     "Paged",
     "PendingDiagnostic",

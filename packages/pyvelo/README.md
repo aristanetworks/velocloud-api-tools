@@ -284,16 +284,12 @@ async with VcoClient(host, token) as client:
     customers = EnterpriseResolver(client)
     await customers.load(ResolverContext())
 
-    acme = customers.lookup("Acme")
-    edges = await client.enterprise.get_enterprise_edges(
-        enterprise_id=acme.enterprise_id
-    )
+    acme = client.for_enterprise(customers.lookup("Acme"))
+    edges = await acme.enterprise.get_enterprise_edges()
 
     for customer in customers.identities():
-        edges = await client.enterprise.get_enterprise_edges(
-            enterprise_id=customer.enterprise_id
-        )
-        print(customer.name, len(edges))
+        one = client.for_enterprise(customer)
+        print(customer.name, len(await one.enterprise.get_enterprise_edges()))
 ```
 
 A model field that holds an ID of an identity, which a name can stand for, declares
@@ -319,6 +315,37 @@ raises `LookupError`, which is not a `ResolutionError`; `lookup_by` raises
 `ResolverNotLoadedError` for it. A lookup that needs a load not yet done raises
 `ResolverNotLoadedError`. A `ResolutionError` has `name`, `identity_type` (always the
 identity class) and `candidates` (the names its message lists).
+
+## Many enterprises
+
+An operator's or an MSP's token works on many enterprises.
+`client.for_enterprise(enterprise)` gives a client for one of them. It takes an ID or
+an `EnterpriseIdentity`, sends nothing itself, and shares the connection, the rate
+limit and the retries of the client it comes from. It works as long as that client is
+open.
+
+```python
+async with VcoClient(host, token) as client:
+    acme = client.for_enterprise(7)
+    edges = await acme.enterprise.get_enterprise_edges()
+    series = FrameReader(acme)
+```
+
+Its requests carry its enterprise. These are refused before anything is sent:
+
+- A request that names another enterprise: `OtherEnterpriseNamedError`.
+- An operation that cannot name one enterprise, or whose answer the VCO does not
+  narrow to the one that is named: `NotForOneEnterpriseError`. Examples are the token
+  calls, the list of all enterprises, and gateway status. Call them on the whole
+  client, which is `acme.whole`.
+- `execute_vco_api` and `websocket`, which are on the whole client only.
+
+A few reads about the VCO itself, such as its version, are sent as they are.
+
+pyvelo checks which enterprise a request names, not who owns the objects in it. An
+object ID, or a reference inside a module's data, is sent as you give it.
+
+Naming `enterprise_id` on each call of the whole client works as well.
 
 ## Reading and writing a configuration module
 
@@ -462,7 +489,8 @@ async def follow(host, token, enterprise_ids, shutdown, save_batch):
     async with VcoClient(host, token) as client:
 
         async def consume(enterprise_id):
-            async for batch in client.event.stream_events(enterprise_id):
+            events = client.for_enterprise(enterprise_id).event
+            async for batch in events.stream_events():
                 await save_batch(enterprise_id, batch)
 
         async with anyio.create_task_group() as workers:

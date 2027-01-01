@@ -49,12 +49,8 @@ from pyvelo.manage.tokens.vco.levels import (
     owner_shown,
 )
 
-type Connect = Callable[[SecretStr, int | None], VcoClient]
-"""Makes a read-only client that signs with a token.
-
-The number is the ID of the enterprise that its calls are for; it is None for a token
-of the enterprise itself, and for the calls that find the enterprise.
-"""
+type Connect = Callable[[SecretStr], VcoClient]
+"""Makes a read-only client that signs with a token."""
 type Trial = Callable[[VcoClientProtocol], Awaitable[frozenset[Right]]]
 """Plans the run on a copy of the state, for the rights that its steps need.
 
@@ -80,6 +76,11 @@ class TokenForRun(NamedTuple):
     """The less privileged tokens that were not taken."""
     rights: frozenset[Right] | None
     """The rights that the token has; None when they were not compared."""
+
+
+def client_for(whole: VcoClient, enterprise_id: int | None) -> VcoClientProtocol:
+    """The client of a run, for the enterprise that its calls have to name, if any."""
+    return whole if enterprise_id is None else whole.for_enterprise(enterprise_id)
 
 
 async def token_for_run(
@@ -211,7 +212,7 @@ class _Search:
     async def _enterprise(self, one: ChosenToken) -> int:
         """The ID of the enterprise, which the token has to see."""
         level = one.level
-        async with self.connect(one.token.token, None) as client:
+        async with self.connect(one.token.token) as client:
             sender = TokenSession(client.host, client)
             if isinstance(level, OperatorLevel):
                 rows = await listed_enterprises(sender, "operator")
@@ -234,8 +235,7 @@ class _Search:
         self, one: ChosenToken, enterprise_id: int
     ) -> frozenset[Right] | None:
         """The token's rights, which are enough; None for an operator's."""
-        scope = _scope(one, enterprise_id)
-        async with self.connect(one.token.token, scope) as client:
+        async with self.connect(one.token.token) as client:
             sender = TokenSession(client.host, client)
             if isinstance(one.level, OperatorLevel):
                 if not await can_read(sender, enterprise_id):
@@ -248,7 +248,8 @@ class _Search:
             )
             _check(held, READ_RIGHTS)
             if self.trial is not None and lacking(held, EVERY_RIGHT):
-                _check(held, await self.trial(client))
+                scoped = client_for(client, _scope(one, enterprise_id))
+                _check(held, await self.trial(scoped))
             return held
 
 

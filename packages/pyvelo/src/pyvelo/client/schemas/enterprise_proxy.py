@@ -274,7 +274,10 @@ class EnterpriseProxyOperatorProfileItem(VcoModel):
 class GetEnterpriseProxyProperty(VcoModel):
     enterprise_id: int | MISSING = MISSING
     name: str
-    id_: Annotated[int | MISSING, Alias("id")] = MISSING
+    id_: Annotated[int | MISSING, Alias("id")] = Field(
+        default=MISSING,
+        description="ID of the property's row, not of a partner or enterprise",
+    )
 
 
 class EnterpriseProxyPropertyResult(VcoModel):

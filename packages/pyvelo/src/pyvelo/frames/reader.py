@@ -22,6 +22,7 @@ from anyio import Semaphore, amap, gather
 from pydantic import MISSING
 
 from pyvelo._concurrency import unwrap_task_errors
+from pyvelo.client.endpoints import own_or_named
 from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -304,10 +305,13 @@ class FrameReader:
         """Frames read through *client*, for the enterprise *enterprise_id*.
 
         *enterprise_id* is sent as ``enterpriseId`` on each request that takes one,
-        and left out when it is None.
+        and left out when it is None. A client that ``for_enterprise`` gave brings its
+        own enterprise, and another *enterprise_id* is refused.
         """
         self._client: VcoClientProtocol = client
-        self._enterprise_id: int | None = enterprise_id
+        self._enterprise_id: int | None = own_or_named(
+            client.own_enterprise, enterprise_id
+        )
         self._ids_cache: Lazy[ResolverRegistry] = Lazy(
             lambda: load_ids(self._client, self._enterprise_id)
         )

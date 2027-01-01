@@ -435,6 +435,7 @@ class EnterpriseGroup(Group):
     """
 
     get_enterprise_users = ListCall(
+        enterprise_selectors=frozenset({"id_"}),
         method="enterprise/getEnterpriseUsers",
         request=GetEnterpriseUsers,
         attributes=read("access"),

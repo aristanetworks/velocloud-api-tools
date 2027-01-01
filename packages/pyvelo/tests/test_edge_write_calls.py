@@ -4,9 +4,9 @@ from typing import NamedTuple
 import httpx2
 import pytest
 from pydantic import MISSING, BaseModel
-from pyvelo.client import VcoClient
 from pyvelo.client.exceptions import VcoReadOnlyError
 from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     ConfigurationUpdate,
     UpdateConfiguration,
@@ -19,10 +19,10 @@ from pyvelo.client.schemas.edge import (
 )
 from pyvelo.testing import make_jsonrpc_response
 
-from ._client_support import make_client
+from ._client_support import make_client, whole_or_of_enterprise_1
 from ._type_support import JsonObject, parse_json_object
 
-type Write = Callable[[VcoClient, int | MISSING], Awaitable[BaseModel]]
+type Write = Callable[[VcoClientProtocol, int | MISSING], Awaitable[BaseModel]]
 
 
 class WriteCase(NamedTuple):
@@ -86,15 +86,16 @@ def _capture(sent: list[JsonObject]) -> Callable[[httpx2.Request], httpx2.Respon
 
 @pytest.mark.parametrize("case", WRITES, ids=IDS)
 @pytest.mark.parametrize(
-    ("client_default", "enterprise_id"),
-    [(None, 1), (1, MISSING)],
-    ids=["stated enterprise", "default enterprise"],
+    ("of_one_enterprise", "enterprise_id"),
+    [(False, 1), (True, MISSING)],
+    ids=["stated enterprise", "enterprise of the client"],
 )
 async def test_each_write_sends_its_method_and_params(
-    case: WriteCase, client_default: int | None, enterprise_id: int | MISSING
+    case: WriteCase, enterprise_id: int | MISSING, *, of_one_enterprise: bool
 ) -> None:
     sent: list[JsonObject] = []
-    client = make_client(_capture(sent), enterprise_id=client_default)
+    whole = make_client(_capture(sent))
+    client = whole_or_of_enterprise_1(whole, of_one_enterprise=of_one_enterprise)
     _ = await case.write(client, enterprise_id)
     assert [(body["method"], body["params"]) for body in sent] == [
         (case.method, case.params)

@@ -846,11 +846,11 @@ async def test_a_page_of_the_wrong_size_is_a_gap_that_names_it() -> None:
     assert len(vco.requests) == 1
 
 
-@pytest.mark.parametrize("default", [None, 42])
+@pytest.mark.parametrize("own_enterprise", [None, 7])
 async def test_stream_retries_and_resumes_after_consumer_demand(
     mock_vco_client: MockVcoClientFactory,
     monkeypatch: pytest.MonkeyPatch,
-    default: int | None,
+    own_enterprise: int | None,
 ) -> None:
     vco = PollVco(now=_at(30))
     monkeypatch.setattr("pyvelo.client.groups.event.utc_now", vco.clock)
@@ -864,7 +864,7 @@ async def test_stream_retries_and_resumes_after_consumer_demand(
     rows = vco.add(_row(_at(1)), _row(_at(20)), _row(_at(22), event=EventType.EDGE_UP))
     vco.failing["greaterThan"] = 1
     client = await mock_vco_client(vco.handler, read_only=True)
-    client.event.enterprise_id = default
+    client.event.enterprise_id = own_enterprise
     stream = client.event.stream_events(7, event_types="EDGE_DOWN", start=_T0)
     first = await anext(stream)
     assert [e.logical_id for e in first.events] == [rows[0].logical_id]

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any, Final, Literal
+from uuid import UUID
 
 from pyvelo.core.errors import VcoError
 from pyvelo.core.json import Json, dig, is_dict, is_list
@@ -50,6 +52,36 @@ class VcoHiddenSecretError(VcoError):
         super().__init__(
             f"{method} was not sent: {place} holds asterisks in place of a secret; "
             "pass the secret's get_secret_value()"
+        )
+
+
+class NotForOneEnterpriseError(VcoError):
+    """Raised by the client of one enterprise for what is not for one enterprise."""
+
+    def __init__(self, operation: str) -> None:
+        """The error for the refused *operation*."""
+        self.operation: str = operation
+        super().__init__(
+            f"{operation} is not for one enterprise: call it on the client itself, "
+            "not on the one that for_enterprise gave"
+        )
+
+
+type NamedEnterprise = int | UUID | Sequence[int]
+"""What a request names an enterprise by: its ID, its logical ID or a list of IDs."""
+
+
+class OtherEnterpriseNamedError(VcoError):
+    """Raised by the client of one enterprise for a request that names another."""
+
+    def __init__(self, own: int, named: NamedEnterprise) -> None:
+        """The error of the client of *own* for a request that names *named*."""
+        self.own: int = own
+        self.named: NamedEnterprise = named
+        super().__init__(
+            f"this client is for enterprise {own} only, and the request names {named}: "
+            "leave the enterprise out, or make a client for the other one with "
+            "for_enterprise"
         )
 
 

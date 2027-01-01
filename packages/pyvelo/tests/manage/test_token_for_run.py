@@ -115,13 +115,8 @@ class Saved:
         except LostAnswerError as lost:
             raise httpx2.ReadError("lost", request=request) from lost
 
-    def connect(self, token: SecretStr, enterprise_id: int | None) -> VcoClient:
-        return client_of(
-            self._answer,
-            token.get_secret_value(),
-            enterprise_id=enterprise_id,
-            read_only=True,
-        )
+    def connect(self, token: SecretStr) -> VcoClient:
+        return client_of(self._answer, token.get_secret_value(), read_only=True)
 
     async def choose(
         self, name: str = ENTERPRISE, trial: Trial | None = None
@@ -251,6 +246,22 @@ async def test_the_least_privileged_token_that_can_do_the_plan_is_chosen(
         "operator": None,
     }
     assert choice.rights == held[choice.chosen.level.word]
+
+
+@pytest.mark.parametrize(("level", "expected"), [("msp", ID), ("enterprise", None)])
+async def test_the_trial_gets_the_client_of_the_enterprise(
+    level: LevelName, expected: int | None
+) -> None:
+    saved = Saved()
+    _, _ = saved.add(level, lacks={UPDATE_EDGE}), saved.add("operator")
+    seen: list[int | None] = []
+
+    async def trial(client: VcoClientProtocol) -> frozenset[Right]:
+        seen.append(client.own_enterprise)
+        return frozenset()
+
+    assert (await saved.choose(trial=trial)).enterprise_id == expected
+    assert seen == [expected]
 
 
 async def test_a_token_that_only_reads_does_for_a_command_that_only_reads() -> None:

@@ -27,9 +27,13 @@ class MigrationGroup(Group):
     """List migration actions with their types, status and timing."""
 
     get_migration_gateways = ListCall(
+        ignores_enterprise=True,
         method="migration/getMigrationGateways",
         request=GetMigrationGateways,
         attributes=read("inventory"),
         item=MigrationGatewayResult,
     )
-    """List gateways involved in migrating a non-SD-WAN destination."""
+    """List gateways involved in migrating a non-SD-WAN destination.
+
+    An enterprise's client refuses it.
+    """

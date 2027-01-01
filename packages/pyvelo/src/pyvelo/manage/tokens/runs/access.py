@@ -3,8 +3,8 @@
 import asyncio
 import os
 import shlex
-from collections.abc import Coroutine, Generator
-from contextlib import ExitStack, contextmanager
+from collections.abc import AsyncGenerator, Coroutine, Generator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from typing import Final, NamedTuple
 
@@ -17,6 +17,7 @@ from pyvelo.client.exceptions import (
     VcoOperationError,
     is_access_refusal,
 )
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.exit_codes import FAILED
 from pyvelo.manage.model import Target
 from pyvelo.manage.rights import Right
@@ -35,6 +36,7 @@ from pyvelo.manage.tokens.opening import KnownHost, looked_up
 from pyvelo.manage.tokens.runs.choice import (
     Trial,
     candidates_for_run,
+    client_for,
     token_for_run,
     token_lines,
 )
@@ -81,15 +83,13 @@ class Access(NamedTuple):
     rights: frozenset[Right] | None
     """The rights that the token has; None when they were not compared."""
 
-    def client(self, *, read_only: bool) -> VcoClient:
-        """A client that signs with the token."""
-        return _client(
-            self.host,
-            self.token,
-            self.certificate,
-            self.enterprise_id,
-            read_only=read_only,
-        )
+    @asynccontextmanager
+    async def client(self, *, read_only: bool) -> AsyncGenerator[VcoClientProtocol]:
+        """The client of the run's enterprise, which signs with the token."""
+        async with _client(
+            self.host, self.token, self.certificate, read_only=read_only
+        ) as whole:
+            yield client_for(whole, self.enterprise_id)
 
 
 @contextmanager
@@ -121,14 +121,12 @@ def _client(
     host: str,
     token: SecretStr,
     certificate: str | None,
-    enterprise_id: int | None,
     *,
     read_only: bool,
 ) -> VcoClient:
     return VcoClient(
         host,
         token.get_secret_value(),
-        enterprise_id=enterprise_id,
         verify_ssl=checking(certificate),
         read_only=read_only,
     )
@@ -241,8 +239,8 @@ def _chosen_of(known: KnownHost, enterprise: str, trial: Trial | None) -> _Chose
         host, saved=kept.certificate, given=None, again=_renewal(known, now)
     )
 
-    def connect(token: SecretStr, enterprise_id: int | None) -> VcoClient:
-        return _client(host, token, certificate, enterprise_id, read_only=True)
+    def connect(token: SecretStr) -> VcoClient:
+        return _client(host, token, certificate, read_only=True)
 
     choice = asyncio.run(token_for_run(kept, enterprise, connect, trial=trial, now=now))
     chosen = choice.chosen

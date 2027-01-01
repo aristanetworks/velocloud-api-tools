@@ -1026,7 +1026,9 @@ class EnterpriseRateLimitsResult(VcoModel):
 class GetEnterpriseProperty(VcoModel):
     enterprise_id: int | MISSING = MISSING
     name: str
-    id_: Annotated[int | None, Alias("id")] = None
+    id_: Annotated[int | None, Alias("id")] = Field(
+        default=None, description="ID of the property's row, not of an enterprise"
+    )
 
 
 class EnterprisePropertyResult(VcoModel):

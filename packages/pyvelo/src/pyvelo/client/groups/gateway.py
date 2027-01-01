@@ -17,9 +17,13 @@ class GatewayGroup(Group):
     """The gateway operations."""
 
     get_gateway_edge_assignments = ListCall(
+        ignores_enterprise=True,
         method="gateway/getGatewayEdgeAssignments",
         request=GetGatewayEdgeAssignments,
         attributes=read("inventory"),
         item=GetGatewayEdgeAssignmentsResultItem,
     )
-    """List Edges assigned to a gateway with their identities and owning enterprises."""
+    """List Edges assigned to a gateway with their identities and owning enterprises.
+
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
+    """

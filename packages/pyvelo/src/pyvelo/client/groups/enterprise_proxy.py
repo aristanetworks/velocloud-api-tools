@@ -125,12 +125,16 @@ class EnterpriseProxyGroup(Group):
     """
 
     get_enterprise_proxy_property = Call(
+        ignores_enterprise=True,
         method="enterpriseProxy/getEnterpriseProxyProperty",
         request=GetEnterpriseProxyProperty,
         attributes=read("configuration"),
         result=EnterpriseProxyPropertyResult,
     )
-    """Read a partner property's value, data type and metadata."""
+    """Read a partner property's value, data type and metadata.
+
+    The VCO ignores the request's enterprise, so an enterprise's client refuses it.
+    """
 
     get_enterprise_proxy_api_tokens = ListCall(
         method="enterpriseProxy/getApiTokens",

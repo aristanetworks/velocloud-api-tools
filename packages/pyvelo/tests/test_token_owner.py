@@ -15,11 +15,11 @@ from pyvelo.client.schemas.api_token import (
     OperatorOwner,
     TokenOwner,
 )
-from pyvelo.client.token_owner import token_owner
+from pyvelo.client.token_owner import token_details, token_owner
 from pyvelo.core.errors import VcoError
 from pyvelo.testing import make_jsonrpc_response
 
-from ._client_support import make_client
+from ._client_support import make_client, whole_or_of_enterprise_1
 from ._type_support import JsonObject, JsonValue, parse_json_object
 
 TOKEN_UUID: Final = "00000000-0000-0000-0000-00000000aaaa"
@@ -152,22 +152,22 @@ def _owner(
     ],
 )
 @pytest.mark.parametrize(
-    ("default_enterprise", "read_only"), [(None, False), (5, False), (5, True)]
+    ("of_one_enterprise", "read_only"),
+    [(False, False), (True, False), (True, True)],
 )
-async def test_the_owner_is_read_by_scope_never_with_the_default_enterprise(  # noqa: PLR0913 (one argument per case value)
+async def test_the_owner_is_read_by_scope_never_with_the_clients_enterprise(  # noqa: PLR0913 (one argument per case value)
     scope: str,
     row: JsonObject,
     read: str,
     expected: TokenOwner,
-    default_enterprise: int | None,
     *,
+    of_one_enterprise: bool,
     read_only: bool,
 ) -> None:
     fake = _ScriptedVco(_answers({scope: [{**row, "tokenUuid": OTHER_UUID}, row]}))
     fake.answers[read] = _user(expected.user_id)
-    client = make_client(
-        fake, token=TOKEN, enterprise_id=default_enterprise, read_only=read_only
-    )
+    whole = make_client(fake, token=TOKEN, read_only=read_only)
+    client = whole_or_of_enterprise_1(whole, of_one_enterprise=of_one_enterprise)
     assert await token_owner(client) == expected
     expected_scopes = SCOPES[: SCOPES.index(scope) + 1]
     assert fake.calls == [
@@ -249,6 +249,28 @@ async def test_each_client_has_its_own_lookup() -> None:
     _ = await token_owner(make_client(fake, token=TOKEN))
     _ = await token_owner(make_client(fake, token=TOKEN))
     assert len(fake.calls) == 8
+
+
+async def test_two_customers_ask_for_the_token_s_owner_once() -> None:
+    fake = _ScriptedVco(_enterprise_answers())
+    row: JsonObject = {
+        **ENTERPRISE_ROW,
+        "id": 5,
+        "created": "2026-01-01T00:00:00.000Z",
+        "expiration": "2027-01-01T00:00:00.000Z",
+    }
+    fake.answers["enterprise/getApiTokens"] = [row]
+    client = make_client(fake, token=TOKEN)
+    acme, other = client.for_enterprise(7), client.for_enterprise(8)
+    owner = await token_owner(acme)
+    assert await token_owner(other) == owner
+    assert await token_owner(client) == owner
+    assert (await token_details(other)).owner == owner
+    assert fake.methods == [
+        *(f"{scope}/getApiTokens" for scope in SCOPES),
+        "enterpriseUser/getEnterpriseUser",
+    ]
+    assert not any("enterpriseId" in params for _, params in fake.calls)
 
 
 async def test_a_failed_lookup_is_not_cached() -> None:
