@@ -36,6 +36,8 @@ from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE, load
 from state_helpers import assigned, stored
 from wire_approx import comparable
 
+UNCONFIRMED_ANSWER: Final[Json] = {"rows": 1, "error": "busy"}
+
 READ: Final = "enterprise/getEnterprise"
 
 
@@ -238,6 +240,10 @@ def settings_of(fake: FakeVco) -> dict[str, Json]:
     return settings
 
 
+def _chosen(cases: dict[str, int], only: str | None) -> dict[str, int]:
+    return cases if only is None else {s: n for s, n in cases.items() if s == only}
+
+
 async def finished_after_each_stop(
     start: tuple[FakeVco, Path], files: Path, *, only: str | None = None
 ) -> None:
@@ -255,19 +261,33 @@ async def finished_after_each_stop(
     assert report.executed is not None
     steps, sent = report.executed.done, writes(fake, since)
     wanted = settings_of(fake)
-    limits = {f"stopped after step {n}": n for n in range(1, steps)}
-    lost = {f"answer lost to write {n}": n for n in range(1, len(sent) + 1)}
-    if only is not None:
-        limits = {stop: n for stop, n in limits.items() if stop == only}
-        lost = {stop: n for stop, n in lost.items() if stop == only}
-        if not limits and not lost:
-            raise LookupError(only)
+    wanted_building = stored(root).building
+    writes_n = range(1, len(sent) + 1)
+    limits = _chosen({f"stopped after step {n}": n for n in range(1, steps)}, only)
+    lost = _chosen({f"answer lost to write {n}": n for n in writes_n}, only)
+    unconfirmed = _chosen({f"write {n} not confirmed": n for n in writes_n}, only)
+    if only is not None and not (limits or lost or unconfirmed):
+        raise LookupError(only)
 
     async def finish(fake: FakeVco, root: Path, stop: str) -> None:
         report = await run(fake, docs, root)
         assert report.ok, f"{stop}: {render_report(report)}"
         assert await converged(fake, docs, root), stop
         assert settings_of(fake) == wanted, stop
+        assert stored(root).building == wanted_building, stop
+
+    async def unconfirmed_write(number: int, stop: str, *, gone: bool) -> None:
+        method = sent[number - 1]
+        fake, root = fresh(f"unconfirmed-{number}-{'gone' if gone else 'kept'}")
+        occurrence = sent[:number].count(method)
+        if gone:
+            fake.leave_unchanged(method, nth=occurrence)
+        fake.answer_next(method, UNCONFIRMED_ANSWER, nth=occurrence)
+        report = await run(fake, docs, root)
+        assert report.executed is not None
+        if gone:
+            assert report.executed.stop is not None, stop
+        await finish(fake, root, stop)
 
     for stop, limit in limits.items():
         fake, root = fresh(f"limit-{limit}")
@@ -283,6 +303,9 @@ async def finished_after_each_stop(
         assert report.executed is not None
         assert report.executed.stop is not None
         await finish(fake, root, stop)
+    for stop, number in unconfirmed.items():
+        await unconfirmed_write(number, stop, gone=False)
+        await unconfirmed_write(number, stop, gone=True)
 
 
 class _Prepared(NamedTuple):
@@ -374,7 +397,7 @@ async def group_row(fake: FakeVco, name: str) -> tuple[int, list[dict[str, Json]
 
 async def rename_group(fake: FakeVco, new: str) -> None:
     number, data = await group_row(fake, GROUP.name)
-    _ = await fake.client().enterprise.update_object_group.send(
+    await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=new, data=data, enterprise_id=1)
     )
 
@@ -382,7 +405,7 @@ async def rename_group(fake: FakeVco, new: str) -> None:
 async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
     number, data = await group_row(fake, GROUP.name)
     edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
-    _ = await fake.client().enterprise.update_object_group.send(
+    await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=name, data=edited, enterprise_id=1)
     )
 

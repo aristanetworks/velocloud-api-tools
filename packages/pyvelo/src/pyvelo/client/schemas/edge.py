@@ -647,10 +647,6 @@ class SetEdgeEnterpriseConfiguration(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
-class EdgeConfigurationSet(VcoModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
-
-
 class EdgeSdwanPeersResult(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 

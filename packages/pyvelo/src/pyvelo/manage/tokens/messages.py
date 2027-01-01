@@ -12,6 +12,7 @@ from pyvelo.core.errors import VcoError
 from pyvelo.core.json import map_scalars
 from pyvelo.manage.command_line import PROGRAM
 from pyvelo.manage.exit_codes import REFUSED
+from pyvelo.manage.printable import printable
 from pyvelo.manage.tokens.vco.calls import UnreadableAnswerError
 
 
@@ -64,14 +65,6 @@ def told(error: Exception) -> str:
             return str(shown)
         case _:
             return printable(str(error))
-
-
-def printable(name: str) -> str:
-    """*name* with its line breaks, escape sequences and the like escaped."""
-    return "".join(
-        one if one.isprintable() else one.encode("unicode_escape").decode()
-        for one in name
-    )
 
 
 class Unwritten(NamedTuple):

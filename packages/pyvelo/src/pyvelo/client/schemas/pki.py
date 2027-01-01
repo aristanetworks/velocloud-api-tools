@@ -77,7 +77,6 @@ class RenewEdgeCertificate(VcoModel):
 class RenewEdgeCertificateResult(VcoModel):
     id_: Annotated[int | None | MISSING, Alias("id")] = MISSING
     rows: int | None | MISSING = MISSING
-    error: str | None | MISSING = MISSING
 
 
 class GetGatewayCsr(VcoModel):

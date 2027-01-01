@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import final
 
 from pyvelo.client.attributes import OperationAttributes, read
-from pyvelo.client.endpoints import Call, Group, ListCall
+from pyvelo.client.endpoints import Call, Group, ListCall, WriteCall
 from pyvelo.client.schemas.api_token import (
     ApiTokenId,
     ApiTokenRow,
@@ -50,7 +50,6 @@ from pyvelo.client.schemas.enterprise_proxy import (
     GetEnterpriseProxyUser,
     GetEnterpriseProxyUsers,
 )
-from pyvelo.core import RowsModifiedConfirmation
 
 
 @final
@@ -162,11 +161,10 @@ class EnterpriseProxyGroup(Group):
     )
     """Fetch the value of a newly created API token. The VCO gives it only once."""
 
-    revoke_enterprise_proxy_api_token = Call(
+    revoke_enterprise_proxy_api_token = WriteCall(
         method="enterpriseProxy/revokeApiToken",
         request=ApiTokenId,
         attributes=OperationAttributes(kind="access", effect="delete"),
-        result=RowsModifiedConfirmation,
     )
     """Revoke an API token by ID. It stops working at once."""
 

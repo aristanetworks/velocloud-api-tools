@@ -168,7 +168,7 @@ async def test_the_fake_refuses_rows_the_vco_refuses(
         _ = await insert(client, data)
     number = await insert(client, [port(TCP, 80)])
     with pytest.raises(VcoOperationError, match=message):
-        _ = await client.enterprise.update_object_group.send(
+        await client.enterprise.update_object_group.send(
             UpdateObjectGroup(id_=number, data=data)
         )
 

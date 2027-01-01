@@ -10,7 +10,16 @@ from pydantic import (
 )
 
 from pyvelo.client.attributes import OperationAttributes, helper, read
-from pyvelo.client.endpoints import Call, Group, ListCall, RootCall
+from pyvelo.client.endpoints import (
+    Call,
+    Group,
+    ListCall,
+    RootCall,
+    RowsModified,
+    WriteCall,
+    confirm_rows,
+    reading_answer,
+)
 from pyvelo.client.exceptions import (
     ConfigConflictError,
     VcoHttpError,
@@ -39,7 +48,6 @@ from pyvelo.client.schemas.profiles import (
     CreateProfile,
     CreateProfileResult,
 )
-from pyvelo.core import RowsModifiedConfirmation
 
 if TYPE_CHECKING:
     from pyvelo.core.errors import VcoError
@@ -47,6 +55,7 @@ if TYPE_CHECKING:
 
 _MODULES: Final = "configuration/getConfigurationModules"
 _UPDATE: Final = "configuration/updateConfigurationModule"
+_UPDATE_NAME: Final = "update configuration module"
 
 
 def _without_data(request: GetConfigurationModules) -> GetConfigurationModules:
@@ -76,9 +85,7 @@ def _stale_version(
     )
 
 
-def _written(
-    request: UpdateConfigurationModule, answer: RowsModifiedConfirmation
-) -> None:
+def _written(request: UpdateConfigurationModule, answer: RowsModified) -> None:
     version = request.version
     if version is not MISSING and is_version_conflict(
         error=answer.error, rows=answer.rows
@@ -89,13 +96,11 @@ def _written(
             "no rows were modified",
             skipped=True,
         )
-    if answer.error:
-        raise VcoOperationError("update configuration module", answer.error)
-    if answer.rows is None:
-        raise VcoOperationError(
-            "update configuration module",
-            "the result is neither a module row nor a row count",
-        )
+    confirm_rows(
+        _UPDATE_NAME,
+        answer,
+        uncounted="the result is neither a module row nor a row count",
+    )
 
 
 @final
@@ -133,23 +138,20 @@ class ConfigurationGroup(Group):
     ``noData``, so that no row's data or refs is read or parsed; a request with
     ``no_data=False`` raises ``ValueError``."""
 
-    delete_configuration_module = Call(
+    delete_configuration_module = WriteCall(
         attributes=OperationAttributes(kind="configuration", effect="delete"),
         method="configuration/deleteConfigurationModule",
         request=DeleteConfigurationModule,
-        result=RowsModifiedConfirmation,
     )
     """Delete one module of a configuration, by the module's ID.
 
-    The result holds the answer's ``error`` and ``rows``, each None when
-    the answer has none; where the VCO gives a row count, 0 means nothing
-    was deleted."""
+    Raises VcoNothingChangedError when there is no such module."""
 
     _update_configuration_module_rows = Call(
         attributes=OperationAttributes(kind="configuration", effect="update"),
         method=_UPDATE,
         request=UpdateConfigurationModule,
-        result=RowsModifiedConfirmation,
+        result=RowsModified,
         refuse=_stale_version,
     )
     """Update a module, answered with the count of rows written."""
@@ -172,20 +174,22 @@ class ConfigurationGroup(Group):
         """Update module data and optional refs.
 
         A failed version precondition or zero changed rows raises
-        ConfigConflictError. Omitting the version skips this check.
+        ConfigConflictError. Omitting the version skips this check; zero rows
+        then raises VcoNothingChangedError. Any other answer that does not
+        confirm the write raises VcoUnconfirmedError.
         With return_data, return the module row as stored. A row count alone
         yields None. Some VCOs return an unchanged row for stale writes, so
         compare it with what was sent.
         """
-        if request.return_data is not True:
-            _written(
-                request, await self._update_configuration_module_rows.send(request)
-            )
-            return None
-        answer = await self._update_configuration_module_row.send(request)
-        if _is_module_row(answer):
-            return answer
-        _written(request, RowsModifiedConfirmation.model_validate(answer))
+        with reading_answer(_UPDATE_NAME, _UPDATE):
+            if request.return_data is not True:
+                counted = await self._update_configuration_module_rows.send(request)
+            else:
+                answer = await self._update_configuration_module_row.send(request)
+                if _is_module_row(answer):
+                    return answer
+                counted = RowsModified.model_validate(answer)
+        _written(request, counted)
         return None
 
     _insert_configuration_module = RootCall(
@@ -207,10 +211,9 @@ class ConfigurationGroup(Group):
         answer = await self._insert_configuration_module.send(request)
         if request.return_data is True and _is_module_row(answer):
             return answer
-        result = InsertConfigurationModuleResult.model_validate(answer)
-        if isinstance(result.error, str):
-            raise VcoOperationError("insert configuration module", result.error)
-        return result
+        if error := RowsModified.model_validate(answer).error:
+            raise VcoOperationError("insert configuration module", error)
+        return InsertConfigurationModuleResult.model_validate(answer)
 
     create_enterprise_profile = Call(
         method="configuration/cloneEnterpriseTemplate",
@@ -220,18 +223,16 @@ class ConfigurationGroup(Group):
     )
     """Create a new enterprise configuration profile."""
 
-    delete_enterprise_profile = Call(
+    delete_enterprise_profile = WriteCall(
         method="configuration/deleteConfiguration",
         request=DeleteConfiguration,
-        result=RowsModifiedConfirmation,
         attributes=OperationAttributes(kind="configuration", effect="delete"),
     )
     """Delete a configuration/profile from the enterprise."""
 
-    update_configuration = Call(
+    update_configuration = WriteCall(
         method="configuration/updateConfiguration",
         request=UpdateConfiguration,
-        result=RowsModifiedConfirmation,
         attributes=OperationAttributes(kind="configuration", effect="update"),
     )
     """Change a configuration's own attributes, such as a profile's name."""

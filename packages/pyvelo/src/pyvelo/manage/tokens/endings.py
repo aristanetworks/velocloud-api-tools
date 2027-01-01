@@ -8,12 +8,12 @@ from typing import Final, NamedTuple
 
 from pyvelo.manage.ending_signals import ending_like_ctrl_c
 from pyvelo.manage.exit_codes import FAILED, NOT_DONE, STOPPED
+from pyvelo.manage.printable import printable
 from pyvelo.manage.tokens.messages import (
     VCO_FAILURES,
     CommandEndedError,
     conclude,
     note,
-    printable,
     refusal,
     told,
 )

@@ -17,6 +17,7 @@ from pyvelo.client.exceptions import (
     is_dead_token,
 )
 from pyvelo.manage.exit_codes import FAILED, NOT_DONE, REFUSED
+from pyvelo.manage.printable import printable
 from pyvelo.manage.tokens.certificate import accepted_certificate, checking
 from pyvelo.manage.tokens.endings import (
     Progress,
@@ -29,7 +30,6 @@ from pyvelo.manage.tokens.messages import (
     CommandEndedError,
     conclude,
     note,
-    printable,
     refusal,
     to_copy,
     told,

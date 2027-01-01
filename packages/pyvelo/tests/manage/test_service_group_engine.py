@@ -105,7 +105,7 @@ async def edit_web(fake: FakeVco, data: list[dict[str, Json]]) -> None:
             GetObjectGroups(enterprise_id=1, type_=ObjectGroupType.PORT_GROUP)
         )
     ]
-    _ = await fake.client().enterprise.update_object_group.send(
+    await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=name, data=data, enterprise_id=1)
     )
 

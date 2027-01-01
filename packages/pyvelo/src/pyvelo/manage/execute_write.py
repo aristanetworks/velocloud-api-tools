@@ -56,6 +56,8 @@ class ModuleWrite:
     refs: dict[str, Json] | None
     """The refs to send; None leaves them out, and the VCO keeps its own."""
     changes: bool
+    changes_data: bool
+    """Whether the data to send differs from the data the write was built from."""
     value: Profile | Edge | None
     """The user value written; None for a creation write."""
     sending: Sending
@@ -182,7 +184,7 @@ def _removal(step: Write, fetched: Snapshot) -> ModuleWrite:
     read = _wire(fetched, step.resource)
     if not isinstance(read, ProfileWire):
         raise PutError(f"{step.resource.label} has no rules to remove")
-    module_id, _, before = module_payload(read, module)
+    module_id, before_data, before = module_payload(read, module)
     _, data, refs = module_payload(without_rules(read, module, step.removes), module)
     return ModuleWrite(
         module_id,
@@ -190,10 +192,19 @@ def _removal(step: Write, fetched: Snapshot) -> ModuleWrite:
         data,
         refs_to_send(module, data, before, refs),
         changes=True,
+        changes_data=not same_json(data, before_data),
         value=None,
         sending=Sending(frozenset(), {}),
         preserved=frozenset(),
     )
+
+
+def creation_kept(
+    built: ModuleWrite, after: Snapshot, key: ResourceKey, source: Module
+) -> bool:
+    """Whether a write with no user value stored the data it sent."""
+    stored = as_object(stored_module(after, key, source)).get("data")
+    return same_json(stored, built.data)
 
 
 def removal_kept(step: Write, sent: ModuleWrite, after: Snapshot) -> bool:
@@ -241,6 +252,7 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
         data,
         refs_to_send(source, data, before_refs, refs),
         not same,
+        not same_json(data, before_data),
         value,
         sending,
         preserved,

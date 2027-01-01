@@ -187,6 +187,34 @@ class VcoOperationError(VcoError):
         super().__init__(detail)
 
 
+NOT_CONFIRMED: Final = "the VCO did not confirm it"
+"""Why a write failed whose answer does not say whether it was done."""
+
+
+class VcoUnconfirmedError(VcoOperationError):
+    """Raised when the VCO answered a write but did not confirm that it was done."""
+
+    is_vco_text: bool
+    """Whether ``error`` is the VCO's own text, not pyvelo's words for its answer."""
+
+    def __init__(
+        self, operation: str, error: str, *, is_vco_text: bool = False
+    ) -> None:
+        """The unconfirmed *operation*, with what is wrong with its answer."""
+        super().__init__(operation, error)
+        self.is_vco_text = is_vco_text
+
+
+class VcoNothingChangedError(VcoUnconfirmedError):
+    """Raised when the VCO answered a write with zero changed rows.
+
+    For most kinds of object the VCO refuses a write to a missing one with a JSON-RPC
+    error, a plain ``VcoOperationError``. So this covers deleting an object group or a
+    configuration module, updating a diagnostic bundle, and
+    ``update_configuration_module`` with no version when the VCO changed no row.
+    """
+
+
 def _format_validation_data(data: dict[str, Json]) -> str:
     """The errors and warnings in *data* a line each, after all of it if one is odd."""
     errors, warnings = _listed(data, "error"), _listed(data, "warning")

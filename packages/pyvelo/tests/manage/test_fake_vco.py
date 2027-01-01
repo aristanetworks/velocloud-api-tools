@@ -94,7 +94,7 @@ async def test_lose_next_and_fail_next_hit_the_nth_request() -> None:
 
 async def test_moving_an_edge_puts_its_stack_on_the_new_profile() -> None:
     fake = FakeVco("17-spoke-edges")
-    _ = await fake.client().edge.set_edge_enterprise_configuration.send(
+    await fake.client().edge.set_edge_enterprise_configuration.send(
         SetEdgeEnterpriseConfiguration(edge_id=7591, configuration_id=11869)
     )
     assert fake.calls[-1][0] == "edge/setEdgeEnterpriseConfiguration"

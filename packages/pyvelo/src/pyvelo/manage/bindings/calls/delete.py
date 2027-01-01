@@ -50,12 +50,12 @@ async def send_delete(
                 DeleteEdgeRequest(id_=number, enterprise_id=enterprise)
             )
         case DeleteProfile():
-            _ = await client.configuration.delete_enterprise_profile.send(
+            await client.configuration.delete_enterprise_profile.send(
                 DeleteConfiguration(id_=number, enterprise_id=enterprise)
             )
         case DeleteAddressGroup() | DeleteServiceGroup():
             try:
-                _ = await client.enterprise.delete_object_group.send(
+                await client.enterprise.delete_object_group.send(
                     DeleteObjectGroup(id_=number, enterprise_id=enterprise)
                 )
             except VcoOperationError as error:

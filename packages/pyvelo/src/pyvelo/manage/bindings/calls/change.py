@@ -79,7 +79,7 @@ async def send_change(  # noqa: PLR0913 (the call's inputs and the later group u
     """Make *op*'s call; a group update also sends *also*, the run's later ones."""
     match op:
         case SetDeviceSecretsOff():
-            _ = await client.edge.set_secure_device_secrets_option.send(
+            await client.edge.set_secure_device_secrets_option.send(
                 SetSecureDeviceSecretsOption(
                     edge_id=id_of(snapshot, op.resource),
                     value=False,
@@ -87,7 +87,7 @@ async def send_change(  # noqa: PLR0913 (the call's inputs and the later group u
                 )
             )
         case AssignProfile():
-            _ = await client.edge.set_edge_enterprise_configuration.send(
+            await client.edge.set_edge_enterprise_configuration.send(
                 SetEdgeEnterpriseConfiguration(
                     edge_id=id_of(snapshot, op.resource),
                     configuration_id=id_of(snapshot, op.profile),
@@ -101,7 +101,7 @@ async def send_change(  # noqa: PLR0913 (the call's inputs and the later group u
             | UpdateServiceGroupIcmpTypes()
         ):
             row = group_row(snapshot, op.resource)
-            _ = await client.enterprise.update_object_group.send(
+            await client.enterprise.update_object_group.send(
                 UpdateObjectGroup(
                     id_=vco_id(row),
                     enterprise_id=enterprise,

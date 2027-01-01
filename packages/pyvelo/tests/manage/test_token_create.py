@@ -526,7 +526,7 @@ def test_replace_that_cannot_revoke_names_the_old_token(
     commands: Commands, instead: bytes, why: str
 ) -> None:
     old = commands.save_old("operator")
-    commands.rewritten[REVOKE] = (b'"rows":1', instead)
+    commands.rewritten[REVOKE] = (b'{"rows":1}', instead)
     ran = commands.create("--replace")
     assert ran.status == 5
     saved, left = ran.out.splitlines()
@@ -539,6 +539,21 @@ def test_replace_that_cannot_revoke_names_the_old_token(
     entry = commands.entry("operator")
     assert entry is not None
     assert entry.token.get_secret_value() == commands.new.value
+
+
+@pytest.mark.parametrize(("instead", "why"), NOT_REVOKED)
+def test_a_new_token_whose_revoke_is_not_confirmed_is_not_told_as_revoked(
+    commands: Commands, instead: bytes, why: str
+) -> None:
+    commands.vco.failing(FETCH, "refused")
+    commands.rewritten[REVOKE] = (b'{"rows":1}', instead)
+    ran = commands.create("--name", "mine")
+    assert ran.status == 5
+    assert ran.out.splitlines()[-1] == (
+        'the new token "mine" may be in the VCO, and is not saved: revoke it in the'
+        f" VCO's web interface; the command could not: {why}"
+    )
+    assert "was revoked" not in ran.out + ran.err
 
 
 @DEAD

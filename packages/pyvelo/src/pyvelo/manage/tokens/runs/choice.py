@@ -19,14 +19,9 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.role import GetSessionPrivileges
 from pyvelo.manage.exit_codes import FAILED
 from pyvelo.manage.needed_rights import EVERY_RIGHT, READ_RIGHTS
+from pyvelo.manage.printable import printable
 from pyvelo.manage.rights import Right, held_rights, lacking
-from pyvelo.manage.tokens.messages import (
-    VCO_FAILURES,
-    CommandEndedError,
-    printable,
-    refusal,
-    told,
-)
+from pyvelo.manage.tokens.messages import VCO_FAILURES, CommandEndedError, refusal, told
 from pyvelo.manage.tokens.runs.enterprises import (
     can_read,
     enterprise_named,

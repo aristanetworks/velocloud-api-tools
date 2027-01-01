@@ -15,6 +15,7 @@ from pyvelo.client.endpoints import (
     Group,
     ListCall,
     PagedRead,
+    WriteCall,
 )
 from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
 from pyvelo.client.exceptions import (
@@ -112,7 +113,7 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.event import EnterpriseAlertItem, GetEnterpriseAlertsList
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
+from pyvelo.core import InsertionConfirmation
 from pyvelo.core.identity import EnterpriseIdentity
 
 if TYPE_CHECKING:
@@ -311,11 +312,10 @@ class EnterpriseGroup(Group):
 
     The service may be DNS, authentication, syslog, netflow, cloud security, etc."""
 
-    delete_enterprise_service = Call(
+    delete_enterprise_service = WriteCall(
         method="enterprise/deleteEnterpriseService",
         request=DeleteEnterpriseService,
         attributes=OperationAttributes(kind="configuration", effect="delete"),
-        result=RowsModifiedConfirmation,
     )
     """Delete an enterprise service by ID or logical ID."""
 
@@ -371,19 +371,17 @@ class EnterpriseGroup(Group):
 
     An object group is an address group or a port group."""
 
-    update_object_group = Call(
+    update_object_group = WriteCall(
         method="enterprise/updateObjectGroup",
         request=UpdateObjectGroup,
         attributes=OperationAttributes(kind="configuration", effect="update"),
-        result=RowsModifiedConfirmation,
     )
     """Update an existing object group's name, description, or data entries."""
 
-    delete_object_group = Call(
+    delete_object_group = WriteCall(
         method="enterprise/deleteObjectGroup",
         request=DeleteObjectGroup,
         attributes=OperationAttributes(kind="configuration", effect="delete"),
-        result=RowsModifiedConfirmation,
     )
     """Delete an object group.
 
@@ -407,11 +405,10 @@ class EnterpriseGroup(Group):
     )
     """Create a new network segment (VRF) in the enterprise."""
 
-    delete_enterprise_network_segment = Call(
+    delete_enterprise_network_segment = WriteCall(
         method="enterprise/deleteEnterpriseNetworkSegment",
         request=DeleteEnterpriseNetworkSegment,
         attributes=OperationAttributes(kind="configuration", effect="delete"),
-        result=RowsModifiedConfirmation,
     )
     """Delete a network segment from the enterprise."""
 
@@ -601,11 +598,10 @@ class EnterpriseGroup(Group):
     )
     """Fetch the value of a newly created API token. The VCO gives it only once."""
 
-    revoke_enterprise_api_token = Call(
+    revoke_enterprise_api_token = WriteCall(
         method="enterprise/revokeApiToken",
         request=ApiTokenId,
         attributes=OperationAttributes(kind="access", effect="delete"),
-        result=RowsModifiedConfirmation,
     )
     """Revoke an API token by ID. It stops working at once."""
 

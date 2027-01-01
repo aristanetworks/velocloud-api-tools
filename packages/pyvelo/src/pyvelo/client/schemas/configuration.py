@@ -109,8 +109,6 @@ class UpdateConfigurationModule(VcoModel):
 
 class InsertConfigurationModuleResult(VcoModel):
     id_: Annotated[int, Alias("id")]
-    rows: int | None | MISSING = MISSING
-    error: str | None | MISSING = MISSING
 
 
 class InsertConfigurationModuleBase(VcoModel):

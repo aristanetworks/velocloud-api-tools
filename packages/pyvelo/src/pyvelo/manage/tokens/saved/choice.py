@@ -8,12 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final, NamedTuple
 
-from pyvelo.manage.tokens.messages import (
-    CommandEndedError,
-    printable,
-    refusal,
-    to_copy,
-)
+from pyvelo.manage.printable import printable
+from pyvelo.manage.tokens.messages import CommandEndedError, refusal, to_copy
 from pyvelo.manage.tokens.opening import looked_up
 from pyvelo.manage.tokens.saved.file import (
     SavedToken,

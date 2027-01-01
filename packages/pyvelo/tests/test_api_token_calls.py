@@ -26,7 +26,6 @@ from pyvelo.client.schemas.api_token import (
     RefreshApiToken,
 )
 from pyvelo.client.token_owner import token_details, token_owner
-from pyvelo.core import RowsModifiedConfirmation
 from pyvelo.core.errors import VcoError
 from pyvelo.testing import make_jsonrpc_response
 from token_vco import CREATED, EXPIRED, LEVELS, REFRESHED, REVOKED, LevelName, TokenVco
@@ -69,7 +68,7 @@ class Vco:
 class TokenCalls(NamedTuple):
     create: Callable[[], Awaitable[CreatedApiToken]]
     download: Callable[[], Awaitable[ApiTokenValue]]
-    revoke: Callable[[], Awaitable[RowsModifiedConfirmation]]
+    revoke: Callable[[], Awaitable[None]]
     refresh: Callable[[], Awaitable[ApiTokenValue]] | None
 
 
@@ -117,7 +116,8 @@ async def test_the_token_calls_send_what_the_vco_takes(scope: Scope) -> None:
     calls = CALLS[scope](make_client(vco))
     assert (await calls.create()).id_ == 5
     assert (await calls.download()).token.get_secret_value() == SECRET
-    assert (await calls.revoke()).rows == 1
+    revoked: object = await calls.revoke()
+    assert revoked is None
     expected: list[tuple[JsonValue, JsonValue]] = [
         (f"{scope}/createApiToken", OF_OPERATOR if scope == "network" else OF_USER),
         (f"{scope}/downloadApiToken", {"id": 5}),

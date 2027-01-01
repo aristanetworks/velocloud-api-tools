@@ -96,7 +96,10 @@ NAMING_FIELDS: Final = [
 ]
 NAMING: Final[Mapping[str, Send]] = {
     "Call": lambda c, n: c.edge.get_edge(id_=1, enterprise_id=n),
-    "HandledCall": lambda c, n: c.edge.delete_edge(id_=1, enterprise_id=n),
+    "HandledCall": lambda c, n: c.pki.renew_edge_certificate(
+        edge_id=1, enterprise_id=n
+    ),
+    "WriteCall": lambda c, n: c.edge.delete_edge(id_=1, enterprise_id=n),
     "FilteredCall": lambda c, n: c.monitoring.get_link_flap_summary(
         interval=LinkInsightsInterval(start=START, end=START + timedelta(days=1)),
         view_by=DegradationViewBy.LINK,

@@ -90,6 +90,8 @@ class FakeVco:
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
         self._unchanged: set[str] = set()
+        self._unchanged_once: dict[str, set[int]] = {}
+        self._answers: dict[str, dict[int, Json]] = {}
         self.encrypts_secrets = False
         self._before: dict[str, Callable[[], None]] = {}
         self._edits: dict[str, tuple[str, Callable[[Row], None]]] = {}
@@ -123,8 +125,14 @@ class FakeVco:
     ) -> None:
         self._edits[method] = (name, edit)
 
-    def leave_unchanged(self, method: str) -> None:
-        self._unchanged.add(method)
+    def answer_next(self, method: str, result: Json, *, nth: int = 1) -> None:
+        self._answers.setdefault(method, {})[self.count(method) + nth] = result
+
+    def leave_unchanged(self, method: str, *, nth: int | None = None) -> None:
+        if nth is None:
+            self._unchanged.add(method)
+        else:
+            self._unchanged_once.setdefault(method, set()).add(self.count(method) + nth)
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         answer = self._answered(request)
@@ -152,14 +160,26 @@ class FakeVco:
             return refused("simulated failure")
         if (answer := token_answer(method)) is not None:
             return answer
-        if method in self._unchanged:
+        once = self._unchanged_once.get(method)
+        if method in self._unchanged or (once is not None and number in once):
             answered = self._serve_unchanged(request, method, params)
+            if once is not None:
+                once.discard(number)
         else:
             answered = self._serve(request, method, params)
-        if (named := self._edits.pop(method, None)) is not None:
-            answered = _edited(answered, *named)
+        answered = self._overridden(answered, method, number)
         if number in self._lose.get(method, ()):
             raise httpx2.ReadTimeout("the answer was lost", request=request)
+        return answered
+
+    def _overridden(
+        self, answered: httpx2.Response, method: str, number: int
+    ) -> httpx2.Response:
+        if (named := self._edits.pop(method, None)) is not None:
+            answered = _edited(answered, *named)
+        answers = self._answers.get(method)
+        if answers is not None and number in answers:
+            return httpx2.Response(200, json=make_jsonrpc_response(answers.pop(number)))
         return answered
 
     def _serve(

@@ -15,14 +15,17 @@ from manage_testing.answers import RpcError
 from manage_testing.module_store import ModuleStore
 from pydantic import MISSING
 from pyvelo.client.enums.configuration import ConfigurationModuleName
-from pyvelo.client.exceptions import PRECONDITION_FAILED, ConfigConflictError
+from pyvelo.client.exceptions import (
+    PRECONDITION_FAILED,
+    ConfigConflictError,
+    VcoNothingChangedError,
+)
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     DeleteConfigurationModule,
     UpdateConfigurationModule,
 )
 from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
-from pyvelo.core import RowsModifiedConfirmation
 
 INSERT = "configuration/insertConfigurationModule"
 DELETE = "configuration/deleteConfigurationModule"
@@ -355,11 +358,10 @@ async def test_the_client_deletes_a_module_and_the_store_records_the_request(
     store = make_store()
     client = await mock_vco_client(store)
 
-    result = await client.configuration.delete_configuration_module.send(
+    await client.configuration.delete_configuration_module.send(
         DeleteConfigurationModule(id_=1)
     )
 
-    assert result == RowsModifiedConfirmation(rows=1)
     assert store.requests == [(DELETE, {"id": 1})]
     assert 1 not in store.rows
 
@@ -371,11 +373,10 @@ async def test_the_client_names_the_enterprise_of_a_delete_when_given_one(
     store.enterprise_id = 7
     client = await mock_vco_client(store)
 
-    result = await client.configuration.delete_configuration_module.send(
+    await client.configuration.delete_configuration_module.send(
         DeleteConfigurationModule(id_=1, enterprise_id=7)
     )
 
-    assert result == RowsModifiedConfirmation(rows=1)
     assert store.requests == [(DELETE, {"id": 1, "enterpriseId": 7})]
 
 
@@ -385,11 +386,11 @@ async def test_a_delete_of_an_id_the_store_lacks_is_answered_with_no_row(
     store = make_store()
     client = await mock_vco_client(store)
 
-    result = await client.configuration.delete_configuration_module.send(
-        DeleteConfigurationModule(id_=7)
-    )
+    with pytest.raises(VcoNothingChangedError):
+        await client.configuration.delete_configuration_module.send(
+            DeleteConfigurationModule(id_=7)
+        )
 
-    assert result == RowsModifiedConfirmation(rows=0)
     assert list(store.rows) == [1]
 
 

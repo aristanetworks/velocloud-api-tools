@@ -20,6 +20,7 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.exit_codes import FAILED
 from pyvelo.manage.model import Target
+from pyvelo.manage.printable import printable
 from pyvelo.manage.rights import Right
 from pyvelo.manage.tokens.certificate import accepted_certificate, checking
 from pyvelo.manage.tokens.hosts import client_host
@@ -27,7 +28,6 @@ from pyvelo.manage.tokens.messages import (
     VCO_FAILURES,
     CommandEndedError,
     note,
-    printable,
     refusal,
     to_copy,
     told,

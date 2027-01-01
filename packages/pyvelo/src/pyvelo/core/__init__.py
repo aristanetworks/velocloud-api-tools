@@ -46,7 +46,6 @@ from .envelopes import (
     PaginatedResult,
     PaginatedVcoModel,
     PaginationMetadata,
-    RowsModifiedConfirmation,
 )
 from .fields import (
     Alias,
@@ -207,7 +206,6 @@ __all__ = [
     "ProfileName",
     "Resolvable",
     "ResolverNotLoadedError",
-    "RowsModifiedConfirmation",
     "S",
     "SegmentId",
     "SegmentIdentity",
