@@ -59,6 +59,7 @@ from vlan_override_helpers import (
     in_the_vco,
     spoke_2_networks,
     spoke_2_vlan,
+    ui_add_edge_only,
 )
 
 SPOKE_B_FILE: Final = "profiles/ut1-spoke-b.yaml"
@@ -539,29 +540,27 @@ async def test_fixed_ips_that_the_files_cannot_show_are_not_removed_unseen(
     ) in (await refused(fake, files, state) or "")
 
 
-async def test_a_shared_network_that_overlaps_an_edges_vlan_refuses_the_run(
+async def test_a_shared_network_that_overlaps_a_vlan_made_in_the_vco_refuses_the_run(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await applied(tmp_path)
-    share_as(files, "10.2.10.129/25")
+    add_branch_segment(fake, state)
+    in_the_vco(fake, state, add_beside_voice(40, "edgeonly", segment_id=1))
+    ui_add_edge_only(fake, state)
+    share_as(files, "10.1.50.129/25")
     assert await refused(fake, files, state) == (
-        f"{CANNOT} shared in 10.2.10.128/25 while edge ut1-spoke-2 has VLAN 10 (corp)"
-        " in 10.2.10.0/24; use networks that do not overlap"
+        f"{CANNOT} shared in 10.1.50.128/25 while edge ut1-spoke-2 has VLAN 50"
+        " (edgeonly) in 10.1.50.0/24; use networks that do not overlap"
     )
 
 
-async def test_a_shared_network_is_compared_by_vlan_id_when_two_have_one_name(
+async def test_a_shared_network_may_overlap_one_of_another_segment(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await applied(tmp_path)
     add_branch_segment(fake, state)
     in_the_vco(fake, state, add_beside_voice(40, "corp", segment_id=1))
-    share_as(files, "10.2.10.129/25")
-    assert await refused(fake, files, state) == (
-        f"{CANNOT} shared in 10.2.10.128/25 while edge ut1-spoke-2 has VLAN 10 (corp)"
-        " in 10.2.10.0/24; use networks that do not overlap"
-    )
-    edit(files, SPOKE_FILE, "10.2.10.129/25", "172.16.77.129/25")
+    share_as(files, "172.16.77.129/25")
     report = await run(fake, load(files), state)
     assert report.refused is None
     assert report.executed is not None

@@ -55,6 +55,7 @@ from pyvelo.manage.ownership import KeysOf, Kind
 from pyvelo.manage.problems import DocumentError, Problem
 from pyvelo.manage.supported import unsupported
 from pyvelo.manage.validate_names import name_problems
+from pyvelo.manage.validate_networks import network_problems
 
 
 def _names(documents: Documents, kind: Kind) -> list[str]:
@@ -445,6 +446,7 @@ def validate(documents: Documents) -> tuple[Problem, ...]:
         *unsupported(documents),
         *_segment_problems(documents),
         *name_problems(documents),
+        *network_problems(documents),
     )
 
 

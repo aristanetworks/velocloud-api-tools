@@ -826,3 +826,99 @@ def test_a_profile_an_edge_still_uses_cannot_stop_being_managed(root: Path) -> N
     list_objects(root, "stop_managing", "profiles", HUB.stem)
     message = "no Profile named ut1-hub; name one of: ut1-spoke"
     assert Problem(HUB_1, "profile", message) in found(root)
+
+
+OVER_GUEST: Final = (
+    "overrides:\n  vlans:\n    20: {address: 10.2.10.129/25, advertise: true}\n"
+)
+CAMS_IN: Final = "local_vlans:\n  60: {{name: cams, address: {}, advertise: true}}\n"
+VOICE: Final = "VLAN 30 (voice) in 172.16.30.0/24"
+GUEST: Final = "VLAN 20 (guest) in"
+CORP: Final = "VLAN 10 (corp) in 10.2.10.0/24"
+
+
+@pytest.mark.parametrize(
+    ("guest", "more", "at", "overlap"),
+    [
+        ("10.2.10.129/25", "", "vlans.20", f"{GUEST} 10.2.10.128/25 overlaps {CORP}"),
+        ("10.2.10.9/24", "", "vlans.20", f"{GUEST} 10.2.10.0/24 overlaps {CORP}"),
+        ("10.2.0.1/16", "", "vlans.10", f"{CORP} overlaps {GUEST} 10.2.0.0/16"),
+        ("172.16.30.9/25", "", "vlans.20", f"{GUEST} 172.16.30.0/25 overlaps {VOICE}"),
+        ("172.16.0.1/16", "", "vlans.20", f"{GUEST} 172.16.0.0/16 overlaps {VOICE}"),
+        (
+            None,
+            OVER_GUEST,
+            "overrides.vlans.20",
+            f"{GUEST} 10.2.10.128/25 overlaps {CORP}",
+        ),
+    ],
+    ids=["part", "same", "around", "in a shared", "around a shared", "taken over"],
+)
+def test_two_vlans_of_an_edge_in_overlapping_networks_are_refused(
+    root: Path, guest: str | None, more: str, at: str, overlap: str
+) -> None:
+    row = "" if guest is None else f"  20: {{address: {guest}}}\n"
+    edit(root, SPOKE_2, "  20: {address: 10.2.20.1/24}\n", row)
+    with (root / SPOKE_2).open("a") as file:
+        _ = file.write(more)
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            f"{at}.address",
+            f"{overlap}, which the VCO refuses; use networks that do not overlap",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("network", "other"),
+    [("10.2.20.9/24", "VLAN 20 (guest) in 10.2.20.0/24"), ("172.16.30.9/24", VOICE)],
+)
+def test_a_local_vlan_in_the_network_of_a_profile_vlan_is_refused(
+    root: Path, network: str, other: str
+) -> None:
+    with (root / SPOKE_2).open("a") as file:
+        _ = file.write(CAMS_IN.format(network))
+    [problem] = found(root)
+    assert problem.location == "local_vlans.60.address"
+    assert f"overlaps {other}" in problem.message
+
+
+def test_every_vlan_inside_the_network_of_another_is_named(root: Path) -> None:
+    edit(root, SPOKE_2, "10.2.10.1/24", "10.2.0.1/16")
+    with (root / SPOKE_2).open("a") as file:
+        _ = file.write(CAMS_IN.format("10.2.60.1/24"))
+    assert [p.location for p in found(root)] == [
+        "vlans.20.address",
+        "local_vlans.60.address",
+    ]
+
+
+@pytest.mark.parametrize("edges", [(SPOKE_1, SPOKE_2), ()], ids=["used", "unused"])
+def test_two_shared_vlans_in_overlapping_networks_are_refused_once(
+    root: Path, edges: tuple[PurePosixPath, ...]
+) -> None:
+    for file in {SPOKE_1, SPOKE_2} - {*edges}:
+        drop(root, file)
+    edit(root, SPOKE, "vlans: [10, 20, 30]", "vlans: [10, 20, 30, 40]")
+    phones = (
+        "  40:\n    name: phones\n    segment: Global Segment\n"
+        "    addressing: {mode: shared, address: 172.16.30.129/25}\n"
+        "    advertise: false\n    dhcp: {mode: off}\nmodels:\n"
+    )
+    edit(root, SPOKE, "models:\n", phones)
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            "vlans.40.addressing.address",
+            f"VLAN 40 (phones) in 172.16.30.128/25 overlaps {VOICE}, which the VCO"
+            " refuses; use networks that do not overlap",
+        ),
+    )
+
+
+def test_networks_of_different_segments_may_overlap(root: Path) -> None:
+    edit(root, SPOKE_2, "10.2.20.1/24", "10.2.10.9/24")
+    guest = "    name: guest\n    segment: "
+    edit(root, SPOKE, f"{guest}Global Segment", f"{guest}Branch")
+    assert not [p for p in found(root) if "overlaps" in p.message]
