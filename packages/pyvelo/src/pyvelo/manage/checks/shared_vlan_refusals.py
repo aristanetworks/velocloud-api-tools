@@ -24,7 +24,12 @@ from pyvelo.manage.checks.stated_vlans import (
 from pyvelo.manage.flatten import Leaves, entry_of, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_MAPS
-from pyvelo.manage.model.vlan import VLANS_FIELD, VlanName, vlan_label, vlan_names_at
+from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
+    VlanName,
+    vlan_label,
+    vlan_names_at,
+)
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in
 
@@ -93,7 +98,9 @@ def _edge_reasons(
         if (vlan_id := vlan_id_of(row)) is None:
             continue
         vlan, old = changed.get(vlan_id), before.get(vlan_id)
-        if vlan is None or vlan.shared is None or old is None:
+        if vlan is None or vlan.shared is None:
+            continue
+        if old is None or vlan_id in run.gives_up(edge.key):
             continue
         if row.get("override") is True:
             yield vlan, "takes it over; give it back on the edge in a run before"

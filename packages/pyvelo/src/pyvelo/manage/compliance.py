@@ -140,7 +140,7 @@ def no_op_writes(
         for key in sorted(decided, key=_order)
         if decided[key].fill is FillAction.NO_OP_WRITE
     ]
-    split = next((n for n, s in enumerate(steps) if s.phase == "remove"), len(steps))
+    split = max((n for n, s in enumerate(steps, 1) if s.phase == "build"), default=0)
     return (*steps[:split], *added, *steps[split:])
 
 

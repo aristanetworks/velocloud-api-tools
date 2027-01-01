@@ -12,6 +12,7 @@ from pyvelo.manage.high_availability_report import (
 )
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.outgrown_take_overs import with_settled
 from pyvelo.manage.plan import render_plan
 from pyvelo.manage.plan_run import Planned
 from pyvelo.manage.read import read_snapshot
@@ -63,7 +64,8 @@ def show_drift(planned: Planned | RunReport, documents: Documents) -> Shown:
         unread = unread_lines(seen, _files_by_any_name(documents))
         return Shown(_refusal(planned) + _text([*outside, *unread]), REFUSED)
     outside += role_lines(planned.plan, planned.scheduled, seen, files)
-    unread = [*unread_lines(seen, files)]
+    settled = with_settled(seen, documents, planned.previous)
+    unread = [*unread_lines(settled, files)]
     status = NOT_DONE if outside else HELD if unread else 0
     return Shown(_text([*outside, *unread, *_coming_lines(planned, documents)]), status)
 

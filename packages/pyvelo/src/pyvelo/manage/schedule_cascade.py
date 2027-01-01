@@ -28,9 +28,16 @@ from pyvelo.manage.flatten import (
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.local_vlan_waits import KeptVlan, waiting_changes
-from pyvelo.manage.markers import KeysOfSite, keys_of_sites, map_keys, via_name
-from pyvelo.manage.model import Profile, Resource, ResourceKey, Wanted
-from pyvelo.manage.plan import Plan
+from pyvelo.manage.markers import (
+    KeysOfSite,
+    keys_of_sites,
+    map_keys,
+    references,
+    via_name,
+)
+from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey, Wanted
+from pyvelo.manage.model.edge_overrides import VLAN_OVERRIDES
+from pyvelo.manage.plan import Plan, resource_order
 from pyvelo.manage.read import (
     Observation,
     Seen,
@@ -67,6 +74,23 @@ def seen_value(observed: Seen, key: ResourceKey) -> Resource | None:
     return seen.value if seen is not None else None
 
 
+def profile_write(edge: Edge, found: Found) -> Write | None:
+    """The write of the device settings of *edge*'s profile, if the run has one."""
+    steps = found.get(ResourceKey("Profile", edge.profile), ResourceSteps())
+    return steps.settings_write
+
+
+def users_of(key: ResourceKey, observed: Seen) -> list[ResourceKey]:
+    """The resources that refer to *key* in the VCO."""
+    return [
+        other
+        for other in sorted(observed, key=resource_order)
+        if other != key
+        and (value := seen_value(observed, other)) is not None
+        and key in references(value)
+    ]
+
+
 def _applied(comparison: ResourceComparison | None) -> set[FieldPath]:
     changes = comparison.changes if comparison else ()
     return {c.path for c in changes if c.outcome is FieldOutcome.APPLY}
@@ -96,7 +120,10 @@ def _staying(
 def _covered(
     found: Found, comparisons: _Compared, wanted: Wanted, observed: Seen
 ) -> dict[ResourceKey, set[FieldPath]]:
-    """The applied referrer changes a cascading removal already makes, per referrer."""
+    """The applied referrer changes a cascading removal already makes, per referrer.
+
+    The VCO keeps an edge's take-over of a removed VLAN, as a local VLAN of the edge.
+    """
     covered_paths: dict[ResourceKey, set[FieldPath]] = {}
     for site in keys_of_sites():
         path, marker = site.path, site.marker
@@ -107,7 +134,7 @@ def _covered(
                 for e in removed_keys(w, marker.path, comparisons.get(key))
             }
             for key, s in found.items()
-            if marker.cascade and key.kind == site.target
+            if marker.cascade and key.kind == site.target and path != VLAN_OVERRIDES
         }
         for name, comparison in _staying(site, comparisons, wanted, observed):
             entries = gone.get(name, set())

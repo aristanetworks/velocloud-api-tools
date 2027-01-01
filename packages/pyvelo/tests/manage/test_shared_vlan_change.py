@@ -53,7 +53,6 @@ from schedule_helpers import (
 )
 from state_helpers import stored
 from vlan_override_helpers import (
-    GUEST,
     add_beside_voice,
     add_branch_segment,
     in_the_vco,
@@ -598,34 +597,6 @@ async def test_an_edge_whose_vlan_was_shared_for_a_while_is_read_and_written(
     report = await run(fake, load(files), state)
     assert report.ok, render_report(report)
     assert shown(spoke_2_vlan(fake, state, 20)) == ["10.2.21.1", False, []]
-
-
-@pytest.mark.parametrize(
-    ("change", "vlan"),
-    [
-        (share_guest, "VLAN 20 (guest) cannot be shared in 172.16.20.0/24"),
-        (trade_guest_and_voice, "VLAN 20 (voice) cannot be shared in 172.16.30.0/24"),
-    ],
-    ids=["share", "trade"],
-)
-async def test_a_take_over_of_a_vlan_made_shared_refuses_the_run(
-    tmp_path: Path, change: Callable[[Path], None], vlan: str
-) -> None:
-    fake, state, files = await applied(tmp_path)
-    edit(files, SPOKE_2_FILE, GUEST, "")
-    take_over_guest(files)
-    assert (await run(fake, load(files), state)).ok
-    text = (files / SPOKE_2_FILE).read_text()
-    _ = (files / SPOKE_2_FILE).write_text(text[: text.index("overrides:")])
-    if change is share_guest:
-        remove_guest_addresses(files, SPOKE_EDGE_FILES[0])
-    else:
-        edit(files, SPOKE_2_FILE, "vlans:\n", f"vlans:\n{GUEST}")
-    change(files)
-    assert await refused(fake, files, state) == (
-        f"refused: profiles/ut1-spoke.yaml:vlans.20.addressing: {vlan} while edge"
-        " ut1-spoke-2 takes it over; give it back on the edge in a run before"
-    )
 
 
 async def test_a_shared_vlan_that_an_edge_takes_over_in_the_vco_is_renamed(

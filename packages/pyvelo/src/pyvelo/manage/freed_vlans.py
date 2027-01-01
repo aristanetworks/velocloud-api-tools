@@ -1,20 +1,39 @@
-"""The profile writes that go before an edge's, as the edge takes a VLAN they remove.
+"""The profile writes that go before an edge's, and what the edge's then starts from.
 
 Freed VLAN: a profile VLAN that a write removes; its VLAN ID and name are free after it.
+VLAN at odds: one that an edge has as no file can state it: a take-over of a VLAN that
+    the profile lacks or shares, or a local VLAN with the ID of a profile's.
+VLAN given up: one at odds after the profile's write, that the edge's own write after it
+    settles. A stopped run may have put it at odds.
 """
 
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
+from typing import NamedTuple, Self
 
 from pyvelo.manage.compare import Action
-from pyvelo.manage.model import Edge, Profile, ResourceKey
-from pyvelo.manage.model.edge_overrides import PortOverride
+from pyvelo.manage.flatten import FieldPath, Leaves, entry_of, overlaps, under, within
+from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey, Wanted
+from pyvelo.manage.model.edge_overrides import (
+    LOCAL_VLANS,
+    VLAN_MAPS,
+    VLAN_OVERRIDES,
+    PortOverride,
+)
 from pyvelo.manage.model.profile import Disabled, vlans_carried
-from pyvelo.manage.model.vlan import VLANS_FIELD, NamedVlan, same_vlan
-from pyvelo.manage.read import Seen
+from pyvelo.manage.model.vlan import (
+    VLANS_FIELD,
+    NamedVlan,
+    same_vlan,
+    shared_address_at,
+    vlan_names_at,
+)
+from pyvelo.manage.profile_effects import changes_after
+from pyvelo.manage.read import Seen, is_read_on, observed_flat
 from pyvelo.manage.safety import ScheduleInputs, removed_keys
-from pyvelo.manage.schedule_cascade import Found, seen_value
-from pyvelo.manage.steps import Write
+from pyvelo.manage.schedule_cascade import Found, profile_write, seen_value, users_of
+from pyvelo.manage.state import with_changes
+from pyvelo.manage.steps import ResourceSteps, Write
 
 type _Freed = Mapping[int, NamedVlan]
 
@@ -52,25 +71,141 @@ def _may_carry(port: PortOverride, freed: _Freed) -> bool:
     return isinstance(port, Disabled) or any(n in freed for n in vlans_carried(port))
 
 
-def _carried_until_deleted(
-    freed: _Freed, profile: str, inputs: ScheduleInputs, observed: Seen
+def _carries_one(edge: Edge, freed: _Freed) -> bool:
+    """Whether a port of *edge* may have one of *freed* it does not take over.
+
+    The VCO refuses to remove such a VLAN from the edge's profile.
+    """
+    left = {n: vlan for n, vlan in freed.items() if n not in edge.vlan_overrides}
+    return bool(left) and any(
+        _may_carry(port, left) for port in edge.port_overrides.values()
+    )
+
+
+def _at_odds(edge: Leaves, profile: Leaves) -> dict[int, FieldPath]:
+    """Where *edge* has each VLAN that is at odds with those of *profile*."""
+    has = vlan_names_at(VLANS_FIELD, profile)
+    found: dict[int, FieldPath] = {}
+    for path in edge:
+        if (entry := entry_of(path, VLAN_OVERRIDES)) is not None:
+            shared = shared_address_at((*VLANS_FIELD, entry), profile) is not None
+            if int(entry) not in has or shared:
+                found[int(entry)] = (*VLAN_OVERRIDES, entry)
+        elif (entry := entry_of(path, LOCAL_VLANS)) is not None and int(entry) in has:
+            found[int(entry)] = (*LOCAL_VLANS, entry)
+    return found
+
+
+class _Around(NamedTuple):
+    """The settings of a resource before and after its write."""
+
+    before: Leaves
+    after: Leaves
+
+    @classmethod
+    def of(cls, write: Write, observed: Seen) -> Self:
+        stored = observed_flat(observed.get(write.resource))
+        return cls(stored.leaves, with_changes(stored, write.changes).leaves)
+
+
+class _GivenUp(NamedTuple):
+    write: Write
+    """The edge's own write."""
+    vlans: frozenset[int]
+    edge: _Around
+    profile: _Around
+
+
+def _given_up(
+    key: ResourceKey, found: Found, wanted: Wanted, observed: Seen
+) -> _GivenUp | None:
+    """The VLANs given up by edge *key*, if its profile's write goes first.
+
+    An edge that is moving, or whose profile cannot be read, gives up none.
+    """
+    edge, seen = wanted.get(key), observed.get(key)
+    steps = found.get(key, ResourceSteps())
+    if not isinstance(edge, Edge) or seen is None:
+        return None
+    if not is_read_on(seen, edge.profile) or steps.first:
+        return None
+    write, before = steps.settings_write, profile_write(edge, found)
+    if write is None or before is None:
+        return None
+    own, profile = _Around.of(write, observed), _Around.of(before, observed)
+    odd = _at_odds(own.before, profile.after)
+    vlans = frozenset(
+        vlan_id
+        for vlan_id, at in odd.items()
+        if not under(own.after, (at,))
+        and not any(
+            overlaps((*map_path, str(vlan_id)), path)
+            for map_path in VLAN_MAPS
+            for path in seen.held
+        )
+    )
+    return _GivenUp(write, vlans, own, profile) if vlans else None
+
+
+def vlans_given_up(
+    key: ResourceKey, found: Found, wanted: Wanted, observed: Seen
+) -> frozenset[int]:
+    """The VLANs given up by edge *key*, when the steps in *found* are in that order."""
+    given_up = _given_up(key, found, wanted, observed)
+    if given_up is None or not _goes_first(wanted[key], found):
+        return frozenset()
+    return given_up.vlans
+
+
+def _goes_first(edge: Resource, found: Found) -> bool:
+    """Whether the write of *edge*'s profile goes before those of its edges."""
+    if not isinstance(edge, Edge):
+        return False
+    return (write := profile_write(edge, found)) is not None and write.phase == "build"
+
+
+def after_their_profile(found: Found, wanted: Wanted, observed: Seen) -> Found:
+    """*found* with each edge that gives VLANs up written from what its profile leaves.
+
+    Its write then also removes what the profile's write makes of them on the edge.
+    """
+    moved: Found = {}
+    for key, steps in found.items():
+        given_up = _given_up(key, found, wanted, observed)
+        if given_up is None or not _goes_first(wanted[key], found):
+            continue
+        write, vlans, own, profile = given_up
+        changed = {change.path for change in write.changes}
+        entries = [(*at, str(n)) for at in VLAN_MAPS for n in vlans]
+        more = tuple(
+            change
+            for change in changes_after(own.before, own.after, *profile)
+            if change.path not in changed and within(change.path, entries)
+        )
+        whole = replace(write, changes=(*write.changes, *more))
+        moved[key] = replace(
+            steps,
+            build=tuple(whole if step is write else step for step in steps.build),
+            remove=tuple(whole if step is write else step for step in steps.remove),
+        )
+    return found | moved
+
+
+def _gives_one_up(
+    profile: str, key: ResourceKey, found: Found, inputs: ScheduleInputs, observed: Seen
 ) -> bool:
-    """Whether an own port of an edge that the run deletes may carry one of *freed*."""
-    return any(
-        _may_carry(port, freed)
-        for key, comparison in inputs.comparisons.items()
-        if comparison.action is Action.REMOVE
-        and isinstance(edge := seen_value(observed, key), Edge)
+    edge = inputs.wanted.get(key)
+    return (
+        isinstance(edge, Edge)
         and edge.profile == profile
-        for port in edge.port_overrides.values()
+        and _given_up(key, found, inputs.wanted, observed) is not None
     )
 
 
 def freed_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
-    """*found* with each removal of a VLAN that an edge's write needs gone before it.
+    """*found* with each removal of a VLAN before the edge writes that need it gone.
 
-    The VCO refuses the removal while an edge's own port carries the VLAN, so it stays
-    after the deletion of an edge with such a port.
+    An edge that the run deletes goes before such a write when its port may carry one.
     """
     moved: Found = {}
     for key, steps in found.items():
@@ -78,13 +213,33 @@ def freed_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
         if write is None or write.phase == "build":
             continue
         freed = _freed(write, inputs, observed)
-        if not _takes_one(freed, key.name, found, inputs, observed):
-            continue
-        if _carried_until_deleted(freed, key.name, inputs, observed):
+        if not _takes_one(freed, key.name, found, inputs, observed) and not any(
+            _gives_one_up(key.name, edge, found, inputs, observed) for edge in found
+        ):
             continue
         moved[key] = replace(
             steps,
             build=(*steps.build, replace(write, phase="build")),
             remove=tuple(step for step in steps.remove if step is not write),
         )
+    return _deleted_first(found | moved, inputs, observed)
+
+
+def _deleted_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
+    """*found* with each deletion of an edge that a profile's write needs gone.
+
+    An edge that another resource refers to stays last, as that must change first.
+    """
+    moved: Found = {}
+    for key, comparison in inputs.comparisons.items():
+        edge = seen_value(observed, key)
+        if comparison.action is not Action.REMOVE or not isinstance(edge, Edge):
+            continue
+        write = profile_write(edge, found)
+        if write is None or write.phase != "build" or key not in found:
+            continue
+        freed = _freed(write, inputs, observed)
+        if _carries_one(edge, freed) and not users_of(key, observed):
+            steps = found[key]
+            moved[key] = replace(steps, first=steps.remove, remove=())
     return found | moved

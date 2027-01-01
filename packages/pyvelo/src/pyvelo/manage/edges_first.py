@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from pyvelo.core.json import ABSENT
+from pyvelo.manage.compare import vlans_changed
 from pyvelo.manage.flatten import entry_of
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import Edge, Profile, ResourceKey, Wanted
@@ -13,11 +14,11 @@ from pyvelo.manage.model.edge_overrides import (
     VLAN_OVERRIDES,
 )
 from pyvelo.manage.model.profile import Disabled, vlans_carried
-from pyvelo.manage.model.vlan import VLANS_FIELD, same_vlan
+from pyvelo.manage.model.vlan import VLANS_FIELD, PerEdge, same_vlan
 from pyvelo.manage.operations import is_rename
 from pyvelo.manage.port_vlans import visits
 from pyvelo.manage.read import Seen
-from pyvelo.manage.schedule_cascade import Found, seen_value
+from pyvelo.manage.schedule_cascade import Found, profile_write, seen_value
 from pyvelo.manage.steps import Call, ResourceSteps, Write
 
 
@@ -27,12 +28,15 @@ def _renames(steps: ResourceSteps) -> bool:
 
 def _fits(edge: Edge, write: Write, profile: Profile, observed: Seen) -> bool:
     """Whether the VCO can take *write*, which makes *edge*, while it has *profile*."""
-    entries = (entry_of(change.path, VLAN_OVERRIDES) for change in write.changes)
-    taken_over = {int(entry) for entry in entries if entry is not None}
+    taken_over = vlans_changed(write.changes, VLAN_OVERRIDES)
+    per_edge = {
+        n for n, v in profile.vlans.items() if isinstance(v.addressing, PerEdge)
+    }
     carried = {n for port in edge.port_overrides.values() for n in vlans_carried(port)}
     return (
         references(edge) <= observed.keys()
         and taken_over <= profile.vlans.keys()
+        and taken_over & edge.vlan_overrides.keys() <= per_edge
         and carried <= profile.vlans.keys() | edge.local_vlans.keys()
         and all(
             same_vlan(n, vlan, profile.vlans) is None
@@ -104,11 +108,10 @@ def edges_first(found: Found, wanted: Wanted, observed: Seen) -> Found:
         if write is None or not isinstance(edge, Edge) or not isinstance(stored, Edge):
             continue
         on = ResourceKey("Profile", edge.profile)
-        profile, theirs = seen_value(observed, on), found.get(on, ResourceSteps())
-        before = theirs.settings_write
+        profile, before = seen_value(observed, on), profile_write(edge, found)
         if before is None or not isinstance(profile, Profile):
             continue
-        if _renames(steps) or _renames(theirs):
+        if _renames(steps) or _renames(found[on]):
             continue
         if (
             visits(key, edge, (before, write), observed)

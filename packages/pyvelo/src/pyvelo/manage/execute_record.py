@@ -145,9 +145,11 @@ def _record_renaming(key: ResourceKey, context: Context, store: Store) -> None:
     if key not in context.renaming:
         return
     renaming = context.renaming.pop(key)
+    # A referrer that the run deleted before the rename is no longer recorded.
     referrers = {
         context.renaming[k].old if k in context.renaming else k: context.previous[k]
         for k in renaming.referrers
+        if k in context.previous
     }
     store.rename(renaming.old, key, referrers)
 

@@ -43,6 +43,7 @@ from pyvelo.manage.model import (
     ResourceKey,
 )
 from pyvelo.manage.model.edge import EdgeSegment
+from pyvelo.manage.model.edge_vlans import VlanOverride
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.operations import Operation
 from pyvelo.manage.ownership import KeyedMap, Kind, ObjectGroupKind, is_object_group
@@ -66,6 +67,10 @@ class Observation:
         default_factory=dict[FieldPath, str]
     )
     """The paths that could not be read, with why, where `held` gives one reason for all."""  # noqa: E501 (one-line docstring)
+    outgrown: Mapping[int, VlanOverride] = dataclasses.field(
+        default_factory=dict[int, VlanOverride]
+    )
+    """The held take-overs of VLANs that the profile shares now, by VLAN ID."""
 
 
 type Seen = Mapping[ResourceKey, Observation]
@@ -225,7 +230,7 @@ def read_edge_view(lan: EdgeLan) -> Observation:
     for guard in bindings.EDGE_GUARDS:
         if problem := guard(wire):
             return Observation(value, {(): problem.reason}, details=held)
-    return Observation(value, held)
+    return Observation(value, held, outgrown=lan.outgrown)
 
 
 def read_object_group(
@@ -284,6 +289,11 @@ def observed_flat(observation: Observation | None) -> Flat:
         {p: v for p, v in flat.leaves.items() if not within(p, held)},
         frozenset(p for p in flat.fixed if not within(p, held)),
     )
+
+
+def is_read_on(edge: Observation, profile: str) -> bool:
+    """Whether *edge* is on *profile*; not when its profile could not be read."""
+    return observed_flat(edge).leaves.get(("profile",)) == profile
 
 
 def building_of(

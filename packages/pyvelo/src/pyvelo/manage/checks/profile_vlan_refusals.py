@@ -6,18 +6,21 @@ own port = an edge's switched port row, which names the VLANs it carries by VLAN
 """
 
 from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import PurePosixPath
 from typing import Final, NamedTuple, Self
 
 from pyvelo.core.json import Json, whole
+from pyvelo.manage.bindings.edge_vlan_overrides_get import reads_as_local
 from pyvelo.manage.bindings.helpers import as_list, module_data, segment_ids
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.bindings.vlans_get import override_networks, row_name, vlan_id_of
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.proposed_run import ProposedRun
-from pyvelo.manage.flatten import FieldPath, entry_of, render_path
+from pyvelo.manage.compare import vlans_changed
+from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.local_vlan_waits import by_name, local_vlans_waiting
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS
@@ -34,7 +37,7 @@ from pyvelo.manage.model.vlan import (
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, vco_name
 
-type _Rows = Mapping[int, Mapping[str, Json]]
+type _Rows = Mapping[int, dict[str, Json]]
 
 _FREE_THE_NAME: Final = "roll the edge back or rename the local VLAN in the VCO first"
 
@@ -64,17 +67,16 @@ def profile_vlan_problems(run: ProposedRun) -> Iterator[Problem]:
             continue
         if (profile := profiles.get(vco_name(wire.profile.record))) is None:
             continue
-        overrides = {
-            vlan_id: row
-            for row in override_networks(wire)
-            if (vlan_id := vlan_id_of(row)) is not None
-        }
-        yield from _removed(profile, name, wire, overrides)
-        yield from _added(profile, name, overrides)
+        overrides = _overrides(wire)
+        given_up = run.gives_up(ResourceKey("Edge", name))
+        yield from _removed(profile, name, wire, overrides, given_up)
+        yield from _added(profile, name, overrides, given_up)
         stored = {n: row for n, row in overrides.items() if n not in profile.had}
         local = _local_vlans(run.after, name, stored, segment_ids(wire.profile))
         yield from _clashes(run, profile, name, local)
         yield from _not_yet_gone(run, profile, name, local, refused=overrides)
+    for key in run.deleted_edges():
+        yield from _deleted_too_late(run, profiles, key)
 
 
 @dataclass(frozen=True)
@@ -100,8 +102,13 @@ class _ProfileVlans:
         return {name_key(vlan): vlan_id for vlan_id, vlan in self.has.items()}
 
     @cached_property
+    def removed(self) -> AbstractSet[int]:
+        """The VLANs that the run removes."""
+        return self.had.keys() - self.has.keys()
+
+    @cached_property
     def _gone(self) -> Mapping[int, VlanName]:
-        return {n: vlan for n, vlan in self.had.items() if n not in self.has}
+        return {n: vlan for n, vlan in self.had.items() if n in self.removed}
 
     def gone_for(self, vlan_id: int, vlan: VlanName) -> int | None:
         """The VLAN with that ID or name that the run removes from the profile."""
@@ -125,16 +132,34 @@ class _ProfileVlans:
         had = self.had.get(vlan_id)
         return had is None or name_key(had) != name_key(self.has[vlan_id])
 
+    def not_removed(self, vlan_id: int, why: str) -> Problem:
+        """That the run cannot remove VLAN *vlan_id* while *why*."""
+        label = vlan_label(vlan_id, self.had[vlan_id].name)
+        return self.problem(vlan_id, f"removing {label} is refused while {why}")
+
     def problem(self, vlan_id: int, message: str, *field: str) -> Problem:
         """What is wrong with the profile's VLAN *vlan_id*, or with *field* of it."""
         at: FieldPath = (*VLANS_FIELD, str(vlan_id), *field)
         return Problem(self.file, render_path(at), message)
 
 
+def _overrides(wire: EdgeWire) -> _Rows:
+    """The override rows of an edge by VLAN ID."""
+    return {
+        vlan_id: row
+        for row in override_networks(wire)
+        if (vlan_id := vlan_id_of(row)) is not None
+    }
+
+
 class _OwnPort(NamedTuple):
     name: str
     ids: frozenset[int]
     disabled: bool
+
+    def on(self, edge: str) -> str:
+        """The port as text names it."""
+        return f"port {self.name} of edge {edge}"
 
     @property
     def way_out(self) -> str:
@@ -152,34 +177,73 @@ def _own_ports(wire: EdgeWire) -> Iterator[_OwnPort]:
 
 
 def _removed(
-    profile: _ProfileVlans, edge: str, wire: EdgeWire, overrides: _Rows
+    profile: _ProfileVlans,
+    edge: str,
+    wire: EdgeWire,
+    overrides: _Rows,
+    given_up: Collection[int],
 ) -> Iterator[Problem]:
-    removed = profile.had.keys() - profile.has.keys()
-
-    def refused(vlan_id: int, why: str) -> Problem:
-        label = vlan_label(vlan_id, profile.had[vlan_id].name)
-        return profile.problem(vlan_id, f"removing {label} is refused while {why}")
-
-    taken_over = removed & overrides.keys()
+    """Each removed VLAN that the edge keeps in the VCO, but for those *given_up*."""
+    segments = {} if wire.profile is None else segment_ids(wire.profile)
+    taken_over = profile.removed & overrides.keys()
     for vlan_id in sorted(taken_over):
-        yield refused(
+        name = profile.had[vlan_id].name
+        if vlan_id in given_up and reads_as_local(
+            overrides[vlan_id], name, vlan_id, segments
+        ):
+            continue
+        yield profile.not_removed(
             vlan_id,
             f"edge {edge} takes it over in the VCO, which would keep it as a local"
             " VLAN of the edge; give it back on the edge first",
         )
+    for port, vlan_id in _carried(profile, wire, overrides):
+        yield profile.not_removed(
+            vlan_id,
+            f"{port.on(edge)} carries it in the VCO, which refuses the change;"
+            f" {port.way_out} on the edge first",
+        )
+
+
+def _carried(
+    profile: _ProfileVlans, wire: EdgeWire, overrides: Collection[int]
+) -> Iterator[tuple[_OwnPort, int]]:
+    """Each own port with a removed VLAN, for which the VCO refuses the removal.
+
+    It accepts it for a port whose VLAN the edge also takes over.
+    """
     for port in _own_ports(wire):
-        # The VCO accepts the change for a port whose VLAN the edge also takes over.
-        for vlan_id in sorted((port.ids & removed) - taken_over):
-            yield refused(
-                vlan_id,
-                f"port {port.name} of edge {edge} carries it in the VCO, which refuses"
-                f" the change; {port.way_out} on the edge first",
-            )
+        for vlan_id in sorted((port.ids & profile.removed).difference(overrides)):
+            yield port, vlan_id
 
 
-def _added(profile: _ProfileVlans, edge: str, overrides: _Rows) -> Iterator[Problem]:
+def _deleted_too_late(
+    run: ProposedRun, profiles: Mapping[str, _ProfileVlans], edge: ResourceKey
+) -> Iterator[Problem]:
+    """Each removed VLAN on a port of *edge*, which the run deletes only after that."""
+    wire = run.snapshot.edges.get(edge.name)
+    if wire is None or wire.profile is None:
+        return
+    profile = profiles.get(vco_name(wire.profile.record))
+    if profile is None:
+        return
+    if run.deletes_first(edge, ResourceKey("Profile", profile.profile.name)):
+        return
+    users = ", ".join(key.label for key in run.users_of(edge))
+    for port, vlan_id in _carried(profile, wire, _overrides(wire)):
+        yield profile.not_removed(
+            vlan_id,
+            f"{port.on(edge.name)} carries it in the VCO, which refuses the change;"
+            f" this run cannot delete the edge first, as it is used by {users}; delete"
+            " it in a run before",
+        )
+
+
+def _added(
+    profile: _ProfileVlans, edge: str, overrides: _Rows, given_up: Collection[int]
+) -> Iterator[Problem]:
     added = profile.has.keys() - profile.had.keys()
-    for vlan_id in sorted(added & overrides.keys()):
+    for vlan_id in sorted((added & overrides.keys()).difference(given_up)):
         local = local_vlan_label(vlan_id, row_name(overrides[vlan_id]))
         yield profile.problem(
             vlan_id,
@@ -207,8 +271,7 @@ def _local_vlans(
 ) -> _LocalVlans:
     """The local VLANs of *edge*: *stored*, with what the run writes, less *waiting*."""
     key = ResourceKey("Edge", edge)
-    entries = (entry_of(change.path, LOCAL_VLANS) for change in after.changes(key))
-    written = {int(entry) for entry in entries if entry is not None}
+    written = vlans_changed(after.changes(key), LOCAL_VLANS)
     if not stored and not written:
         return _LocalVlans({}, written)
     found: dict[int, VlanName] = {}

@@ -122,9 +122,8 @@ async def test_an_edge_keeps_its_take_over_while_the_profile_keeps_the_vlan(
     assert kept(SPOKE_2, "overrides.vlans.20.address") in text
     assert stuck(SPOKE_2, "overrides.vlans.20") in text
     make_readable(fake, provider)
-    refused = (await run(fake, load(files), state)).refused or ""
-    assert "takes it over in the VCO" in refused
-    assert "give it back on the edge first" in refused
+    assert (await run(fake, load(files), state)).ok
+    assert await converged(fake, load(files), state)
 
 
 async def test_an_edge_with_an_unreadable_take_over_of_a_kept_vlan_is_written(

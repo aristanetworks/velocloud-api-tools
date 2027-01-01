@@ -42,6 +42,7 @@ from pyvelo.manage.observe import (
     read_release,
 )
 from pyvelo.manage.operations.roles import DisableBackhaul
+from pyvelo.manage.outgrown_take_overs import with_settled
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
@@ -103,6 +104,8 @@ class Planned:
     """The plan's reads of edges, with each edge that a check read."""
     lost: tuple[LostFixedIps, ...]
     """The fixed IPs that no file shows and that the run removes."""
+    previous: Mapping[ResourceKey, Flat]
+    """What was last applied, or what a rollback goes back from."""
 
     @property
     def context(self) -> Context:
@@ -437,7 +440,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         desired,
         observed_flats(seen),
     )
-    seen = with_waiting_links(seen, desired, previous)
+    seen = with_waiting_links(with_settled(seen, desired, previous), desired, previous)
     planned = plan_from(desired, previous, seen, state.unfinished, found.compared)
     managed = {key for key, _ in documents.resources()} | {*state.ids, *renames.moved}
     proposed = ProposedRun(
@@ -513,6 +516,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             forgotten.keys,
             proposed.edges,
             (*lost_fixed_ips(proposed), *await lost_on_other_edges(proposed)),
+            previous,
         )
         _ask(before_writes, run)
     except (

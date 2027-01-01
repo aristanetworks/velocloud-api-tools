@@ -5,13 +5,20 @@ the VCO holds; ABSENT is an ordinary value in each. Under a field the read holds
 what the files left as it was is one held change at that field.
 """
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
 from pyvelo.core.json import ABSENT, Value, same_json
-from pyvelo.manage.flatten import FieldPath, Flat, Leaves, path_order, starts_with
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Flat,
+    Leaves,
+    entry_of,
+    path_order,
+    starts_with,
+)
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
@@ -125,6 +132,12 @@ class ResourceComparison:
         return self.reason if isinstance(self.reason, RefusalKind) else None
 
 
+def vlans_changed(changes: Iterable[FieldChange], vlans: FieldPath) -> set[int]:
+    """The IDs of the VLANs in the map at *vlans* that *changes* touch."""
+    entries = (entry_of(change.path, vlans) for change in changes)
+    return {int(entry) for entry in entries if entry is not None}
+
+
 def same_value(a: Value, b: Value) -> bool:
     """Whether *a* and *b* are one value; ABSENT equals only itself."""
     return a is b if a is ABSENT or b is ABSENT else same_json(a, b)
@@ -148,6 +161,15 @@ def compare_field(previous: Value, desired: Value, observed: Value) -> FieldOutc
 def same_at(path: FieldPath, one: Leaves, other: Leaves) -> bool:
     """Whether *one* and *other* hold the same value at *path*, or neither has one."""
     return same_value(one.get(path, ABSENT), other.get(path, ABSENT))
+
+
+def differences(wanted: Leaves, stored: Leaves) -> Iterator[FieldChange]:
+    """Each leaf of *wanted* or *stored* that is not the same in both, as a change."""
+    for path in dict.fromkeys((*wanted, *stored)):
+        if not same_at(path, wanted, stored):
+            now = stored.get(path, ABSENT)
+            new = wanted.get(path, ABSENT)
+            yield FieldChange(path, FieldOutcome.APPLY, now, new, now)
 
 
 def compare_resource(  # noqa: PLR0913 (key, three values and four keyword options)

@@ -9,7 +9,12 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from pyvelo.manage.bindings.base import Names
-from pyvelo.manage.compare import OUTSIDE, FieldChange, ResourceComparison
+from pyvelo.manage.compare import (
+    OUTSIDE,
+    FieldChange,
+    ResourceComparison,
+    vlans_changed,
+)
 from pyvelo.manage.execute_context import Context, comparison_of, new_resources
 from pyvelo.manage.flatten import (
     FieldPath,
@@ -17,12 +22,14 @@ from pyvelo.manage.flatten import (
     render_bare,
     render_path,
     starts_with,
+    within,
 )
 from pyvelo.manage.model import RESOURCES, Edge, Resource, ResourceKey
 from pyvelo.manage.model.common import FieldProblem
-from pyvelo.manage.model.edge_overrides import OWN_PORTS
+from pyvelo.manage.model.edge_overrides import OWN_PORTS, VLAN_OVERRIDES
 from pyvelo.manage.model_path import known_steps
 from pyvelo.manage.operations.change import AssignProfile
+from pyvelo.manage.outgrown_take_overs import showing
 from pyvelo.manage.overlay import UnfitValue, written
 from pyvelo.manage.ownership import KeyedMap, Kind
 from pyvelo.manage.read import Observation, read_resource
@@ -134,6 +141,10 @@ def _problems(steps: Sequence[Step], context: Context) -> Iterator[str]:
         reading = readings.get(key) or read_resource(context.snapshot, key, names)
         if reading is None:
             continue
+        # The VCO leaves these rows as they are when it writes the profile.
+        shown = reading.outgrown.keys() & vlans_changed(step.changes, VLAN_OVERRIDES)
+        kept = [(*VLAN_OVERRIDES, str(vlan_id)) for vlan_id in shown]
+        reading = showing(reading, shown)
         try:
             value = merged_value(step, reading, context, new=False)
         except UnfitValue as error:
@@ -142,7 +153,8 @@ def _problems(steps: Sequence[Step], context: Context) -> Iterator[str]:
             yield from (
                 _told(key, problem, context)
                 for problem in error.problems
-                if not any(overlaps(problem[0], path) for path in may_change)
+                if within(problem[0], kept)
+                or not any(overlaps(problem[0], path) for path in may_change)
             )
         else:
             readings[key] = _after(step, reading, value)

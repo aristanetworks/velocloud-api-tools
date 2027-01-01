@@ -4,16 +4,16 @@ Starts from what the VCO holds, not from the files: a difference that the run le
 place stays. A module that the run cannot write stays as stored.
 """
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple, Self, final
 
-from pyvelo.core.json import ABSENT, Json
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.bindings.helpers import as_object, named_row, rows_at, stored_models
 from pyvelo.manage.bindings.interfaces_put import SWITCHED
 from pyvelo.manage.bindings.switched_rows import is_access_row
-from pyvelo.manage.compare import FieldChange, FieldOutcome, same_at
+from pyvelo.manage.compare import FieldChange, differences
 from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
@@ -152,15 +152,6 @@ class ProfileAfter:
         return any(starts_with(path, at) for path in self.before)
 
 
-def _differences(wanted: Leaves, stored: Leaves) -> Iterator[FieldChange]:
-    """Each leaf of *wanted* or *stored* that is not the same in both."""
-    for path in dict.fromkeys((*wanted, *stored)):
-        if not same_at(path, wanted, stored):
-            now = stored.get(path, ABSENT)
-            new = wanted.get(path, ABSENT)
-            yield FieldChange(path, FieldOutcome.APPLY, now, new, now)
-
-
 def _in_order(flat: Flat, first: Leaves) -> Flat:
     """*flat* with the leaves of *first* first, in their order."""
     paths = dict.fromkeys((*first, *flat.leaves))
@@ -231,7 +222,7 @@ class AfterRun:
             wanted, stored = flatten(profile).leaves, observed_flat(seen.get(key))
             written[key] = tuple(
                 change
-                for change in _differences(wanted, stored.leaves)
+                for change in differences(wanted, stored.leaves)
                 if holding_field("Profile", change.path, held) is None
             )
             settings[key] = _in_order(with_changes(stored, written[key]), wanted)

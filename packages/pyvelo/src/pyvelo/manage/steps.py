@@ -179,7 +179,7 @@ class Hold:
 class ResourceSteps:
     """One resource's steps per phase, and the changes held or refused."""
 
-    first: tuple[Write, ...] = ()
+    first: tuple[Step, ...] = ()
     """What goes before the steps of every other resource."""
     build: tuple[Step, ...] = ()
     remove: tuple[Step, ...] = ()

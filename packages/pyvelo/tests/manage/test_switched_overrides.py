@@ -335,42 +335,26 @@ async def test_switching_a_disabled_routed_port_is_refused_before_any_call(
 GE2_GUEST: Final = (
     "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [10, 20]}\n"
 )
-GUEST_OVERRIDE: Final = "  vlans:\n    20: {address: 10.2.20.1/24, advertise: true}\n"
 PORT_REFUSAL: Final = (
     "profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
     " refused while port GE2 of edge ut1-spoke-2 carries it in the VCO, which"
     " refuses the change; take it off GE2 on the edge first"
 )
-OVERRIDE_REFUSAL: Final = (
-    "profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
-    " refused while edge ut1-spoke-2 takes it over in the VCO, which would keep it"
-    " as a local VLAN of the edge; give it back on the edge first"
-)
 
 
-@pytest.mark.parametrize(
-    ("vlan_override", "refused"),
-    [("", [PORT_REFUSAL]), (GUEST_OVERRIDE, [OVERRIDE_REFUSAL])],
-)
 async def test_removing_a_vlan_an_edge_port_carries_is_refused_before_any_call(
-    tmp_path: Path, vlan_override: str, refused: list[str]
+    tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
-    guest = "  20: {address: 10.2.20.1/24}\n"
-    if vlan_override:
-        edit(folder, SPOKE_2_FILE, guest, "")
-    docs = stated(folder, remove=GE2_INHERITED, add=GE2_GUEST + vlan_override)
+    docs = stated(folder, remove=GE2_INHERITED, add=GE2_GUEST)
     assert (await run(fake, docs, state)).ok
     edit(folder, SPOKE_2_FILE, "[10, 20]", "[10]")
-    if vlan_override:
-        edit(folder, SPOKE_2_FILE, vlan_override, "")
     remove_guest_vlan(folder)
-    files = SPOKE_EDGE_FILES[:1] if vlan_override else SPOKE_EDGE_FILES
-    remove_guest_addresses(folder, *files)
+    remove_guest_addresses(folder, *SPOKE_EDGE_FILES)
     sent = len(writes(fake))
     report = await run(fake, load(folder), state)
-    assert report.refused == "\n".join(f"refused: {line}" for line in refused)
+    assert report.refused == f"refused: {PORT_REFUSAL}"
     assert len(writes(fake)) == sent
 
 

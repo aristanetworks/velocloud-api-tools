@@ -1,14 +1,15 @@
 """What a check before a run is given."""
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
+from pyvelo.manage.compare import Action
 from pyvelo.manage.edges_first import edges_first
-from pyvelo.manage.freed_vlans import freed_first
+from pyvelo.manage.freed_vlans import freed_first, vlans_given_up
 from pyvelo.manage.load import Documents
 from pyvelo.manage.local_vlan_waits import KeptVlan, kept_vlans_by_profile
 from pyvelo.manage.model import ResourceKey
@@ -22,6 +23,7 @@ from pyvelo.manage.schedule_cascade import (
     inputs_of,
     less_covered,
     steps_alone,
+    users_of,
 )
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.steps import ResourceSteps, Write
@@ -73,6 +75,37 @@ class ProposedRun:
             isinstance(step, Write) and step.source == "deviceSettings"
             for step in (*steps.first, *steps.build, *steps.remove)
         )
+
+    def gives_up(self, edge: ResourceKey) -> frozenset[int]:
+        """The VLANs that *edge*'s own write settles (see `vlans_given_up`)."""
+        return self._given_up.get(edge, frozenset())
+
+    @cached_property
+    def _given_up(self) -> Mapping[ResourceKey, frozenset[int]]:
+        wanted = self._inputs.wanted
+        return {
+            key: vlans_given_up(key, self._steps, wanted, self.seen)
+            for key in self._steps
+        }
+
+    def deleted_edges(self) -> Iterator[ResourceKey]:
+        """Each edge that the run deletes."""
+        for key, comparison in self._inputs.comparisons.items():
+            if key.kind == "Edge" and comparison.action is Action.REMOVE:
+                yield key
+
+    def deletes_first(self, edge: ResourceKey, profile: ResourceKey) -> bool:
+        """Whether *edge* is deleted before the device settings of *profile* change."""
+        if self._steps.get(edge, ResourceSteps()).first:
+            return True
+        write = self.settings_write(profile)
+        if write is None or write.phase == "build":
+            return write is None
+        return profile not in self.users_of(edge)
+
+    def users_of(self, key: ResourceKey) -> list[ResourceKey]:
+        """The resources that refer to *key* in the VCO."""
+        return users_of(key, self.seen)
 
     def writes_first(self, edge: ResourceKey, profile: ResourceKey) -> bool:
         """Whether the device settings of *edge* are written before *profile*'s.
