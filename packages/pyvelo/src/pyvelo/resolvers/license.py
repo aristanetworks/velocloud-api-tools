@@ -43,9 +43,7 @@ class LicenseResolver(BaseResolver[LicenseIdentity]):
 
     @override
     async def _load(self, context: ResolverContext) -> None:
-        request = GetEnterpriseEdgeLicenses()
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
+        request = GetEnterpriseEdgeLicenses(enterprise_id=context.enterprise_id)
 
         licenses = await self._client.license.get_enterprise_edge_licenses.send(request)
 

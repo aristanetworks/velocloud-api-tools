@@ -46,35 +46,29 @@ class Case(NamedTuple):
     username: str
     name_field: str
     name_sort: str
-    id_field: str
-    id_param: str
 
 
-CASES = [
-    Case(
-        "event/getOperatorEventsList",
-        lambda c, r, f, s: c.event.get_operator_events.where(filters=f, sort=s).send(r),
-        lambda **kw: GetOperatorEventsList(network_id=1, **kw),
-        GetOperatorEventsList.filterable,
-        "operatorUsername",
-        "gateway_name",
-        "gatewayName",
-        "gateway_id",
-        "gatewayId",
-    ),
-    Case(
-        "event/getProxyEventsList",
-        lambda c, r, f, s: c.event.get_proxy_events.where(filters=f, sort=s).send(r),
-        lambda **kw: GetProxyEventsList(enterprise_proxy_id=1, **kw),
-        GetProxyEventsList.filterable,
-        "proxyUsername",
-        "enterprise_name",
-        "enterpriseName",
-        "enterprise_id",
-        "enterpriseId",
-    ),
-]
-each_case = pytest.mark.parametrize("case", CASES, ids=["operator", "proxy"])
+OPERATOR = Case(
+    "event/getOperatorEventsList",
+    lambda c, r, f, s: c.event.get_operator_events.where(filters=f, sort=s).send(r),
+    lambda **kw: GetOperatorEventsList(network_id=1, **kw),
+    GetOperatorEventsList.filterable,
+    "operatorUsername",
+    "gateway_name",
+    "gatewayName",
+)
+PROXY = Case(
+    "event/getProxyEventsList",
+    lambda c, r, f, s: c.event.get_proxy_events.where(filters=f, sort=s).send(r),
+    lambda **kw: GetProxyEventsList(enterprise_proxy_id=1, **kw),
+    GetProxyEventsList.filterable,
+    "proxyUsername",
+    "enterprise_name",
+    "enterpriseName",
+)
+each_case = pytest.mark.parametrize(
+    "case", [OPERATOR, PROXY], ids=["operator", "proxy"]
+)
 
 
 async def _read(
@@ -201,39 +195,38 @@ async def test_a_text_field_is_sent_as_its_vco_name(
     }
 
 
-@each_case
-async def test_the_id_field_goes_to_the_request_field(
-    case: Case, mock_vco_client: MockVcoClientFactory
+async def test_the_gateway_id_goes_to_the_request_field(
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    params = await _sent(
-        mock_vco_client, case, filters=getattr(F, case.id_field).in_([3, 4])
-    )
-    assert params[case.id_param] == [3, 4]
+    params = await _sent(mock_vco_client, OPERATOR, filters=F.gateway_id.in_([3, 4]))
+    assert params["gatewayId"] == [3, 4]
     assert "filters" not in params
 
 
-@each_case
 async def test_an_id_the_request_already_sets_is_not_replaced(
-    case: Case, mock_vco_client: MockVcoClientFactory
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    request = case.build(**{case.id_field: [1]})
+    request = OPERATOR.build(gateway_id=[1])
     client = await mock_vco_client(_recording_vco([]))
     with pytest.raises(FilterError, match="already sets"):
-        _ = case.read(client, request, getattr(F, case.id_field) == 3, None)
+        _ = OPERATOR.read(client, request, F.gateway_id == 3, None)
 
 
-@each_case
-def test_an_id_test_the_vco_cannot_take_is_refused(case: Case) -> None:
+def test_an_id_test_the_vco_cannot_take_is_refused() -> None:
     with pytest.raises(
         FilterError, match=r"does not take 'not_in'.*Allowed: '==', 'in'"
     ):
-        _ = split(getattr(F, case.id_field).not_in([3]), case.spec, None)
+        _ = split(F.gateway_id.not_in([3]), OPERATOR.spec, None)
 
 
-@each_case
-def test_an_id_not_equal_is_refused_by_operator(case: Case) -> None:
+def test_the_enterprise_of_a_proxy_read_is_not_a_filter_field() -> None:
+    with pytest.raises(FilterError, match="no filter field 'enterprise_id'"):
+        _ = split(F.enterprise_id == 3, GetProxyEventsList.filterable, None)
+
+
+def test_an_id_not_equal_is_refused_by_operator() -> None:
     with pytest.raises(FilterError, match="does not take '!='"):
-        _ = split(getattr(F, case.id_field) != 3, case.spec, None)
+        _ = split(F.gateway_id != 3, OPERATOR.spec, None)
 
 
 @each_case
@@ -289,6 +282,13 @@ def test_proxy_events_need_enterprise_proxy_id() -> None:
         GetProxyEventsList()  # pyright: ignore[reportCallIssue]
 
 
+def test_proxy_events_refuse_a_list_of_enterprises() -> None:
+    with pytest.raises(ValidationError, match="enterprise_id"):
+        _ = GetProxyEventsList.model_validate(
+            {"enterprise_proxy_id": 1, "enterprise_id": [7]}
+        )
+
+
 async def test_operator_request_fields_on_the_wire(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
@@ -307,10 +307,9 @@ async def test_operator_request_fields_on_the_wire(
     assert params["quickSearch"] == "up"
 
 
-@each_case
-def test_a_refused_id_test_does_not_point_to_the_interval(case: Case) -> None:
+def test_a_refused_id_test_does_not_point_to_the_interval() -> None:
     with pytest.raises(FilterError) as raised:
-        _ = split(getattr(F, case.id_field).not_in([3]), case.spec, None)
+        _ = split(F.gateway_id.not_in([3]), OPERATOR.spec, None)
     assert "interval" not in str(raised.value)
 
 

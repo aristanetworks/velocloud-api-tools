@@ -2,6 +2,7 @@
 
 Provides:
 - Annotated validators (NoneIsZero, NoneIsMissing, CoerceInt)
+- OptionalEnterpriseId, the type of a request's enterprise
 - Composable Annotated markers (Alias, Resolvable)
 """
 
@@ -90,6 +91,13 @@ CoerceInt = BeforeValidator(_coerce_int)
 
 NoneIsMissing = BeforeValidator(_none_to_missing)
 NoneIsZero = BeforeValidator(_none_to_zero)
+
+type OptionalEnterpriseId = Annotated[int | None | MISSING, NoneIsMissing]
+"""The enterprise a request is for.
+
+None stands for the enterprise of the group that sends the request. A group without
+one sends no enterprise.
+"""
 
 
 # ---------------------------------------------------------------------------

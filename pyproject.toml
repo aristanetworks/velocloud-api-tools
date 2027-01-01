@@ -128,6 +128,8 @@ runtime-evaluated-base-classes = [
     "pydantic.RootModel",
     "pyvelo.core.VcoModel",
     "pyvelo.core.base.VcoModel",
+    "pyvelo.core.VcoRequest",
+    "pyvelo.core.base.VcoRequest",
     "pyvelo.core.PaginatedVcoModel",
     "pyvelo.core.envelopes.PaginatedVcoModel",
     "pyvelo.client.schemas.edge.EdgeObject",

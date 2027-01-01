@@ -21,19 +21,19 @@ from pyvelo.client.enums.enterprise import IpVersion, RouteTableFilterField
 from pyvelo.client.enums.metrics import FilterFieldOperator
 from pyvelo.client.filters.spec import EnumOf, Field, Integer, Text, Widen, server
 from pyvelo.client.filters.wire import FlatWire
-from pyvelo.core.base import VcoModel
+from pyvelo.core.base import VcoRequest
 from pyvelo.core.filters import EQUALITY_OPS, PATTERN_OPS, F, Op, Scalar
 
 _UNION: Final[frozenset[Op]] = frozenset({"==", "in"})
 
 
-class RouteTableRule(VcoModel):
+class RouteTableRule(VcoRequest):
     field: RouteTableFilterField
     op: FilterFieldOperator
     values: list[str]
 
 
-class RouteTableFilter(VcoModel):
+class RouteTableFilter(VcoRequest):
     rules: list[RouteTableRule]
 
 

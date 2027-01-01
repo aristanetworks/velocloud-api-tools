@@ -1,7 +1,8 @@
 """VcoModel base class, field declaration toolkit, and API types.
 
 This package is split into these submodules:
-- base: VcoModel, the base class of every model, and helpers for unset values
+- base: VcoModel, the base class of every model, VcoRequest, the base of every
+  request, and helpers for unset values
 - envelopes: the models API calls share: the JSON-RPC envelope, pages,
   confirmations and filter trees
 - errors: VcoError, the root error
@@ -26,6 +27,7 @@ from .base import (
     IdentityLookup,
     Tinyint,
     VcoModel,
+    VcoRequest,
     VcoTimestamp,
     check_time_is_never,
     missing_if_none,
@@ -52,6 +54,7 @@ from .fields import (
     CoerceInt,
     NoneIsMissing,
     NoneIsZero,
+    OptionalEnterpriseId,
     Resolvable,
     get_resolvable,
 )
@@ -197,6 +200,7 @@ __all__ = [
     "NoneIsMissing",
     "NoneIsZero",
     "Op",
+    "OptionalEnterpriseId",
     "Origin",
     "PaginatedResult",
     "PaginatedVcoModel",
@@ -221,6 +225,7 @@ __all__ = [
     "SortRef",
     "Tinyint",
     "VcoModel",
+    "VcoRequest",
     "VcoTimestamp",
     "VcoVersion",
     "VcoVersionError",

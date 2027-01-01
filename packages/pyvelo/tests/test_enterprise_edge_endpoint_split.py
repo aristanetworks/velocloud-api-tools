@@ -52,7 +52,10 @@ class TestEnterpriseEdgeWithEnums:
     def test_get_enterprise_edge_list_requires_positive_enterprise_id(self) -> None:
         schema = GetEnterpriseEdgeList.model_json_schema(by_alias=True)
 
-        assert schema["properties"]["enterpriseId"]["minimum"] == 1
+        assert schema["properties"]["enterpriseId"]["anyOf"] == [
+            {"type": "integer", "minimum": 1},
+            {"type": "null"},
+        ]
         with pytest.raises(ValidationError):
             _ = GetEnterpriseEdgeList(enterprise_id=0)
 

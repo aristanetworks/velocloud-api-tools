@@ -8,12 +8,18 @@ from typing import Annotated
 
 from pydantic import MISSING, Field
 
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, GatewayIdentity
 
 
-class GetCurrentRevokedCertificates(VcoModel):
+class GetCurrentRevokedCertificates(VcoRequest):
     after_revocation_date: VcoTimestamp | MISSING = Field(
         MISSING, description="Only return certificates revoked after this date"
     )
@@ -33,8 +39,8 @@ class RevokedCertificatesResult(VcoModel):
     revoked_gateways: list[RevokedCertificateResult] | None | MISSING = MISSING
 
 
-class GetEdgeCsr(VcoModel):
-    enterprise_id: int | MISSING = MISSING
+class GetEdgeCsr(VcoRequest):
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
 
 
@@ -48,7 +54,7 @@ class EdgeCsrResult(VcoModel):
     ] = MISSING
 
 
-class GetEdgePendingCsrs(VcoModel):
+class GetEdgePendingCsrs(VcoRequest):
     after: str | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
@@ -65,11 +71,11 @@ class PendingCsrResult(VcoModel):
     enterprise_id: int | None | MISSING = MISSING
 
 
-class RenewEdgeCertificate(VcoModel):
+class RenewEdgeCertificate(VcoRequest):
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
-    enterprise_id: int | MISSING = Field(
+    enterprise_id: OptionalEnterpriseId = Field(
         MISSING, description="VCO enterprise ID; omit to use the session enterprise"
     )
 
@@ -79,7 +85,7 @@ class RenewEdgeCertificateResult(VcoModel):
     rows: int | None | MISSING = MISSING
 
 
-class GetGatewayCsr(VcoModel):
+class GetGatewayCsr(VcoRequest):
     gateway_id: Annotated[int, Resolvable(GatewayIdentity, lambda i: i.id)]
 
 
@@ -93,7 +99,7 @@ class GatewayCsrResult(VcoModel):
     ] = MISSING
 
 
-class GetGatewayPendingCsrs(VcoModel):
+class GetGatewayPendingCsrs(VcoRequest):
     gateway_id: Annotated[
         int | MISSING, Resolvable(GatewayIdentity, lambda i: i.id)
     ] = MISSING

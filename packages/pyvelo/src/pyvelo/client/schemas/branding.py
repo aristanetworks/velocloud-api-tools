@@ -4,13 +4,19 @@ from typing import Annotated, Any
 
 from pydantic import MISSING, model_validator
 
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 
 
-class GetBrandingAsset(VcoModel):
+class GetBrandingAsset(VcoRequest):
     asset_name: str
     network_id: int | MISSING = MISSING
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     enterprise_proxy_id: int | MISSING = MISSING
 
 
@@ -29,7 +35,7 @@ class BrandingAssetResult(VcoModel):
         return data
 
 
-class GetBrandingAssetBlob(VcoModel):
+class GetBrandingAssetBlob(VcoRequest):
     asset_name: str
     blob_id: int
 

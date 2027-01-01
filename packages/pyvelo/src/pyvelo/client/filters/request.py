@@ -3,11 +3,11 @@
 from collections.abc import Mapping
 from typing import Any, ClassVar, Final, NamedTuple, override
 
-from pydantic import AliasChoices, ConfigDict, model_validator
+from pydantic import AliasChoices, model_validator
 from pydantic.fields import FieldInfo
 
 from pyvelo.client.filters.spec import FilterSpec
-from pyvelo.core.base import VcoModel
+from pyvelo.core.base import VcoRequest
 
 _RAW_FILTERS = (
     "a filter set on the request skips pyvelo's field, operator and ID checks and "
@@ -45,10 +45,9 @@ class _Refused(NamedTuple):
     reason: str
 
 
-class FilterableRequest(VcoModel):
+class FilterableRequest(VcoRequest):
     """A request whose filters and sort reach the VCO only through the operation."""
 
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
     filterable: ClassVar[FilterSpec[Any]]
     _refused: ClassVar[tuple[_Refused, ...]] = ()
 

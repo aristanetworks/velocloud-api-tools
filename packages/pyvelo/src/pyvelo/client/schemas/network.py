@@ -16,12 +16,12 @@ from pyvelo.client.enums.network import (
     GetNetworkGatewaysWith,
 )
 from pyvelo.client.schemas.edge import EdgeObject
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import Alias, VcoModel, VcoRequest, VcoTimestamp
 
 # --- Existing schemas (getNetworkEnterprises) ---
 
 
-class GetNetworkEnterprises(VcoModel):
+class GetNetworkEnterprises(VcoRequest):
     network_id: int | MISSING = MISSING
     enterprises: list[int] | MISSING = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
@@ -41,7 +41,7 @@ class GetNetworkEnterprisesResultItem(VcoModel):
 # --- getApiTokens ---
 
 
-class GetNetworkApiTokens(VcoModel):
+class GetNetworkApiTokens(VcoRequest):
     network_id: int | MISSING = MISSING
 
 
@@ -56,7 +56,7 @@ class GetNetworkApiTokensResultItem(VcoModel):
 # --- getEligibleReplacementGateways ---
 
 
-class GetEligibleReplacementGateways(VcoModel):
+class GetEligibleReplacementGateways(VcoRequest):
     gateway_id: int
     service_states: list[str] | MISSING = MISSING
     roles: list[str] | MISSING = MISSING
@@ -73,7 +73,7 @@ class GetEligibleReplacementGatewaysResultItem(VcoModel):
 # --- getNetworkCloneableEnterprises ---
 
 
-class GetNetworkCloneableEnterprises(VcoModel):
+class GetNetworkCloneableEnterprises(VcoRequest):
     network_id: int
 
 
@@ -86,7 +86,7 @@ class GetNetworkCloneableEnterprisesResultItem(VcoModel):
 # --- getNetworkConfigurations ---
 
 
-class GetNetworkConfigurations(VcoModel):
+class GetNetworkConfigurations(VcoRequest):
     network_id: int
     with_: Annotated[list[GetNetworkConfigurationsWith] | MISSING, Alias("with")] = (
         MISSING
@@ -105,7 +105,7 @@ class GetNetworkConfigurationsResultItem(VcoModel):
 # --- getNetworkGatewayPools ---
 
 
-class GetNetworkGatewayPools(VcoModel):
+class GetNetworkGatewayPools(VcoRequest):
     network_id: int
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
     with_: Annotated[list[GetNetworkGatewayPoolsWith] | MISSING, Alias("with")] = (
@@ -124,7 +124,7 @@ class GetNetworkGatewayPoolsResultItem(VcoModel):
 # --- getNetworkGateways ---
 
 
-class GetNetworkGateways(VcoModel):
+class GetNetworkGateways(VcoRequest):
     network_id: int | MISSING = MISSING
     logical_ids: list[str] | MISSING = MISSING
     gateway_ids: list[int] | MISSING = MISSING
@@ -145,7 +145,7 @@ class GetNetworkGatewaysResultItem(VcoModel):
 # --- getNetworkOperatorUsers ---
 
 
-class GetNetworkOperatorUsers(VcoModel):
+class GetNetworkOperatorUsers(VcoRequest):
     network_id: int
 
 

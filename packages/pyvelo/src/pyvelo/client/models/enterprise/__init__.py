@@ -15,6 +15,7 @@ from .custom_app import (
 from .gateway import Gateway
 from .network_segment import (
     NetworkSegmentData,
+    NewNetworkSegmentData,
 )
 from .object_group import (
     AddressGroupEntry,
@@ -88,6 +89,7 @@ __all__ = [  # noqa: RUF022
     "TunnelingProtocol",
     "Gateway",
     "NetworkSegmentData",
+    "NewNetworkSegmentData",
     "ServiceConfiguration",
     "ServiceQosUsage",
     "ServiceEdgeUsage",

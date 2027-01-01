@@ -5,11 +5,16 @@ from typing import Annotated, Any
 from pydantic import MISSING
 
 from pyvelo.client.enums.monitoring import GetReplicationStatusWith
-from pyvelo.core import Alias, VcoModel
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+)
 
 
-class GetReplicationStatus(VcoModel):
-    enterprise_id: int | MISSING = MISSING
+class GetReplicationStatus(VcoRequest):
+    enterprise_id: OptionalEnterpriseId = MISSING
     with_: Annotated[list[GetReplicationStatusWith] | MISSING, Alias("with")] = MISSING
 
 
@@ -23,8 +28,8 @@ class ReplicationStatusResult(VcoModel):
     storage: dict[str, Any] | None | MISSING = MISSING
 
 
-class GetReplicationBlob(VcoModel):
-    enterprise_id: int | MISSING = MISSING
+class GetReplicationBlob(VcoRequest):
+    enterprise_id: OptionalEnterpriseId = MISSING
 
 
 class ReplicationBlobResult(VcoModel):

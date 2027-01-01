@@ -4,10 +4,10 @@ from typing import Any, ClassVar
 
 from pydantic import MISSING, ConfigDict
 
-from pyvelo.core import VcoModel
+from pyvelo.core import VcoModel, VcoRequest
 
 
-class GetVcoDbDiagnostics(VcoModel):
+class GetVcoDbDiagnostics(VcoRequest):
     pass
 
 

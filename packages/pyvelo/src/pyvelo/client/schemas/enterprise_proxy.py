@@ -18,8 +18,10 @@ from pyvelo.client.enums.enterprise_proxy import (
 )
 from pyvelo.core import (
     Alias,
+    OptionalEnterpriseId,
     Tinyint,
     VcoModel,
+    VcoRequest,
     VcoTimestamp,
 )
 
@@ -65,7 +67,7 @@ __all__ = [
 # --- get_enterprise_proxy (enterpriseProxy/getEnterpriseProxy) ---
 
 
-class GetEnterpriseProxy(VcoModel):
+class GetEnterpriseProxy(VcoRequest):
     id_: Annotated[
         int | MISSING,
         Alias("id"),
@@ -134,7 +136,7 @@ class EnterpriseProxyResult(VcoModel):
 # --- get_enterprise_proxies (enterpriseProxy/getEnterpriseProxies) ---
 
 
-class GetEnterpriseProxies(VcoModel):
+class GetEnterpriseProxies(VcoRequest):
     pass
 
 
@@ -151,7 +153,7 @@ class EnterpriseProxyItem(VcoModel):
 # --- get_enterprise_proxy_edges (enterpriseProxy/getEnterpriseProxyEdges) ---
 
 
-class GetEnterpriseProxyEdges(VcoModel):
+class GetEnterpriseProxyEdges(VcoRequest):
     enterprise_proxy_id: int
 
 
@@ -171,7 +173,7 @@ class EnterpriseProxyEdgeItem(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyEnterprises) ---
 
 
-class GetEnterpriseProxyEnterprises(VcoModel):
+class GetEnterpriseProxyEnterprises(VcoRequest):
     enterprise_proxy_id: Annotated[
         int | MISSING,
         Field(
@@ -212,7 +214,7 @@ class EnterpriseProxyEnterpriseItem(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyGatewayPools) ---
 
 
-class GetEnterpriseProxyGatewayPools(VcoModel):
+class GetEnterpriseProxyGatewayPools(VcoRequest):
     enterprise_proxy_id: int
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
     with_: Annotated[
@@ -223,7 +225,7 @@ class GetEnterpriseProxyGatewayPools(VcoModel):
 # --- get_enterprise_proxy_gateways (enterpriseProxy/getEnterpriseProxyGateways) ---
 
 
-class GetEnterpriseProxyGateways(VcoModel):
+class GetEnterpriseProxyGateways(VcoRequest):
     enterprise_proxy_id: int
     with_: Annotated[list[GetEnterpriseProxyGatewaysWith] | MISSING, Alias("with")] = (
         MISSING
@@ -247,7 +249,7 @@ class EnterpriseProxyGatewayItem(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyOperatorProfiles) ---
 
 
-class GetEnterpriseProxyOperatorProfiles(VcoModel):
+class GetEnterpriseProxyOperatorProfiles(VcoRequest):
     enterprise_proxy_id: int
     with_: Annotated[
         list[GetEnterpriseProxyOperatorProfilesWith] | MISSING, Alias("with")
@@ -271,8 +273,8 @@ class EnterpriseProxyOperatorProfileItem(VcoModel):
 # --- get_enterprise_proxy_property (enterpriseProxy/getEnterpriseProxyProperty) ---
 
 
-class GetEnterpriseProxyProperty(VcoModel):
-    enterprise_id: int | MISSING = MISSING
+class GetEnterpriseProxyProperty(VcoRequest):
+    enterprise_id: OptionalEnterpriseId = MISSING
     name: str
     id_: Annotated[int | MISSING, Alias("id")] = Field(
         default=MISSING,
@@ -293,14 +295,14 @@ class EnterpriseProxyPropertyResult(VcoModel):
 # --- get_enterprise_proxy_api_tokens (enterpriseProxy/getApiTokens) ---
 
 
-class GetEnterpriseProxyApiTokens(VcoModel):
+class GetEnterpriseProxyApiTokens(VcoRequest):
     enterprise_proxy_id: int | MISSING = MISSING
 
 
 # --- get_enterprise_proxy_user (enterpriseProxy/getEnterpriseProxyUser) ---
 
 
-class GetEnterpriseProxyUser(VcoModel):
+class GetEnterpriseProxyUser(VcoRequest):
     enterprise_proxy_id: int
     id_: Annotated[int, Alias("id")]
     username: str | MISSING = MISSING
@@ -325,7 +327,7 @@ class EnterpriseProxyUserResult(VcoModel):
 # --- get_enterprise_proxy_users (enterpriseProxy/getEnterpriseProxyUsers) ---
 
 
-class GetEnterpriseProxyUsers(VcoModel):
+class GetEnterpriseProxyUsers(VcoRequest):
     enterprise_proxy_id: int
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
 
@@ -350,7 +352,7 @@ class EnterpriseProxyUserItem(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyConfigurations) ---
 
 
-class GetEnterpriseProxyConfigurations(VcoModel):
+class GetEnterpriseProxyConfigurations(VcoRequest):
     enterprise_proxy_id: int
 
 
@@ -369,7 +371,7 @@ class EnterpriseProxyConfigurationItem(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyEdgeInventory) ---
 
 
-class GetEnterpriseProxyEdgeInventory(VcoModel):
+class GetEnterpriseProxyEdgeInventory(VcoRequest):
     enterprise_proxy_id: int
 
 
@@ -384,7 +386,7 @@ class EnterpriseProxyEdgeInventoryItem(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyRateLimits) ---
 
 
-class GetEnterpriseProxyRateLimits(VcoModel):
+class GetEnterpriseProxyRateLimits(VcoRequest):
     enterprise_proxy_id: int
 
 
@@ -398,7 +400,7 @@ class EnterpriseProxyRateLimitsResult(VcoModel):
 # --- get_enterprise_proxy_services (enterpriseProxy/getEnterpriseProxyServices) ---
 
 
-class GetEnterpriseProxyServices(VcoModel):
+class GetEnterpriseProxyServices(VcoRequest):
     enterprise_proxy_id: int
 
 
@@ -416,7 +418,7 @@ class EnterpriseProxyServiceItem(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyCapabilities) ---
 
 
-class GetEnterpriseProxyCapabilities(VcoModel):
+class GetEnterpriseProxyCapabilities(VcoRequest):
     enterprise_proxy_id: int
 
 
@@ -428,7 +430,7 @@ class EnterpriseProxyCapabilitiesResult(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyCloneableEnterprises) ---
 
 
-class GetEnterpriseProxyCloneableEnterprises(VcoModel):
+class GetEnterpriseProxyCloneableEnterprises(VcoRequest):
     enterprise_proxy_id: int
 
 
@@ -444,7 +446,7 @@ class EnterpriseProxyCloneableEnterpriseItem(VcoModel):
 # (enterpriseProxy/getEnterpriseProxyEnterprisesWithProperty)  # noqa: ERA001 (a method name)
 
 
-class GetEnterpriseProxyEnterprisesWithProperty(VcoModel):
+class GetEnterpriseProxyEnterprisesWithProperty(VcoRequest):
     enterprise_proxy_id: int
     name: str
     value: str

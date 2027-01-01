@@ -34,9 +34,7 @@ class ProfileResolver(BaseResolver[ProfileIdentity]):
 
     @override
     async def _load(self, context: ResolverContext) -> None:
-        request = GetEnterpriseConfigurations()
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
+        request = GetEnterpriseConfigurations(enterprise_id=context.enterprise_id)
 
         profiles = await self._client.enterprise.get_enterprise_configurations.send(
             request

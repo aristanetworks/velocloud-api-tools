@@ -55,10 +55,9 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
     async def _load(self, context: ResolverContext) -> None:
         """Fetch all edges for the enterprise and populate lookup tables."""
         request = GetEnterpriseEdges(
+            enterprise_id=context.enterprise_id,
             fields_needed=list(_KEPT_FIELDS),
         )
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
 
         edges = await self._client.enterprise.get_enterprise_edges.where(
             filters=EVERY_EDGE_STATE

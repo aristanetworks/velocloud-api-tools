@@ -36,6 +36,7 @@ from pyvelo.client.schemas.edge import (
     GetEdgeConfigurationStack,
     GetEdgeSdwanPeers,
     GetEdgeSdwanPeersSortBy,
+    NewSite,
     PathStatusCounts,
     Site,
 )
@@ -247,6 +248,7 @@ __all__ = [
     "NetflowCollectorService",
     "NetflowFilterService",
     "NetworkSegment",
+    "NewSite",
     "NsdBgpFilter",
     "NsdGatewayConfig",
     "NvsViaEdgeService",

@@ -16,7 +16,12 @@ from pyvelo.client.enums.firewall_log import (
 )
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.search import ReplyForm, SearchRow, search_method
-from pyvelo.core import ApiInterval, PaginatedVcoModel, VcoModel
+from pyvelo.core import (
+    ApiInterval,
+    OptionalEnterpriseId,
+    PaginatedVcoModel,
+    VcoModel,
+)
 
 __all__ = [
     "ENGINE_CODES",
@@ -251,7 +256,7 @@ class FirewallLogEntry(VcoModel):
 class GetFirewallLogs(PaginatedVcoModel):
     """A read of an enterprise's firewall logs over an interval."""
 
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     """The enterprise; the session's own when unset."""
     interval: ApiInterval
     """Both ends inclusive; an unset end is now."""

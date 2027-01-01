@@ -5,13 +5,19 @@ from typing import Annotated, Any
 from pydantic import MISSING
 
 from pyvelo.client.enums.gateway import GetMigrationGatewaysWith
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, GatewayIdentity
 
 
-class GetMigrationActions(VcoModel):
-    enterprise_id: int | MISSING = MISSING
+class GetMigrationActions(VcoRequest):
+    enterprise_id: OptionalEnterpriseId = MISSING
     gateway_id: Annotated[int, Resolvable(GatewayIdentity, lambda i: i.id)]
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
@@ -36,8 +42,8 @@ class MigrationActionResult(VcoModel):
     data: dict[str, Any] | None | MISSING = MISSING
 
 
-class GetMigrationGateways(VcoModel):
-    enterprise_id: int | MISSING = MISSING
+class GetMigrationGateways(VcoRequest):
+    enterprise_id: OptionalEnterpriseId = MISSING
     gateway_id: Annotated[
         int | MISSING, Resolvable(GatewayIdentity, lambda i: i.id)
     ] = MISSING

@@ -4,10 +4,16 @@ from typing import Annotated, Any
 
 from pydantic import MISSING, RootModel, model_validator
 
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.core import (
+    Alias,
+    OptionalEnterpriseId,
+    VcoModel,
+    VcoRequest,
+    VcoTimestamp,
+)
 
 
-class GetUserTypeRoles(VcoModel):
+class GetUserTypeRoles(VcoRequest):
     user_type: str = "ENTERPRISE"
     network_id: int | MISSING = MISSING
 
@@ -22,8 +28,8 @@ class RoleResult(VcoModel):
     modified: VcoTimestamp | None | MISSING = MISSING
 
 
-class GetRoleCustomizations(VcoModel):
-    enterprise_id: int | MISSING = MISSING
+class GetRoleCustomizations(VcoRequest):
+    enterprise_id: OptionalEnterpriseId = MISSING
     role_customization_level: str
     network_id: int | MISSING = MISSING
     user_id: int | MISSING = MISSING
@@ -45,7 +51,7 @@ class RoleCustomizationResult(VcoModel):
         return data
 
 
-class GetEligiblePrivilegesForCustomization(VcoModel):
+class GetEligiblePrivilegesForCustomization(VcoRequest):
     role_id: int
     application_id: int | MISSING = MISSING
 
@@ -57,7 +63,7 @@ class EligiblePrivilegeResult(VcoModel):
     granted: bool | None | MISSING = MISSING
 
 
-class GetRoleCustomizationPrivileges(VcoModel):
+class GetRoleCustomizationPrivileges(VcoRequest):
     id_: Annotated[int, Alias("id")]
 
 
@@ -68,7 +74,7 @@ class RoleCustomizationPrivilegeResult(VcoModel):
     granted: bool | None | MISSING = MISSING
 
 
-class GetSessionPrivileges(VcoModel):
+class GetSessionPrivileges(VcoRequest):
     pass
 
 

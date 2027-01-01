@@ -7,8 +7,6 @@ from datetime import UTC, datetime
 from functools import cached_property
 from typing import Final, NamedTuple, final
 
-from pydantic import MISSING
-
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterprise
@@ -318,9 +316,7 @@ async def open_tenant(
     enterprise = await checked_read(
         "the enterprise",
         client.enterprise.get_enterprise.send(
-            GetEnterprise(
-                enterprise_id=MISSING if enterprise_id is None else enterprise_id
-            )
+            GetEnterprise(enterprise_id=enterprise_id)
         ),
     )
     own = enterprise.id_

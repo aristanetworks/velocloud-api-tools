@@ -70,11 +70,9 @@ class ApplicationResolver(BaseResolver[ApplicationIdentity]):
 
     @override
     async def _load(self, context: ResolverContext) -> None:
-        request = GetRoutableApplications()
-        if context.enterprise_id is not None:
-            request.enterprise_id = context.enterprise_id
-        if context.edge_id is not None:
-            request.edge_id = context.edge_id
+        request = GetRoutableApplications(
+            enterprise_id=context.enterprise_id, edge_id=context.edge_id
+        )
 
         result = await self._client.configuration.get_applications.send(request)
 

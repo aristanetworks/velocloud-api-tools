@@ -42,8 +42,10 @@ from pyvelo.core import (
     Alias,
     ApiFilterTree,
     ApiInterval,
+    OptionalEnterpriseId,
     PaginatedVcoModel,
     VcoModel,
+    VcoRequest,
     VcoTimestamp,
     as_utc,
 )
@@ -133,7 +135,7 @@ class GetEnterpriseEventsItem(VcoModel):
 
 
 class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     edge_id: list[int] | int | MISSING = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
         default=MISSING, init=False
@@ -208,7 +210,7 @@ def event_type_set(types: EventTypeInput) -> tuple[EventType | str, ...]:
     return values
 
 
-class EventTypeRule(VcoModel):
+class EventTypeRule(VcoRequest):
     field: Literal["event"] = "event"
     op: Literal["is"] = "is"
     values: list[str]
@@ -219,7 +221,7 @@ class EventTypeRule(VcoModel):
         return cls(values=list(event_type_set(types)))
 
 
-class CreatedRule(VcoModel):
+class CreatedRule(VcoRequest):
     field: Literal["created"] = "created"
     op: CreatedOperator
     values: tuple[str]
@@ -230,7 +232,7 @@ class CreatedRule(VcoModel):
         return cls(op=op, values=(as_utc(when).strftime(_CREATED_TIME_FORMAT),))
 
 
-class IdRule(VcoModel):
+class IdRule(VcoRequest):
     field: Literal["id"] = "id"
     op: IdOperator
     values: tuple[int]
@@ -246,7 +248,7 @@ type EventRule = Annotated[
 ]
 
 
-class EventPageFilter(VcoModel):
+class EventPageFilter(VcoRequest):
     rules: list[EventRule]
     limit: int = Field(ge=1)
 
@@ -260,7 +262,7 @@ class EventPageFilter(VcoModel):
 
 
 class GetEnterpriseEventPage(PaginatedVcoModel):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     interval: ApiInterval
     edge_id: list[int] | int | MISSING = MISSING
     filter: EventPageFilter
@@ -306,7 +308,7 @@ class EnterpriseAlertItem(VcoModel):
 
 
 class GetEnterpriseAlertsList(FilterableRequest, PaginatedVcoModel):
-    enterprise_id: int | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     interval: ApiInterval
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
         default=MISSING, init=False
@@ -362,7 +364,7 @@ class OperatorEventItem(VcoModel):
 
 class GetProxyEventsList(_EventListRequest):
     enterprise_proxy_id: int  # The VCO refuses a proxy event read without it.
-    enterprise_id: list[int] | MISSING = MISSING
+    enterprise_id: OptionalEnterpriseId = MISSING
     sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = Field(
         default=MISSING, init=False
     )

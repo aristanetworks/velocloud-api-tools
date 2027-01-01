@@ -10,6 +10,7 @@ from pydantic import MISSING
 from pyvelo.core import (
     Alias,
     VcoModel,
+    VcoRequest,
     VcoTimestamp,
 )
 
@@ -26,7 +27,7 @@ __all__ = [
 # --- get_enterprise_user (enterpriseUser/getEnterpriseUser) ---
 
 
-class GetEnterpriseUser(VcoModel):
+class GetEnterpriseUser(VcoRequest):
     id_: Annotated[int, Alias("id")]
     username: str | MISSING = MISSING
 
@@ -54,7 +55,7 @@ class EnterpriseUserResult(VcoModel):
 # --- get_enterprise_user_api_tokens (enterpriseUser/getApiTokens) ---
 
 
-class GetEnterpriseUserApiTokens(VcoModel):
+class GetEnterpriseUserApiTokens(VcoRequest):
     id_: Annotated[int, Alias("id")]
 
 
@@ -70,7 +71,7 @@ class EnterpriseUserApiTokenItem(VcoModel):
 # --- get_enterprise_users_status (enterpriseUser/getEnterpriseUsersStatus) ---
 
 
-class GetEnterpriseUsersStatus(VcoModel):
+class GetEnterpriseUsersStatus(VcoRequest):
     user_ids: list[int]
 
 
