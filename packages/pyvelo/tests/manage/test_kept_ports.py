@@ -1,22 +1,19 @@
 import shutil
 from collections.abc import Callable, Mapping
-from copy import deepcopy
 from pathlib import Path
-from typing import Any, Final, NamedTuple
+from typing import Final, NamedTuple
 
 import pytest
 from execute_helpers import (
-    configuration_named,
     converged,
-    device_settings_row,
     finished_after_each_stop,
     run,
     updates,
     writes,
 )
 from fake_vco import UPDATE, FakeVco
-from fake_vco_seed import Row
 from fill_helpers import row_named
+from port_views import Carried, view, watched
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.run_report import render_report
 from pyvelo.manage.state import Building, Sending
@@ -46,11 +43,6 @@ from vlan_override_helpers import (
 
 type Edit = Callable[[Path], None]
 type Start = tuple[FakeVco, Path, Path]
-
-
-class Carried(NamedTuple):
-    vlans: tuple[int, ...]
-    untagged: int | str | None = None
 
 
 SPOKE_3: Final = ResourceKey("Edge", "ut1-spoke-3")
@@ -105,15 +97,16 @@ class Case(NamedTuple):
     told: str = "GE1 and VLAN 20"
 
 
+WITH_GE2: Final = "GE1, GE2 and VLAN 20"
 TWICE: Final = (SPOKE_2, SPOKE, SPOKE_2)
-TWICE_AND_ANOTHER: Final = (SPOKE_2, SPOKE, SPOKE_1, SPOKE_2)
+BOTH_TWICE: Final = (SPOKE_1, SPOKE_2, SPOKE, SPOKE_1, SPOKE_2)
 ON_10: Final = Carried((10,))
 ON_20: Final = Carried((20,))
 ON_21: Final = Carried((21,))
 
 
 def with_id_changed(port: str, old: Carried, new: Carried, *more: Edit) -> Case:
-    return Case((*more, own(port)), (guest_to_21,), (old, new), TWICE_AND_ANOTHER)
+    return Case((*more, own(port)), (guest_to_21,), (old, new), BOTH_TWICE, WITH_GE2)
 
 
 CASES: Final[Mapping[str, Case]] = {
@@ -132,7 +125,8 @@ CASES: Final[Mapping[str, Case]] = {
         (profile_port(ON_CORP, ON_GUEST), own("{mode: disabled}")),
         (guest_to_21,),
         (None, None),
-        TWICE_AND_ANOTHER,
+        BOTH_TWICE,
+        WITH_GE2,
     ),
     "another ID, with a pool, a fixed IP and no advertising": with_id_changed(
         ACCESS, ON_20, ON_21, rewrite_edge(GUEST, POOLED), quiet_guest
@@ -210,43 +204,6 @@ async def test_an_edge_is_written_at_most_twice_as_another_vlan_changes(
     assert [step.resource for step in steps] == list(TWICE)
 
 
-class View(NamedTuple):
-    carried: Carried | None
-    vlans: Mapping[int, Row]
-
-
-def _settings(row: Row) -> Row:
-    shown = ("cidrIp", "cidrPrefix", "netmask", "advertise", "dhcp", "fixedIp")
-    dhcp = {key: value for key, value in row["dhcp"].items() if key != "override"}
-    return deepcopy({key: row.get(key) for key in shown} | {"dhcp": dhcp})
-
-
-def view(fake: FakeVco, state: Path, edge: ResourceKey = SPOKE_2) -> View:
-    lan = edge_device_settings(fake, state, edge)["lan"]
-    spoke = device_settings_row(fake, configuration_named(fake, SPOKE.name))["data"]
-    inherited = spoke["models"]["edge6X0"]["lan"]["interfaces"]
-    rows = [*(lan.get("interfaces") or []), *inherited]
-    port = next(row for row in rows if row["name"] == "GE1")
-    carried = Carried(tuple(port["vlanIds"]), port.get("untaggedVlan"))
-    return View(
-        None if port.get("disabled") else carried,
-        {row["vlanId"]: _settings(row) for row in lan["networks"]},
-    )
-
-
-def watched(fake: FakeVco, state: Path) -> list[View]:
-    views = [view(fake, state)]
-    before = fake.after.get(UPDATE)
-
-    def look(params: dict[str, Any], result: Any) -> None:
-        if before is not None:
-            before(params, result)
-        views.append(view(fake, state))
-
-    fake.after[UPDATE] = look
-    return views
-
-
 async def ready(root: Path, case: Case) -> Start:
     fake, state, files = await applied(root)
     for change in case.before:
@@ -267,7 +224,7 @@ async def test_a_port_keeps_its_vlan_until_the_edge_moves_both(
     tmp_path: Path, case: Case
 ) -> None:
     fake, state, files = await started(tmp_path, case)
-    views = watched(fake, state)
+    views = watched(fake, view)
     report = await run(fake, load(files), state)
     assert report.ok, render_report(report)
     assert report.schedule is not None
@@ -275,7 +232,8 @@ async def test_a_port_keeps_its_vlan_until_the_edge_moves_both(
     assert tuple(step.resource for step in steps) == case.order
     first = "write Edge ut1-spoke-2 device settings"
     told = f" (keeps {case.told} until the profile is written)" if case.told else ""
-    assert render_step(steps[0]).startswith(first + told)
+    step = next(step for step in steps if step.resource == SPOKE_2)
+    assert render_step(step).startswith(first + told)
     old, new = case.carried
     assert (views[0].carried, views[-1].carried) == case.carried
     for now in views:
@@ -297,16 +255,21 @@ async def test_a_run_that_keeps_a_port_is_finished_after_any_stop(
     await finished_after_each_stop((fake, state), files)
 
 
-TWO_WRITES: Final = {name: case for name, case in CASES.items() if case.told}
+STOPS: Final = [
+    pytest.param(case, limit, id=f"{name}, {limit}")
+    for name, case in CASES.items()
+    if case.told
+    for limit in range(1, len(case.order))
+]
+STOPS_OF_BOTH_TWICE: Final = range(1, len(BOTH_TWICE))
 
 
-@pytest.mark.parametrize("limit", [1, 2])
-@pytest.mark.parametrize("case", TWO_WRITES.values(), ids=TWO_WRITES.keys())
+@pytest.mark.parametrize(("case", "limit"), STOPS)
 async def test_a_stopped_run_is_undone_by_the_earlier_files(
     tmp_path: Path, case: Case, limit: int
 ) -> None:
     fake, state, files = await ready(tmp_path, case)
-    start = view(fake, state)
+    start = view(fake)
     earlier = shutil.copytree(files, tmp_path / "earlier")
     for change in case.changes:
         change(files)
@@ -315,7 +278,7 @@ async def test_a_stopped_run_is_undone_by_the_earlier_files(
     assert report.executed.done == limit
     report = await run(fake, load(earlier), state)
     assert report.ok, render_report(report)
-    assert view(fake, state) == start
+    assert view(fake) == start
     assert await converged(fake, load(earlier), state)
 
 
@@ -329,7 +292,7 @@ def leave_guest(files: Path) -> None:
     edit(files, SPOKE_2_FILE, ACCESS, CORP)
 
 
-@pytest.mark.parametrize("limit", [1, 2])
+@pytest.mark.parametrize("limit", STOPS_OF_BOTH_TWICE)
 @pytest.mark.parametrize(
     ("other", "carried"),
     [(guest_to_22, Carried((22,))), (leave_guest, ON_10)],
@@ -342,7 +305,7 @@ async def test_a_stopped_run_is_followed_by_files_with_another_end(
     guest_to_21(files)
     other(third)
     assert (await run(fake, load(files), state, limit=limit)).executed is not None
-    views = watched(fake, state)
+    views = watched(fake, view)
     report = await run(fake, load(third), state)
     assert report.ok, render_report(report)
     assert {now.carried for now in views} == {ON_20, carried}
@@ -373,7 +336,7 @@ async def refused(fake: FakeVco, files: Path, state: Path) -> str:
     return report.refused
 
 
-@pytest.mark.parametrize("limit", [1, 2])
+@pytest.mark.parametrize("limit", STOPS_OF_BOTH_TWICE)
 @pytest.mark.parametrize("hand", [move_by_hand, readdress_by_hand])
 async def test_a_change_made_in_the_vco_after_a_stop_is_not_overwritten(
     tmp_path: Path, hand: Hand, limit: int
@@ -382,9 +345,9 @@ async def test_a_change_made_in_the_vco_after_a_stop_is_not_overwritten(
     guest_to_21(files)
     assert (await run(fake, load(files), state, limit=limit)).executed is not None
     hand(fake, state)
-    changed = view(fake, state)
+    changed = view(fake)
     _ = await refused(fake, files, state)
-    assert view(fake, state) == changed
+    assert view(fake) == changed
 
 
 @pytest.mark.parametrize("hand", [readdress_by_hand, break_lease])
@@ -427,21 +390,25 @@ async def test_each_edge_of_a_profile_gets_the_writes_it_needs(tmp_path: Path) -
         first.read_text().replace("  GE1: {}\n", "")
         + f"overrides:\n  interfaces:\n    GE1: {CORP}\n"
     )
-    views = watched(fake, state)
+    views = watched(fake, view)
     report = await run(fake, load(files), state)
     assert report.ok, render_report(report)
     assert report.schedule is not None
     until = "until the profile is written"
     assert [render_step(step) for step in report.schedule.steps] == [
-        f"write Edge ut1-spoke-1 device settings (keeps GE1 {until})",
-        f"write Edge ut1-spoke-2 device settings (keeps GE1 and VLAN 20 {until})",
+        *(
+            f"write Edge {edge.name} device settings"
+            f" (keeps GE1, GE2 and VLAN 20 {until})"
+            for edge in (SPOKE_1, SPOKE_2)
+        ),
+        f"write Edge ut1-spoke-3 device settings (keeps GE2 and VLAN 20 {until})",
         "write Profile ut1-spoke device settings",
         "write Edge ut1-spoke-1 device settings",
         "write Edge ut1-spoke-2 device settings",
         "write Edge ut1-spoke-3 device settings",
     ]
     assert {now.carried for now in views} == {ON_20, ON_21}
-    assert view(fake, state, SPOKE_1).carried == ON_10
+    assert view(fake, SPOKE_1).carried == ON_10
     assert await converged(fake, load(files), state)
 
 
@@ -454,9 +421,9 @@ async def test_the_second_write_of_an_edge_adds_no_default(tmp_path: Path) -> No
     assert report.ok, render_report(report)
     assert report.schedule is not None
     told = [render_step(step, show_defaults=True) for step in report.schedule.steps]
-    assert ["also adds" in step for step in told] == [True, False, False, False]
+    assert ["also adds" in step for step in told] == [False, True, False, False, False]
     sent = [p["_update"]["data"]["lan"] for p in updates(fake, since)]
-    first, last = (row_named(sent[n]["networks"], "voice") for n in (0, -1))
+    first, last = (row_named(sent[n]["networks"], "voice") for n in (1, -1))
     assert "ospf" in first
     assert first.keys() == last.keys()
 
@@ -473,13 +440,13 @@ async def test_a_first_write_that_the_vco_shows_in_part_did_not_land(
     fake, state, files = await applied(tmp_path, own(ACCESS))
     before = stored(state).previous[SPOKE_2]
     guest_to_21(files)
-    fake.lose_next(UPDATE)
+    fake.lose_next(UPDATE, nth=2)
     assert not (await run(fake, load(files), state)).ok
     assert stored(state).building[SPOKE_2].sending is not None
     hand(fake, state)
-    changed = view(fake, state)
+    changed = view(fake)
     _ = await refused(fake, files, state)
-    assert view(fake, state) == changed
+    assert view(fake) == changed
     if hand is not move_by_hand:
         assert stored(state).building == {}
         assert stored(state).previous[SPOKE_2] == before
@@ -511,13 +478,13 @@ async def test_the_first_write_keeps_what_an_earlier_write_left_unsettled(
 ) -> None:
     fake, state, files = await with_an_unsettled_effect(tmp_path)
     if stop == "unsent":
-        fake.fail_next(UPDATE)
+        fake.fail_next(UPDATE, nth=2)
     elif stop == "lost":
-        fake.lose_next(UPDATE)
-    limit = 1 if stop == "after" else None
+        fake.lose_next(UPDATE, nth=2)
+    limit = 2 if stop == "after" else None
     report = await run(fake, load(files), state, limit=limit)
     assert report.executed is not None, report.refused
-    assert report.executed.done == (1 if stop == "after" else 0)
+    assert report.executed.done == (2 if stop == "after" else 1)
     found = stored(state).building[SPOKE_2]
     if stop == "lost":
         assert found.sending is not None

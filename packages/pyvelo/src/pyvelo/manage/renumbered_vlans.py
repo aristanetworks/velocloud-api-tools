@@ -10,7 +10,8 @@ from pyvelo.manage.model.vlan import NamedVlan, name_key, vlan_names_at
 type _Vlans = Mapping[int, NamedVlan]
 
 
-def _address(edge: Leaves, vlan_id: int) -> Json:
+def own_address(edge: Leaves, vlan_id: int) -> Json:
+    """The address that *edge* has of its own on VLAN *vlan_id*, or None."""
     found = (edge.get((*at, str(vlan_id), "address")) for at in VLAN_MAPS)
     return next((address for address in found if address is not None), None)
 
@@ -27,14 +28,14 @@ def renumbered(
     after: _Vlans = {**has, **vlan_names_at(LOCAL_VLANS, edge_after)}
     added = {n: vlan for n, vlan in after.items() if n not in before}
     by_name = {name_key(vlan): n for n, vlan in added.items()}
-    by_address = {_address(edge_after, n): n for n in added}
+    by_address = {own_address(edge_after, n): n for n in added}
     by_address.pop(None, None)
     found: dict[int, int] = {}
     for vlan_id, vlan in before.items():
         if vlan_id in after:
             continue
         new = by_name.get(
-            name_key(vlan), by_address.get(_address(edge_before, vlan_id))
+            name_key(vlan), by_address.get(own_address(edge_before, vlan_id))
         )
         if new is not None:
             found[vlan_id] = new

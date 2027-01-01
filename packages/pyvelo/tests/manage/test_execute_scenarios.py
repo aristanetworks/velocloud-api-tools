@@ -53,6 +53,9 @@ from schedule_helpers import (
 )
 from state_helpers import stored
 
+KEEPING_WRITES: Final = 2
+"""The writes that keep each spoke's ports on corp, before its profile's write."""
+TO_THE_PROFILE: Final = KEEPING_WRITES + 1
 SPOKE_WRITE: Final = "write Profile ut1-spoke device settings"
 CORP_ADDRESS: Final = "10: {address: 10.1.10.1/24}"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
@@ -101,9 +104,9 @@ async def test_a_vlan_id_change_stopped_before_the_edge_writes_resumes(
     files = copy_hub_and_spokes(tmp_path)
     change_corp_vlan_id(files)
     docs = load(files)
-    first = await run(fake, docs, state, limit=1)
+    first = await run(fake, docs, state, limit=TO_THE_PROFILE)
     assert first.executed is not None
-    assert first.executed.done == 1
+    assert first.executed.done == TO_THE_PROFILE
     await applies_and_converges(fake, docs, state)
 
 
@@ -117,13 +120,13 @@ async def test_a_vlan_id_change_whose_profile_write_was_not_confirmed_resumes(
     docs = load(files)
     updates = fake.count(UPDATE)
     if lost:
-        fake.lose_next(UPDATE)
+        fake.lose_next(UPDATE, nth=TO_THE_PROFILE)
     else:
-        fake.fail_next(SERVICES_READ, nth=6)
+        fake.fail_next(SERVICES_READ, nth=14)
     first = await run(fake, docs, state)
-    assert fake.count(UPDATE) == updates + 1
+    assert fake.count(UPDATE) == updates + TO_THE_PROFILE
     assert first.executed is not None
-    assert first.executed.done == 0
+    assert first.executed.done == KEEPING_WRITES
     assert first.executed.stop is not None
     assert first.executed.stop.rendered == SPOKE_WRITE
     await applies_and_converges(fake, docs, state)
@@ -137,7 +140,7 @@ async def test_an_edge_address_changed_with_a_lost_vlan_id_write_is_written(
     change_corp_vlan_id(files)
     edit(files, SPOKE_EDGE_FILES[0], "10.1.10.1/24", "10.1.10.9/24")
     docs = load(files)
-    fake.lose_next(UPDATE)
+    fake.lose_next(UPDATE, nth=TO_THE_PROFILE)
     assert (await run(fake, docs, state)).executed is not None
     await applies_and_converges(fake, docs, state)
     configuration = edge_configuration(fake, state, SPOKE_1)
@@ -151,13 +154,15 @@ async def test_an_edge_address_set_in_the_vco_after_a_lost_vlan_id_write_stays_d
     files = copy_hub_and_spokes(tmp_path)
     change_corp_vlan_id(files)
     docs = load(files)
-    fake.lose_next(UPDATE)
+    fake.lose_next(UPDATE, nth=TO_THE_PROFILE)
     assert (await run(fake, docs, state)).executed is not None
     configuration = edge_configuration(fake, state, SPOKE_1)
-    network_named(fake, configuration, "corp").update(cidrIp="10.1.10.5", cidrPrefix=24)
+    rows = device_settings_row(fake, configuration)["data"]["lan"]["networks"]
+    row = next(row for row in rows if row["vlanId"] == 11)
+    row.update(cidrIp="10.1.10.5", cidrPrefix=24)
     again = await run(fake, docs, state)
     assert not again.ok
-    assert network_named(fake, configuration, "corp")["cidrIp"] == "10.1.10.5"
+    assert edge_addresses(fake, configuration)[11] == "10.1.10.5"
 
 
 def edge_addresses(fake: FakeVco, configuration: int) -> dict[int, str | None]:
@@ -193,8 +198,10 @@ async def test_a_drifted_address_stays_drift_as_a_stopped_vlan_id_change_resumes
     files = copy_hub_and_spokes(tmp_path)
     change_corp_vlan_id(files)
     docs = load(files)
-    assert (await run(fake, docs, state, limit=1)).executed is not None
+    stopped = await run(fake, docs, state, limit=TO_THE_PROFILE)
+    assert stopped.executed is not None
     assert edge_addresses(fake, configuration) == {
+        10: "10.1.10.1",
         11: None,
         20: "10.1.20.9",
         30: "172.16.30.1",

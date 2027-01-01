@@ -1208,7 +1208,7 @@ async def test_renamed_vlans_are_one_profile_write_that_changes_only_names(
     assert await converged(fake, load(folder), state)
 
 
-async def test_a_vlan_id_changed_everywhere_is_a_profile_write_then_one_for_each_edge(
+async def test_a_vlan_id_changed_everywhere_is_a_profile_write_between_edge_writes(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -1225,7 +1225,7 @@ async def test_a_vlan_id_changed_everywhere_is_a_profile_write_then_one_for_each
         device_settings_row(fake, edge_configuration(fake, state, edge))["id"]
         for edge in (SPOKE_1, SPOKE_2)
     ]
-    assert sent_modules(fake, since) == [spoke_settings(fake)["id"], *edges]
+    assert sent_modules(fake, since) == [*edges, spoke_settings(fake)["id"], *edges]
     after = {row["name"]: row for row in spoke_networks(fake)}
     assert after == before | {"guest": before["guest"] | {"vlanId": 21}}
     for edge, address in addresses.items():

@@ -4,6 +4,9 @@ An edge goes as it would anyway if that leaves no port astray; else its one writ
 before the profile's, and if that does not do, the edge is written twice.
 Astray: a port with a visit (see `port_vlans`), or one of the edge's own with a VLAN
     that the profile's write removes, for which the VCO refuses that write.
+Without a gateway: an inherited port whose VLAN gets another ID, on which the edge has
+    its address only after its own write. The edge is written twice if that does; the
+    run is never refused for it.
 Two writes: the first takes ports and VLANs over as they are, and the second, after the
     profile's, makes the edge what the files state.
 """
@@ -45,11 +48,13 @@ from pyvelo.manage.model.vlan import (
     PerEdge,
     same_vlan,
     vlan_ids_at,
+    vlan_names_at,
     vlans_lost,
 )
 from pyvelo.manage.operations import is_rename
 from pyvelo.manage.port_vlans import PortSettings, profile_port_at, visits
 from pyvelo.manage.read import Observation, Seen, held_in, is_read_on, observed_flat
+from pyvelo.manage.renumbered_vlans import own_address, renumbered
 from pyvelo.manage.safety import ScheduleInputs
 from pyvelo.manage.schedule_cascade import Found, profile_write, seen_value
 from pyvelo.manage.state import with_changes
@@ -166,6 +171,43 @@ class _Pair:
         now = self.start
         return vlans_lost(now.profile.leaves, now.after(self.before).profile.leaves)
 
+    @cached_property
+    def _moving(self) -> dict[int, int]:
+        """The new ID of each lost VLAN whose address the edge's own write moves."""
+        if not self.lost:
+            return {}
+        now = self.start
+        then = now.after(self.before).after(self.write)
+        had, has = (
+            vlan_names_at(VLANS_FIELD, each.profile.leaves) for each in (now, then)
+        )
+        return {
+            old: new
+            for old, new in renumbered(
+                now.edge.leaves, then.edge.leaves, had, has
+            ).items()
+            if own_address(now.edge.leaves, old) is not None
+            and own_address(then.edge.leaves, new) is not None
+        }
+
+    @cached_property
+    def without_gateway(self) -> frozenset[str]:
+        """The inherited ports without a gateway between the profile's write and its."""
+        if not self._moving:
+            return frozenset()
+        now = self.start
+        then = now.after(self.before).profile_ports(self.edge.model)
+        return frozenset(
+            port
+            for port, was in now.ports(self.edge.model).items()
+            if port not in self.seen.own_port_rows
+            and port in then
+            and any(
+                old in was.vlans and new in then[port].vlans
+                for old, new in self._moving.items()
+            )
+        )
+
     def _in_the_way(self, writes: Iterable[Write]) -> Iterator[str]:
         """Each own port for which the VCO refuses the profile's write among *writes*.
 
@@ -237,14 +279,31 @@ class _Pair:
                 if change.outcome is not FieldOutcome.APPLY:
                     yield change.path
 
-    def in_two_writes(self) -> tuple[Write, Write] | None:
-        """The edge's writes before and after the profile's; None if they do not do."""
+    def in_two_writes(self, astray: frozenset[str]) -> tuple[Write, Write] | None:
+        """The edge's writes around the profile's, which keep the ports *astray*.
+
+        They keep those without a gateway too, if that does. None if neither does.
+        """
+        found = None
+        if self.without_gateway:
+            found = self._keeping(astray | self.without_gateway, self._moving)
+        return found or self._keeping(astray)
+
+    def _keeping(
+        self, kept_ports: frozenset[str], moving: Iterable[int] = ()
+    ) -> tuple[Write, Write] | None:
+        """The edge's two writes that keep *kept_ports*; None if they do not do.
+
+        Each VLAN of *moving* must be as last applied, also one already taken over.
+        """
+        if not kept_ports:
+            return None
         comparison = self.inputs.comparisons.get(self.key)
         if comparison is None or comparison.life not in ON_RECORD:
             return None
         if holding("Edge", self.seen.held, "deviceSettings") is not None:
             return None
-        ports = sorted(self.astray(self.before, self.write), key=name_order)
+        ports = sorted(kept_ports, key=name_order)
         now = self.start
         changes = kept_through(
             now.edge.leaves,
@@ -257,7 +316,7 @@ class _Pair:
         if not changes:
             return None
         vlans = tuple(sorted(vlans_changed(changes, VLAN_OVERRIDES)))
-        if not self._is_as_last_applied(ports, vlans):
+        if not self._is_as_last_applied(ports, {*vlans, *moving}):
             return None
         kept = KeptPorts(tuple(ports), vlans)
         keeps = Write(
@@ -295,17 +354,18 @@ def _replaced(steps: ResourceSteps, write: Write, by: Write | None) -> ResourceS
 
 
 def edges_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
-    """*found* with each edge written first, once or twice, whose port needs that."""
+    """*found* with each edge written first, once or twice, whose ports need that."""
     moved: Found = {}
     for key, steps in found.items():
         pair = _Pair.of(key, found, inputs, observed)
-        if pair is None or not pair.astray(pair.before, pair.write):
+        if pair is None:
             continue
-        if pair.goes_first():
+        astray = pair.astray(pair.before, pair.write)
+        if astray and pair.goes_first():
             moved[key] = replace(
                 _replaced(steps, pair.write, None), first=(pair.write,)
             )
-        elif (writes := pair.in_two_writes()) is not None:
+        elif (writes := pair.in_two_writes(astray)) is not None:
             keeps, ends = writes
             moved[key] = replace(_replaced(steps, pair.write, ends), first=(keeps,))
             moved[pair.profile] = in_build_phase(found[pair.profile])
