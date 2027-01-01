@@ -43,6 +43,8 @@ NO_RELAY: Final[Mapping[str, Json]] = {
     "servers": [],
     "sourceFromSecondaryIp": False,
 }
+SERVER_KEYS: Final = ("leaseTimeSeconds", "options")
+"""The keys of a `dhcp` table that only the DHCP server uses."""
 
 
 @dataclass(frozen=True)

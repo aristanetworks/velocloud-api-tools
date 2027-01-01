@@ -104,6 +104,68 @@ async def test_a_run_that_takes_a_vlan_over_writes_it_whole_and_converges(
     assert await converged(fake, docs, state)
 
 
+@pytest.mark.parametrize("mode", ["{mode: off}", "{mode: relay, servers: [10.9.9.9]}"])
+@pytest.mark.parametrize(
+    "served",
+    [
+        "lease: 12h}",
+        "lease: 4h, options: [{code: 15, type: domain, value: example.com}]}",
+    ],
+    ids=["lease", "options"],
+)
+async def test_a_take_over_without_a_dhcp_server_outlives_changes_of_the_profiles(
+    tmp_path: Path, mode: str, served: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    own = GUEST_OVERRIDE.replace("{mode: server, lease: 4h}", mode)
+    assert (await run(fake, stated(folder, remove=GUEST, add=own), state)).ok
+    edit(folder, SPOKE_FILE, "lease: 4h}", served)
+    assert (await run(fake, load(folder), state)).ok
+    assert await converged(fake, load(folder), state)
+    edit(folder, SPOKE_2_FILE, "10.2.20.1/25", "10.2.77.1/25")
+    assert (await run(fake, load(folder), state)).ok
+    assert spoke_2_vlan(fake, state, 20)["cidrIp"] == "10.2.77.1"
+    edit(folder, SPOKE_2_FILE, mode, "{mode: server, lease: 1h}")
+    assert (await run(fake, load(folder), state)).ok
+    guest = spoke_2_vlan(fake, state, 20)["dhcp"]
+    assert (guest["leaseTimeSeconds"], guest["options"]) == (3600, [])
+    assert await converged(fake, load(folder), state)
+
+
+@pytest.mark.parametrize("mode", ["{mode: off}", "{mode: relay, servers: [10.9.9.9]}"])
+@pytest.mark.parametrize("vlan_id", [20, 40], ids=["take-over", "local"])
+async def test_a_write_keeps_the_unused_dhcp_settings_of_an_edges_vlan(
+    tmp_path: Path, mode: str, vlan_id: int
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    if vlan_id == 20:
+        own = GUEST_OVERRIDE.replace("{mode: server, lease: 4h}", mode)
+        docs = stated(folder, remove=GUEST, add=own)
+    else:
+        docs = stated(folder, add=CAMS.replace("pool: ", f"dhcp: {mode}, pool: "))
+    assert (await run(fake, docs, state)).ok
+    unused: Row = {
+        "leaseTimeSeconds": 3600,
+        "options": [{"option": 15, "type": "domain", "value": "example.com"}],
+    }
+    table = spoke_2_vlan(fake, state, vlan_id)["dhcp"]
+    assert isinstance(table, dict)
+    table |= unused
+    assert await converged(fake, docs, state)
+    text = (folder / SPOKE_2_FILE).read_text()
+    before, stated_on, after = text.rpartition("advertise: true")
+    assert stated_on
+    _ = (folder / SPOKE_2_FILE).write_text(f"{before}advertise: false{after}")
+    assert (await run(fake, load(folder), state)).ok
+    row = spoke_2_vlan(fake, state, vlan_id)
+    assert row["advertise"] is False
+    assert isinstance(row["dhcp"], dict)
+    assert {key: row["dhcp"][key] for key in unused} == unused
+    assert await converged(fake, load(folder), state)
+
+
 async def test_a_run_that_gives_a_vlan_back_writes_it_inherited_and_converges(
     tmp_path: Path,
 ) -> None:

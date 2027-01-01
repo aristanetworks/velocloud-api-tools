@@ -3,7 +3,7 @@ import dataclasses
 import json
 from collections.abc import Callable, Mapping
 from datetime import timedelta
-from ipaddress import IPv4Interface
+from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
 from typing import Final
 
@@ -22,7 +22,7 @@ from pyvelo.manage.bindings.puts import (
 from pyvelo.manage.bindings.vlans_get import networks
 from pyvelo.manage.model.edge_overrides import EdgeOverrides
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, Pool, VlanOverride
-from pyvelo.manage.model.vlan import DhcpServer
+from pyvelo.manage.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
 from pyvelo.manage.snapshot import EdgeWire
 from row_values import Changes, with_values
 
@@ -203,6 +203,35 @@ OSPF_OFF: Final[dict[str, Changes]] = {
     "no block": {("ospf",): ABSENT},
     "null block": {("ospf",): None},
 }
+
+
+UNUSED_DHCP: Final[dict[str, Changes]] = {
+    "lease": {("dhcp", "leaseTimeSeconds"): 3600},
+    "no lease": {("dhcp", "leaseTimeSeconds"): ABSENT},
+    "options": {("dhcp", "options"): [{"option": 15, "type": "x", "value": ["y"]}]},
+    "no options": {("dhcp", "options"): ABSENT},
+}
+RELAYS: Final[Changes] = {
+    ("dhcp", "dhcpRelay"): {"servers": ["192.0.2.9"], "sourceFromSecondaryIp": False},
+}
+NOT_SERVED: Final[Mapping[str, tuple[Changes, Dhcp]]] = {
+    "off": ({("dhcp", "enabled"): False}, DhcpOff(mode="off")),
+    "relay": (RELAYS, DhcpRelay(mode="relay", servers=(IPv4Address("192.0.2.9"),))),
+}
+
+
+@pytest.mark.parametrize("changes", UNUSED_DHCP.values(), ids=UNUSED_DHCP)
+@pytest.mark.parametrize("mode", NOT_SERVED)
+def test_vlans_without_a_dhcp_server_read_whatever_its_unused_settings_are(
+    mode: str, changes: Changes
+) -> None:
+    wire, names = wire_of(TAKE_OVER)
+    turned, dhcp = NOT_SERVED[mode]
+    for vlan_id in (20, 40):
+        wire = with_vlan_row(wire, vlan_id, {**turned, **changes})
+    found = EdgeLan(wire, names).networks
+    assert readable_keys(found.taken) == {20: GUEST.model_copy(update={"dhcp": dhcp})}
+    assert readable_keys(found.local) == {40: CAMS.model_copy(update={"dhcp": dhcp})}
 
 
 @pytest.mark.parametrize("changes", OSPF_OFF.values(), ids=OSPF_OFF)
