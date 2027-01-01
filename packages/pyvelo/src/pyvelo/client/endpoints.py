@@ -20,7 +20,7 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from typing import Final, Never, Self, TypeIs, cast, overload, override
+from typing import Never, Self, TypeIs, cast, overload, override
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, RootModel, ValidationError
