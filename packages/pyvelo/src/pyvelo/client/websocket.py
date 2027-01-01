@@ -316,7 +316,7 @@ class VcoWebSocket:
         content = json.dumps(payload, default=text_or_hidden)
         refuse_hidden_secrets(_method_name(action), content)
         logger.info("Sending action=%s", action)
-        logger.debug("Sending payload: %s", data)
+        logger.debug("Sending data with fields %s", list(data))
         await ws.send_text(content)
         self._send_times[dest] = current_time()
 
@@ -394,7 +394,7 @@ class VcoWebSocket:
         """
         action = msg.get("action", "")
         logger.info("Received action=%s", action or "(protocol)")
-        logger.debug("Received WS message: %s", msg)
+        logger.debug("Received message with fields %s", list(msg))
         if not action:
             # Protocol-level error responses (e.g. ValidationError) have no
             # ``action``.  Walk the recent-send deque (most-recent first) to
@@ -423,7 +423,7 @@ class VcoWebSocket:
                     "Protocol error with no pending future to attribute: %s", err
                 )
                 return
-            logger.debug("Ignoring message without action (keys: %s)", list(msg.keys()))
+            logger.debug("Ignoring message without action")
             return
 
         # The VCO sends unsolicited "connected" messages when device
