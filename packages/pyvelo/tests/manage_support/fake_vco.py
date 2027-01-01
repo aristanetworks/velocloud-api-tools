@@ -24,8 +24,8 @@ from manage_testing import (
 )
 from manage_testing.answers import READS
 from pyvelo.client import VcoClient
-from pyvelo.core.json import Json, copy_json
-from pyvelo.manage.bindings.helpers import as_list, as_object
+from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.load import Documents
 from pyvelo.manage.observe import observe
 from pyvelo.manage.snapshot import Snapshot
@@ -222,9 +222,10 @@ class FakeVco:
         return answered
 
     def _edge_list(self, params: dict[str, Json]) -> Json:
-        answer = cast("dict[str, Any]", self.store.handle(EDGE_LIST, params))
+        answer = cast("Json", self.store.handle(EDGE_LIST, params))
+        rows: list[Row] = rows_at(answer, *(["data"] if is_dict(answer) else []))
         recent = "recentLinks" in as_list(params.get("with"))
-        for row in answer["data"]:
+        for row in rows:
             held = self.store.edges[row["id"]]
             row.update(PENDING)
             if "modelNumber" in row:

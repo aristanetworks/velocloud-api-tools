@@ -135,9 +135,10 @@ class ModuleStore:
 
     **Hubs.** ``add_edge`` holds an Edge, ``add_cluster`` a cluster; both are
     enterprise objects the services read answers. ``enterprise/getEnterpriseEdgeList``
-    answers the Edges as one page. The twelve role calls take ``id`` (the Edge
-    ID or the cluster ID), ``configurationId``, ``moduleId`` and
-    ``segmentObjectId``. An Edge enable finds or makes the ``edgeHub`` service
+    answers the Edges, as one page when given a ``limit``. The twelve role calls take
+    ``id`` (the Edge ID, which may be ``edgeId``, or the cluster ID),
+    ``configurationId``, ``moduleId`` and ``segmentObjectId``.
+    An Edge enable finds or makes the ``edgeHub`` service
     of that Edge, profile, module and segment, sets its role and ``edgeHub``,
     adds its ``deviceSettings:vpn:edgeHub`` row to the module's refs once, and
     changes neither the module's data nor its ``version``; an Edge that is a
@@ -484,6 +485,7 @@ class ModuleStore:
         stale = self._is_stale(row, params.get("version"))
         new = copy_json(row)
         new["data"] = stored_as(row["name"], self._layer(row["configurationId"]), data)
+        self._drop_edge_hub_interconnect(new, update)
         if self.vpn_check and self._is_profile_device_settings(new):
             self._check_sent_hub_rows(data, update.get("refs"))
         if "refs" in update:
@@ -631,10 +633,19 @@ class ModuleStore:
     ) -> object:
         """An Edge role call.
 
-        *role* of the Edge ``id`` on a profile, module and segment, enabled or disabled.
+        *role* of the Edge ``id`` or ``edgeId`` on a profile, module and segment,
+        enabled or disabled.
         """
         path = path.replace("/", ".")
-        edge_id: int = _required(params, "id", path)
+        edge_id: int | None = params.get("id", params.get("edgeId"))
+        if edge_id is None and not (enable and role == "hub"):
+            raise validation_error(path, "missing required property: id")
+        if edge_id is None:
+            raise validation_error(
+                "edgeId",
+                "Edge id must be specified",
+                code="ENABLE_EDGE_FOR_EDGE_HUB_0001",
+            )
         configuration_id: int = _required(params, "configurationId", path)
         module_id: int = _required(params, "moduleId", path)
         segment_object_id: int = _required(params, "segmentObjectId", path)
@@ -1036,6 +1047,15 @@ class ModuleStore:
             row.get("name") == "deviceSettings"
             and row.get("configurationId") not in self._edge_configuration_owners()
         )
+
+    def _drop_edge_hub_interconnect(
+        self, new: dict[str, Any], update: dict[str, Any]
+    ) -> None:
+        """What the VCO does to an Edge's segments when *update* names the module."""
+        named = update.get("name") == "deviceSettings"
+        if named and new["configurationId"] in self._edge_configuration_owners():
+            for segment in new["data"].get("segments") or []:
+                segment.pop("hubInterconnect", None)
 
     def _check_hub_lists(self, new: dict[str, Any]) -> None:
         """Refuse the device settings row *new* as the VCO does.

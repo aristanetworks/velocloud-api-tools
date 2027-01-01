@@ -110,7 +110,7 @@ def test_an_address_group_row_names_no_edge_and_no_parent_group() -> None:
 def test_provisioning_answers_the_new_edges_logical_id() -> None:
     fake = FakeVco()
     made = provision(fake, clone(fake, "ut1-hub"))
-    (row,) = rpc(fake, EDGE_LIST, {"with": ["licenses"]})["result"]["data"]
+    (row,) = rpc(fake, EDGE_LIST, {"with": ["licenses"]})["result"]
     assert made.keys() == cast("Row", recorded(PROVISION).result).keys()
     assert made["logicalId"] == row["logicalId"]
 
@@ -118,7 +118,7 @@ def test_provisioning_answers_the_new_edges_logical_id() -> None:
 def test_the_edge_list_spells_the_device_family_as_the_vco_does() -> None:
     fake = FakeVco()
     provision(fake, clone(fake, "ut1-hub"))
-    (row,) = rpc(fake, EDGE_LIST, {"with": ["licenses"]})["result"]["data"]
+    (row,) = rpc(fake, EDGE_LIST, {"with": ["licenses"]})["result"]
     want = next(
         r
         for e in recording()
