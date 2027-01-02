@@ -116,6 +116,14 @@ class KeptPorts:
         return f"keeps {listed} until the profile is written"
 
 
+class OneOfTwo(NamedTuple):
+    """One of two writes of a module in a run."""
+
+    stage: Stage
+    kept: HubSwap | KeptPorts
+    """What the first write keeps; the same for both."""
+
+
 @dataclass(frozen=True)
 class Write:
     """One write of a resource's module with these changes."""
@@ -132,12 +140,15 @@ class Write:
     """
     resent: Leaves = field(default_factory=dict[FieldPath, Json])
     """First-reading leaves a rewrite sends again, as the run first read them."""
-    stage: Stage | None = None
-    """Which of two writes it is; None for the only one."""
-    kept: HubSwap | KeptPorts | None = None
-    """What the first of two writes keeps; the same for both writes."""
+    one_of_two: OneOfTwo | None = None
+    """Which of two writes it is, and what the first keeps; None for the only one."""
     removes: tuple[UnreadableRule, ...] = ()
     """The rules that cannot be read and the write takes out; it changes no other."""
+
+    @property
+    def stage(self) -> Stage | None:
+        """Which of two writes it is; None for the only one."""
+        return None if self.one_of_two is None else self.one_of_two.stage
 
 
 type Step = Call | Write
@@ -467,9 +478,10 @@ def render_step(step: Step, *, show_defaults: bool = False) -> str:
 
 
 def _stage_told(step: Write) -> str:
-    if step.stage is None or step.kept is None:
+    if step.one_of_two is None:
         return ""
-    told = step.kept.told(step.stage)
+    stage, kept = step.one_of_two
+    told = kept.told(stage)
     return f" ({told})" if told else ""
 
 

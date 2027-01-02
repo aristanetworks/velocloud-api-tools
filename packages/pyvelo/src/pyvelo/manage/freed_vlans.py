@@ -35,6 +35,7 @@ from pyvelo.manage.safety import ScheduleInputs, removed_keys
 from pyvelo.manage.schedule_cascade import Found, profile_write, seen_value, users_of
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import ResourceSteps, Write
+from pyvelo.manage.validate_networks import reuses_a_network
 
 type _Freed = Mapping[int, NamedVlan]
 
@@ -55,7 +56,8 @@ def _takes_one(
     inputs: ScheduleInputs,
     observed: Seen,
 ) -> bool:
-    """Whether a local VLAN of one of *edges* has the VLAN ID or name of one *freed*."""
+    """Whether one of *edges* has the VLAN ID, name or network of one *freed*."""
+    before = seen_value(observed, ResourceKey("Profile", profile))
     for key in edges:
         edge, stored = inputs.wanted.get(key), seen_value(observed, key)
         if not isinstance(edge, Edge) or edge.profile != profile:
@@ -63,6 +65,12 @@ def _takes_one(
         had = stored.local_vlans if isinstance(stored, Edge) else {}
         local = {**had, **edge.local_vlans}
         if any(same_vlan(n, vlan, freed) is not None for n, vlan in local.items()):
+            return True
+        if (
+            isinstance(stored, Edge)
+            and isinstance(before, Profile)
+            and reuses_a_network(edge, stored, before, freed)
+        ):
             return True
     return False
 

@@ -11,13 +11,7 @@ from enum import StrEnum
 from typing import Final
 
 from pyvelo.core.json import ABSENT, Value, same_json
-from pyvelo.manage.flatten import (
-    FieldPath,
-    Flat,
-    Leaves,
-    path_order,
-    starts_with,
-)
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, path_order, starts_with
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME

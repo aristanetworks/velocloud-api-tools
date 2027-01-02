@@ -31,12 +31,18 @@ from pyvelo.manage.ownership import KeysOf, Tagged, TakesOver
 _MODE: Final = "mode"
 _MOST_MEMBERS: Final = 8
 OWN_PORTS: Final[FieldPath] = ("interfaces",)
-PORT_OVERRIDES: Final[FieldPath] = ("overrides", "interfaces")
+OVERRIDES: Final[FieldPath] = ("overrides",)
+PORT_OVERRIDES: Final[FieldPath] = (*OVERRIDES, "interfaces")
 LAGS: Final[FieldPath] = ("lags",)
-VLAN_OVERRIDES: Final[FieldPath] = ("overrides", "vlans")
+VLAN_OVERRIDES: Final[FieldPath] = (*OVERRIDES, "vlans")
 LOCAL_VLANS: Final[FieldPath] = ("local_vlans",)
 VLAN_MAPS: Final = (VLANS_FIELD, VLAN_OVERRIDES, LOCAL_VLANS)
 """Each map of VLANs in an Edge's file, by its path; a Profile has only the first."""
+
+
+def vlan_override_at(vlan_id: int) -> FieldPath:
+    """Where an Edge's file takes the profile's VLAN *vlan_id* over."""
+    return (*VLAN_OVERRIDES, str(vlan_id))
 
 
 def vlan_entry_of(path: FieldPath) -> str | None:

@@ -32,6 +32,7 @@ from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import (
     append,
     edge_device_settings,
+    guest_to,
     spoke_2_vlan,
 )
 from vlan_override_helpers import take_over as take_port_over
@@ -547,8 +548,7 @@ def remove_guest_from_the_profile(files: Path) -> None:
     remove_guest_addresses(files, *SPOKE_EDGE_FILES)
 
 
-def renumber_guest(files: Path) -> None:
-    renumber(files, corp=10, guest=21)
+renumber_guest: Final = guest_to(21)
 
 
 def guest_off_on_an_own_port(files: Path) -> None:

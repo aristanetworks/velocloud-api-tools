@@ -13,8 +13,8 @@ from pydantic import ValidationError
 from pyvelo.manage.compare import FieldChange, differences
 from pyvelo.manage.flatten import FieldPath, Leaves, flatten, under, within
 from pyvelo.manage.model.edge_overrides import (
+    OVERRIDES,
     OWN_PORTS,
-    PORT_OVERRIDES,
     VLAN_OVERRIDES,
     EdgeOverrides,
     PortOverride,
@@ -25,7 +25,6 @@ from pyvelo.manage.model.vlan import VLANS_FIELD, VlanSettings, vlans_lost
 from pyvelo.manage.overlay import field_value
 from pyvelo.manage.port_vlans import inherited_ports
 
-_OVERRIDES: Final = PORT_OVERRIDES[:1]
 _SETTINGS: Final = frozenset(VlanSettings.model_fields)
 
 
@@ -94,5 +93,5 @@ def kept_through(  # noqa: PLR0913 (the three settings, the family and the ports
         units.append(at)
         taken |= vlan
     now = {path: value for path, value in edge.items() if not within(path, units)}
-    now |= {(*_OVERRIDES, *path): value for path, value in taken.items()}
+    now |= {(*OVERRIDES, *path): value for path, value in taken.items()}
     return tuple(differences(now, edge))

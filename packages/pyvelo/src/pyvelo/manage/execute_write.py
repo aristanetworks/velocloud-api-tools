@@ -26,7 +26,7 @@ from pyvelo.manage.flatten import FieldPath, flatten, path_order, under
 from pyvelo.manage.identity import wire_of
 from pyvelo.manage.merged_values import merged_value, released_by
 from pyvelo.manage.model import Edge, Profile, ResourceKey
-from pyvelo.manage.model.edge_overrides import VLAN_OVERRIDES
+from pyvelo.manage.model.edge_overrides import vlan_override_at
 from pyvelo.manage.overlay import binding_fields
 from pyvelo.manage.read import observed_flat, read_edge_view, read_profile
 from pyvelo.manage.snapshot import (
@@ -110,7 +110,7 @@ def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
         lan = None
         reading = read_profile(read, ctx.names, filed_as=key.name)
     released = released_by(step, reading.held)
-    outgrown = {(*VLAN_OVERRIDES, str(vlan_id)) for vlan_id in reading.outgrown}
+    outgrown = {vlan_override_at(vlan_id) for vlan_id in reading.outgrown}
     if newly := released - context.released.get(key, frozenset()) - outgrown:
         told = "; ".join(reading.held[path] for path in sorted(newly, key=path_order))
         raise PutError(f"{key.label} can no longer be read as planned: {told}")

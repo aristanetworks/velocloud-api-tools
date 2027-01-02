@@ -52,13 +52,19 @@ from pyvelo.manage.model.vlan import (
     vlans_lost,
 )
 from pyvelo.manage.operations import is_rename
-from pyvelo.manage.port_vlans import PortSettings, profile_port_at, visits
+from pyvelo.manage.port_vlans import (
+    PortSettings,
+    profile_port_at,
+    profile_ports_at,
+    visits,
+)
 from pyvelo.manage.read import Observation, Seen, held_in, is_read_on, observed_flat
 from pyvelo.manage.renumbered_vlans import own_address, renumbered
 from pyvelo.manage.safety import ScheduleInputs
 from pyvelo.manage.schedule_cascade import Found, profile_write, seen_value
 from pyvelo.manage.state import with_changes
-from pyvelo.manage.steps import Call, KeptPorts, ResourceSteps, Write, holding
+from pyvelo.manage.steps import Call, KeptPorts, OneOfTwo, ResourceSteps, Write, holding
+from pyvelo.manage.validate_networks import reuses_a_network
 
 
 def _renames(steps: ResourceSteps) -> bool:
@@ -85,9 +91,14 @@ def _fits(edge: Edge, write: Write, profile: Profile, observed: Seen) -> bool:
 
 
 def _ports_changed(write: Write, family: str) -> set[str]:
-    at = ("models", family, "interfaces")
+    at = profile_ports_at(family)
     entries = (entry_of(change.path, at) for change in write.changes)
     return {port for port in entries if port is not None}
+
+
+def _ports_at(ports: Iterable[str]) -> list[FieldPath]:
+    """Where an edge states each of *ports*, as its own or taken over."""
+    return [(*at, port) for at in (OWN_PORTS, PORT_OVERRIDES) for port in ports]
 
 
 def _only_ports_and_vlans(edge: Edge, write: Write, before: Write) -> bool:
@@ -192,7 +203,7 @@ class _Pair:
 
     @cached_property
     def without_gateway(self) -> frozenset[str]:
-        """The inherited ports without a gateway between the profile's write and its."""
+        """The inherited ports without a gateway once the profile is written."""
         if not self._moving:
             return frozenset()
         now = self.start
@@ -241,22 +252,25 @@ class _Pair:
 
     def goes_first(self) -> bool:
         """Whether the edge's one write can go before the profile's."""
+        stored = seen_value(self.observed, self.key)
         profile = seen_value(self.observed, self.profile)
         return (
             isinstance(profile, Profile)
+            and isinstance(stored, Edge)
             and bool(self.write.changes)
             and not self.astray(self.write, self.before)
             and not self.lost & vlan_ids_at(VLAN_OVERRIDES, self.start.edge.leaves)
             and _only_removes_vlans(self.before)
             and _only_ports_and_vlans(self.edge, self.write, self.before)
             and _fits(self.edge, self.write, profile, self.observed)
+            and not reuses_a_network(self.edge, stored, profile, self.lost)
         )
 
     def _is_as_last_applied(self, ports: Iterable[str], vlans: Iterable[int]) -> bool:
         """Whether *ports* and *vlans* are all read, and as last applied."""
         entries = [*map(str, vlans)]
         own: list[FieldPath] = [(*at, n) for at in VLAN_MAPS for n in entries]
-        own += [(*at, port) for at in (OWN_PORTS, PORT_OVERRIDES) for port in ports]
+        own += _ports_at(ports)
         theirs: list[FieldPath] = [(*VLANS_FIELD, n) for n in entries]
         theirs += [
             profile_port_at(self.edge.model, port)
@@ -321,19 +335,22 @@ class _Pair:
             return None
         kept = KeptPorts(tuple(ports), vlans)
         keeps = Write(
-            self.key, "deviceSettings", changes, "build", stage="keeps", kept=kept
+            self.key,
+            "deviceSettings",
+            changes,
+            "build",
+            one_of_two=OneOfTwo("keeps", kept),
         )
         ends = replace(
             self.write,
             changes=(*self.write.changes, *self._given_back(keeps, ports)),
-            stage="ends",
-            kept=kept,
+            one_of_two=OneOfTwo("ends", kept),
         )
         return None if self.astray(keeps, self.before, ends) else (keeps, ends)
 
     def _given_back(self, keeps: Write, ports: Iterable[str]) -> Iterator[FieldChange]:
         """What the second write changes of *ports* only because the first did."""
-        entries = [(*at, port) for at in (OWN_PORTS, PORT_OVERRIDES) for port in ports]
+        entries = _ports_at(ports)
         wanted, after = (
             under(with_changes(self.start.edge, write.changes).leaves, entries)
             for write in (self.write, keeps)

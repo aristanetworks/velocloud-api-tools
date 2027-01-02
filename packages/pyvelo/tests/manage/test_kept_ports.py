@@ -9,7 +9,6 @@ from execute_helpers import (
     finished_after_each_stop,
     run,
     updates,
-    writes,
 )
 from fake_vco import UPDATE, FakeVco
 from fill_helpers import row_named
@@ -22,9 +21,7 @@ from pyvelo.manage.steps import render_step
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
-    remove_guest_addresses,
-    remove_guest_vlan,
-    renumber,
+    remove_guest_but_for_spoke_2,
 )
 from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, edit, load, write
 from state_helpers import stored
@@ -37,8 +34,10 @@ from vlan_override_helpers import (
     append,
     applied,
     edge_device_settings,
+    guest_to,
+    own,
+    refused,
     spoke_2_vlan,
-    take_over,
 )
 
 type Edit = Callable[[Path], None]
@@ -55,25 +54,12 @@ POOLED: Final = (
 LOCAL_GUEST: Final = "local_vlans:\n  20: {name: guest, address: 10.2.20.1/24, advertise: true, dhcp: {mode: server, lease: 4h}}\n"  # noqa: E501 (one-line file)
 
 
-def own(port: str) -> Edit:
-    return lambda files: take_over(files, port)
-
-
 def profile_port(old: str, new: str) -> Edit:
     return lambda files: edit(files, SPOKE_FILE, old, new)
 
 
 def rewrite_edge(old: str, new: str) -> Edit:
     return lambda files: edit(files, SPOKE_2_FILE, old, new)
-
-
-def guest_to_21(files: Path) -> None:
-    renumber(files, corp=10, guest=21)
-
-
-def drop_guest(files: Path) -> None:
-    remove_guest_vlan(files)
-    remove_guest_addresses(files, SPOKE_EDGE_FILES[0])
 
 
 def keep_guest(files: Path) -> None:
@@ -106,7 +92,7 @@ ON_21: Final = Carried((21,))
 
 
 def with_id_changed(port: str, old: Carried, new: Carried, *more: Edit) -> Case:
-    return Case((*more, own(port)), (guest_to_21,), (old, new), BOTH_TWICE, WITH_GE2)
+    return Case((*more, own(port)), (guest_to(21),), (old, new), BOTH_TWICE, WITH_GE2)
 
 
 CASES: Final[Mapping[str, Case]] = {
@@ -123,7 +109,7 @@ CASES: Final[Mapping[str, Case]] = {
     ),
     "another ID, disabled": Case(
         (profile_port(ON_CORP, ON_GUEST), own("{mode: disabled}")),
-        (guest_to_21,),
+        (guest_to(21),),
         (None, None),
         BOTH_TWICE,
         WITH_GE2,
@@ -133,13 +119,22 @@ CASES: Final[Mapping[str, Case]] = {
     ),
     "removed, disabled": Case(
         (profile_port(ON_CORP, ON_GUEST), own("{mode: disabled}")),
-        (profile_port(ON_GUEST, ON_CORP), drop_guest, rewrite_edge(GUEST, "")),
+        (
+            profile_port(ON_GUEST, ON_CORP),
+            remove_guest_but_for_spoke_2,
+            rewrite_edge(GUEST, ""),
+        ),
         (None, None),
         TWICE,
     ),
     "removed, the edge keeps it and its port": Case(
         (profile_port(ON_CORP, ON_GUEST),),
-        (profile_port(ON_GUEST, ON_CORP), drop_guest, keep_guest, own(ACCESS)),
+        (
+            profile_port(ON_GUEST, ON_CORP),
+            remove_guest_but_for_spoke_2,
+            keep_guest,
+            own(ACCESS),
+        ),
         (ON_20, ON_20),
         TWICE,
     ),
@@ -147,7 +142,7 @@ CASES: Final[Mapping[str, Case]] = {
         (profile_port(ON_CORP, ON_GUEST),),
         (
             profile_port(ON_GUEST, ON_CORP),
-            drop_guest,
+            remove_guest_but_for_spoke_2,
             rewrite_edge(GUEST, ""),
             own("{mode: disabled}"),
         ),
@@ -158,7 +153,7 @@ CASES: Final[Mapping[str, Case]] = {
         (profile_port(ON_CORP, ON_GUEST),),
         (
             profile_port(ON_GUEST, ON_VOICE),
-            drop_guest,
+            remove_guest_but_for_spoke_2,
             keep_guest,
             own(CORP),
         ),
@@ -171,14 +166,22 @@ CASES: Final[Mapping[str, Case]] = {
             own(ACCESS),
             profile_port(ON_GUEST, "GE1: {mode: disabled}"),
         ),
-        (drop_guest, rewrite_edge(GUEST, ""), rewrite_edge(ACCESS, "{mode: disabled}")),
+        (
+            remove_guest_but_for_spoke_2,
+            rewrite_edge(GUEST, ""),
+            rewrite_edge(ACCESS, "{mode: disabled}"),
+        ),
         (ON_20, None),
         TWICE,
         "GE1 and VLAN 20",
     ),
     "removed, the edge's own port leaves it": Case(
         (own(ACCESS),),
-        (drop_guest, rewrite_edge(GUEST, ""), rewrite_edge(ACCESS, CORP)),
+        (
+            remove_guest_but_for_spoke_2,
+            rewrite_edge(GUEST, ""),
+            rewrite_edge(ACCESS, CORP),
+        ),
         (ON_20, ON_10),
         (SPOKE_2, SPOKE),
         "",
@@ -282,12 +285,8 @@ async def test_a_stopped_run_is_undone_by_the_earlier_files(
     assert await converged(fake, load(earlier), state)
 
 
-def guest_to_22(files: Path) -> None:
-    renumber(files, corp=10, guest=22)
-
-
 def leave_guest(files: Path) -> None:
-    drop_guest(files)
+    remove_guest_but_for_spoke_2(files)
     edit(files, SPOKE_2_FILE, GUEST, "")
     edit(files, SPOKE_2_FILE, ACCESS, CORP)
 
@@ -295,14 +294,14 @@ def leave_guest(files: Path) -> None:
 @pytest.mark.parametrize("limit", STOPS_OF_BOTH_TWICE)
 @pytest.mark.parametrize(
     ("other", "carried"),
-    [(guest_to_22, Carried((22,))), (leave_guest, ON_10)],
+    [(guest_to(22), Carried((22,))), (leave_guest, ON_10)],
 )
 async def test_a_stopped_run_is_followed_by_files_with_another_end(
     tmp_path: Path, other: Edit, carried: Carried, limit: int
 ) -> None:
     fake, state, files = await applied(tmp_path, own(ACCESS))
     third = shutil.copytree(files, tmp_path / "third")
-    guest_to_21(files)
+    guest_to(21)(files)
     other(third)
     assert (await run(fake, load(files), state, limit=limit)).executed is not None
     views = watched(fake, view)
@@ -328,21 +327,13 @@ def break_lease(fake: FakeVco, state: Path) -> None:
 type Hand = Callable[[FakeVco, Path], None]
 
 
-async def refused(fake: FakeVco, files: Path, state: Path) -> str:
-    since = len(fake.calls)
-    report = await run(fake, load(files), state)
-    assert writes(fake, since) == []
-    assert report.refused is not None
-    return report.refused
-
-
 @pytest.mark.parametrize("limit", STOPS_OF_BOTH_TWICE)
 @pytest.mark.parametrize("hand", [move_by_hand, readdress_by_hand])
 async def test_a_change_made_in_the_vco_after_a_stop_is_not_overwritten(
     tmp_path: Path, hand: Hand, limit: int
 ) -> None:
     fake, state, files = await applied(tmp_path, own(ACCESS))
-    guest_to_21(files)
+    guest_to(21)(files)
     assert (await run(fake, load(files), state, limit=limit)).executed is not None
     hand(fake, state)
     changed = view(fake)
@@ -355,7 +346,7 @@ async def test_a_vlan_that_is_not_as_last_applied_is_not_taken_over(
     tmp_path: Path, hand: Hand
 ) -> None:
     fake, state, files = await applied(tmp_path, own(ACCESS))
-    guest_to_21(files)
+    guest_to(21)(files)
     hand(fake, state)
     _ = await refused(fake, files, state)
 
@@ -366,7 +357,7 @@ async def test_a_port_moved_in_the_vco_onto_a_removed_vlan_refuses_the_run(
     fake, state, files = await applied(tmp_path, own(CORP))
     row = row_named(edge_device_settings(fake, state)["lan"]["interfaces"], "GE1")
     row["vlanIds"] = [20]
-    drop_guest(files)
+    remove_guest_but_for_spoke_2(files)
     edit(files, SPOKE_2_FILE, GUEST, "")
     assert "port GE1 of edge ut1-spoke-2 carries it" in (
         await refused(fake, files, state)
@@ -381,7 +372,7 @@ def add_spoke_3(files: Path) -> None:
 
 async def test_each_edge_of_a_profile_gets_the_writes_it_needs(tmp_path: Path) -> None:
     fake, state, files = await applied(tmp_path, add_spoke_3, own(ACCESS))
-    guest_to_21(files)
+    guest_to(21)(files)
     third = files / "edges/ut1-spoke-3.yaml"
     _ = third.write_text(third.read_text().replace("  20: {", "  21: {"))
     edit(files, SPOKE_FILE, ON_CORP, ON_VOICE)
@@ -415,7 +406,7 @@ async def test_each_edge_of_a_profile_gets_the_writes_it_needs(tmp_path: Path) -
 async def test_the_second_write_of_an_edge_adds_no_default(tmp_path: Path) -> None:
     fake, state, files = await applied(tmp_path, own(ACCESS))
     del spoke_2_vlan(fake, state, 30)["ospf"]
-    guest_to_21(files)
+    guest_to(21)(files)
     since = len(fake.calls)
     report = await run(fake, load(files), state)
     assert report.ok, render_report(report)
@@ -439,7 +430,7 @@ async def test_a_first_write_that_the_vco_shows_in_part_did_not_land(
 ) -> None:
     fake, state, files = await applied(tmp_path, own(ACCESS))
     before = stored(state).previous[SPOKE_2]
-    guest_to_21(files)
+    guest_to(21)(files)
     fake.lose_next(UPDATE, nth=2)
     assert not (await run(fake, load(files), state)).ok
     assert stored(state).building[SPOKE_2].sending is not None
@@ -468,7 +459,7 @@ async def with_an_unsettled_effect(root: Path) -> Start:
     with opened_store(state, load(files).target.name) as store:
         store.write_building(SPOKE_2, UNSETTLED)
     spoke_2_vlan(fake, state, 10)["dhcp"]["leaseTimeSeconds"] = "soon"
-    guest_to_21(files)
+    guest_to(21)(files)
     return fake, state, files
 
 

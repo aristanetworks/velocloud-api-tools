@@ -12,7 +12,7 @@ from pyvelo.manage.changes import names_in
 from pyvelo.manage.compare import FieldChange
 from pyvelo.manage.flatten import FieldPath, Flat, Leaves
 from pyvelo.manage.state import with_changes
-from pyvelo.manage.steps import HubSwap, Write
+from pyvelo.manage.steps import HubSwap, OneOfTwo, Write
 
 
 class _Use(NamedTuple):
@@ -124,6 +124,8 @@ def in_two_writes(
     backhaul = tuple(sorted(gone["backhaul"] - gone["hubs"]))
     swap = HubSwap(hubs, backhaul)
     return (
-        replace(settings, changes=tuple(first), stage="keeps", kept=swap),
-        replace(settings, changes=tuple(last), stage="ends", kept=swap, resent={}),
+        replace(settings, changes=tuple(first), one_of_two=OneOfTwo("keeps", swap)),
+        replace(
+            settings, changes=tuple(last), one_of_two=OneOfTwo("ends", swap), resent={}
+        ),
     )

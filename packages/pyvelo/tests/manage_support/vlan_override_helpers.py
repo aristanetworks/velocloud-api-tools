@@ -10,13 +10,14 @@ from execute_helpers import (
     ids_of,
     run,
     u1_applied,
+    writes,
 )
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
-from schedule_edits import SPOKE_FILE
+from schedule_edits import SPOKE_FILE, renumber
 from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, copy_hub_and_spokes, edit, load
 
 GUEST: Final = "  20: {address: 10.2.20.1/24}\n"
@@ -149,3 +150,19 @@ async def with_lab_on_no_port(tmp_path: Path) -> tuple[FakeVco, Path, Path]:
     name_profile_vlan(folder, 50, "lab")
     assert (await run(fake, load(folder), state)).ok
     return fake, state, folder
+
+
+def own(port: str) -> Callable[[Path], None]:
+    return lambda files: take_over(files, port)
+
+
+def guest_to(vlan_id: int) -> Callable[[Path], None]:
+    return lambda files: renumber(files, corp=10, guest=vlan_id)
+
+
+async def refused(fake: FakeVco, files: Path, state: Path) -> str:
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert writes(fake, since) == []
+    assert report.refused is not None
+    return report.refused

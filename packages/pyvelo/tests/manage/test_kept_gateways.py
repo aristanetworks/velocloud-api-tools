@@ -24,7 +24,6 @@ from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
     add_hub_2,
-    renumber,
     swap_spoke_hub,
 )
 from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, edit, load, renamed
@@ -36,7 +35,8 @@ from vlan_override_helpers import (
     SPOKE_2_FILE,
     append,
     applied,
-    take_over,
+    guest_to,
+    own,
 )
 
 type Edit = Callable[[Path], None]
@@ -60,10 +60,6 @@ def spoke_2(old: str, new: str) -> Edit:
     return lambda files: edit(files, SPOKE_2_FILE, old, new)
 
 
-def guest_to(vlan_id: int) -> Edit:
-    return lambda files: renumber(files, corp=10, guest=vlan_id)
-
-
 def take_guest_over(files: Path) -> None:
     edit(files, SPOKE_2_FILE, GUEST, "")
     append(files, TAKEN)
@@ -72,10 +68,6 @@ def take_guest_over(files: Path) -> None:
 def readdress_guest(files: Path) -> None:
     for number, file in enumerate(SPOKE_EDGE_FILES, 1):
         edit(files, file, f"10.{number}.20.1", f"10.{number}.21.1")
-
-
-def own(port: str) -> Edit:
-    return lambda files: take_over(files, port)
 
 
 def voice_to_31(files: Path) -> None:

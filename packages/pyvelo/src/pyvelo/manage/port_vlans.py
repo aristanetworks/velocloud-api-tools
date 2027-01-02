@@ -104,9 +104,14 @@ def is_visit(
     )
 
 
+def profile_ports_at(family: str) -> FieldPath:
+    """Where a profile states the ports of device *family*."""
+    return ("models", family, "interfaces")
+
+
 def profile_port_at(family: str, port: str) -> FieldPath:
     """Where a profile states *port* of device *family*."""
-    return ("models", family, "interfaces", port)
+    return (*profile_ports_at(family), port)
 
 
 def inherited_ports(profile: Leaves, family: str) -> dict[str, Interface]:

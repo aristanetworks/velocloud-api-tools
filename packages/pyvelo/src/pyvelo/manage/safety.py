@@ -22,6 +22,7 @@ from pyvelo.manage.steps import (
     Call,
     Hold,
     KeptPorts,
+    OneOfTwo,
     Step,
     Write,
     binding_field,
@@ -113,9 +114,12 @@ def removed_keys(
 def _apply_write(
     state: State, plan: Mapping[ResourceKey, ResourceComparison], step: Write
 ) -> None:
-    if step.stage == "keeps" and isinstance(step.kept, KeptPorts):
-        # It names nothing that the edge does not already use.
-        return
+    match step.one_of_two:
+        case OneOfTwo("keeps", KeptPorts()):
+            # It names nothing that the edge does not already use.
+            return
+        case _:
+            pass
     key = step.resource
     comparison = plan.get(key)
     cascades = [

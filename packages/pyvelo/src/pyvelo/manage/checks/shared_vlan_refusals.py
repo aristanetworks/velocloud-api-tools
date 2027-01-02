@@ -24,12 +24,7 @@ from pyvelo.manage.checks.stated_vlans import (
 from pyvelo.manage.flatten import Leaves, entry_of, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge_overrides import LOCAL_VLANS, VLAN_MAPS
-from pyvelo.manage.model.vlan import (
-    VLANS_FIELD,
-    VlanName,
-    vlan_label,
-    vlan_names_at,
-)
+from pyvelo.manage.model.vlan import VLANS_FIELD, VlanName, vlan_label, vlan_names_at
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.read import held_in
 

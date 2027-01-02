@@ -17,8 +17,8 @@ from pyvelo.manage.model.edge_overrides import (
     PORT_OVERRIDES,
     UNITS_TAKEN_OVER,
     VLAN_MAPS,
-    VLAN_OVERRIDES,
     PortOverride,
+    vlan_override_at,
 )
 from pyvelo.manage.model.edge_vlans import LocalVlan
 from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
@@ -94,7 +94,7 @@ def _override_problems(
         if vlan is not None and isinstance(vlan.addressing, Shared):
             yield Problem(
                 file,
-                render_path((*VLAN_OVERRIDES, str(vlan_id))),
+                render_path(vlan_override_at(vlan_id)),
                 f"{vlan_label(vlan_id, vlan.name)} is shared on profile"
                 f" {profile.name};"
                 f" {SHARED_VLAN_OVERRIDE}",
