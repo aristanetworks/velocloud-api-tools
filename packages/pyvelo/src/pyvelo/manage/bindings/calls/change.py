@@ -12,6 +12,7 @@ from pyvelo.client.schemas.edge import (
     SetSecureDeviceSecretsOption,
 )
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
+from pyvelo.manage.bindings.calls.answers import answer_of
 from pyvelo.manage.bindings.calls.ids import (
     OperationError,
     group_row,
@@ -109,16 +110,19 @@ async def send_change(  # noqa: PLR0913 (the call's inputs and the later group u
                 )
             )
         case EnableHub():
-            _ = await client.edge.enable_edge_hub.send(
-                _role_request(EnableEdgeHub, snapshot, op, enterprise)
+            _ = await answer_of(
+                client.edge.enable_edge_hub,
+                _role_request(EnableEdgeHub, snapshot, op, enterprise),
             )
         case EnableBackhaul():
-            _ = await client.edge.enable_edge_backhaul.send(
-                _role_request(EnableEdgeBackHaul, snapshot, op, enterprise)
+            _ = await answer_of(
+                client.edge.enable_edge_backhaul,
+                _role_request(EnableEdgeBackHaul, snapshot, op, enterprise),
             )
         case DisableBackhaul():
-            _ = await client.edge.disable_edge_backhaul.send(
-                _role_request(DisableEdgeBackHaul, snapshot, op, enterprise)
+            _ = await answer_of(
+                client.edge.disable_edge_backhaul,
+                _role_request(DisableEdgeBackHaul, snapshot, op, enterprise),
             )
         case _:
             assert_never(op)

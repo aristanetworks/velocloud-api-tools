@@ -80,11 +80,10 @@ async def test_deleting_a_group_a_foreign_rule_uses_stops_with_the_reason(
     assert stopped.executed.stop is not None
     assert stopped.executed.stop.rendered == f"delete AddressGroup {GROUP}"
     assert stopped.executed.stop.reason == (
-        f"the call failed: address group {GROUP} is still in use: a rule that this"
-        " run does not change uses it, or no rule does, but the firewall or business"
-        " policy of a profile or edge still refers to it; remove the rule, or, if"
-        " there is none, save any change to that firewall or business policy; nothing"
-        " sent"
+        f"the VCO refused the call: address group {GROUP} is still in use: a rule"
+        " that this run does not change uses it, or no rule does, but the firewall"
+        " or business policy of a profile or edge still refers to it; remove the rule,"
+        " or, if there is none, save any change to that firewall or business policy"
     )
     assert not stopped.ok
     spoke = store_text(state)["lab/resources/profiles/ut1-spoke.yaml"]

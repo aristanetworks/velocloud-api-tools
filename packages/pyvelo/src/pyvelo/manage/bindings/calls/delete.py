@@ -8,7 +8,11 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import DeleteConfiguration
 from pyvelo.client.schemas.edge import DeleteEdge as DeleteEdgeRequest
 from pyvelo.client.schemas.enterprise import DeleteObjectGroup
-from pyvelo.manage.bindings.calls.ids import OperationError, id_of
+from pyvelo.manage.bindings.calls.ids import (
+    CallRefusedError,
+    OperationError,
+    id_of,
+)
 from pyvelo.manage.model import ResourceKey, kind_noun
 from pyvelo.manage.operations.delete import (
     Delete,
@@ -64,7 +68,7 @@ async def send_delete(
                     f"Object with id:{number} is in use",
                 ):
                     raise
-                raise OperationError(
+                raise CallRefusedError(
                     f"{kind_noun(op.resource.kind)} {op.resource.name} is still"
                     " in use: a rule that this run does not change uses it, or no"
                     " rule does, but the firewall or business policy of a profile or"
