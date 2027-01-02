@@ -16,13 +16,13 @@ from pyvelo.manage.compliance import (
     completing_steps,
     stateless_decisions,
 )
-from pyvelo.manage.edges_first import edges_first
-from pyvelo.manage.flatten import FieldPath, entry_of, render_path
-from pyvelo.manage.freed_vlans import after_their_profile, freed_first
+from pyvelo.manage.edges_first import profiles_and_edges
+from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.freed_vlans import after_their_profile
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import map_keys, references
 from pyvelo.manage.model import Edge, Resource, ResourceKey, Wanted
-from pyvelo.manage.model.edge_overrides import VLAN_MAPS
+from pyvelo.manage.model.edge_overrides import VLAN_MAPS, vlan_entry_of
 from pyvelo.manage.model.vlan import vlan_label
 from pyvelo.manage.operations import needs
 from pyvelo.manage.operations.roles import is_hub_role
@@ -207,7 +207,7 @@ def _states_vlan(files: Documents, value: Resource, vlan_id: str) -> bool:
 
 def _way_out(files: Documents, key: ResourceKey, path: FieldPath) -> str:
     """How to settle a conflict in a VLAN that the files no longer have, or nothing."""
-    vlan_id = next((v for at in VLAN_MAPS if (v := entry_of(path, at))), None)
+    vlan_id = vlan_entry_of(path)
     value = files.get(key)
     if vlan_id is None or value is None or _states_vlan(files, value, vlan_id):
         return ""
@@ -269,8 +269,7 @@ def schedule(
         for key in found.keys() - takes_roles:
             found[key] = _without_role_calls(found[key])
     rewritten = add_rewrites(found, comparisons, wanted, observed)
-    found = freed_first(found, inputs, observed)
-    found = edges_first(found, wanted, observed)
+    found = profiles_and_edges(found, inputs, observed)
     found = after_their_profile(found, wanted, observed)
     for key, own in found.items():
         seen = observed.get(key)

@@ -7,17 +7,13 @@ outgrown take-over = one that the VCO kept as its VLAN became shared. No file ca
 from collections.abc import Collection, Mapping
 from dataclasses import replace
 
-from pyvelo.manage.flatten import FieldPath, Flat, under
+from pyvelo.manage.flatten import Flat, under
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, ResourceKey
-from pyvelo.manage.model.edge_overrides import VLAN_OVERRIDES, EdgeOverrides
+from pyvelo.manage.model.edge_overrides import EdgeOverrides, vlan_override_at
 from pyvelo.manage.model.vlan import VLANS_FIELD, PerEdge, shared_address_at
 from pyvelo.manage.read import Observation, Seen, held_in, is_read_on
 from pyvelo.manage.steps import holding
-
-
-def _at(vlan_id: int) -> FieldPath:
-    return (*VLAN_OVERRIDES, str(vlan_id))
 
 
 def showing(edge: Observation, vlan_ids: Collection[int]) -> Observation:
@@ -27,7 +23,7 @@ def showing(edge: Observation, vlan_ids: Collection[int]) -> Observation:
         return edge
     overrides = edge.value.overrides or EdgeOverrides()
     shown = overrides.model_copy(update={"vlans": {**overrides.vlans, **vlans}})
-    hidden = {_at(vlan_id) for vlan_id in vlans}
+    hidden = {vlan_override_at(vlan_id) for vlan_id in vlans}
     return replace(
         edge,
         value=edge.value.model_copy(update={"overrides": shown}),
@@ -72,7 +68,7 @@ def with_settled(
         settled = {
             vlan_id
             for vlan_id in reading.outgrown
-            if under(recorded.leaves, (_at(vlan_id),))
+            if under(recorded.leaves, (vlan_override_at(vlan_id),))
             and not (
                 vlan_id in edge.vlans.keys() | edge.vlan_overrides.keys()
                 and _stays_shared(vlan_id, profile, previous.get(on))

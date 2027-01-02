@@ -4,6 +4,8 @@ effect = the paths of an edge's VLANs that the write changes, and their new valu
 entry = an edge's building file with an effect, kept until each VLAN is recorded as
     landed or dropped; its reading is the profile's name, and the profile's VLANs with
     those IDs as the write leaves them (none for a removed one).
+own write = the first of two writes of the edge itself. An entry may have one as well,
+    of other VLANs; its reading is then what the edge had at each field of it.
 """
 
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -17,16 +19,17 @@ from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
     Leaves,
-    entry_of,
     flatten,
     overlaps,
     under,
+    within,
 )
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.edge_overrides import (
     LOCAL_VLANS,
     VLAN_MAPS,
     VLAN_OVERRIDES,
+    vlan_entry_of,
 )
 from pyvelo.manage.model.vlan import (
     VLANS_FIELD,
@@ -105,9 +108,8 @@ def _by_vlan(paths: Iterable[FieldPath]) -> dict[str, set[FieldPath]]:
     """Those of *paths* that lie in a VLAN of an edge, by VLAN ID."""
     found: dict[str, set[FieldPath]] = {}
     for path in paths:
-        for at in VLAN_MAPS:
-            if (vlan_id := entry_of(path, at)) is not None:
-                found.setdefault(vlan_id, set()).add(path)
+        if (vlan_id := vlan_entry_of(path)) is not None:
+            found.setdefault(vlan_id, set()).add(path)
     return found
 
 
@@ -146,6 +148,33 @@ def effect_on(
     return Sending(fields, {p: then[p] for p in fields if p in then})
 
 
+def _is_own(path: FieldPath, reading: Leaves) -> bool:
+    """Whether *path*, in an entry with *reading*, is of the edge's own write.
+
+    That write changes ports, and VLANs the edge had an address on. An effect changes
+    only VLANs, and has its profile's in the reading, which state no such address.
+    """
+    vlan_id = vlan_entry_of(path)
+    return vlan_id is None or (*VLANS_FIELD, vlan_id, "address") in reading
+
+
+def with_own_write(
+    edge: Leaves, sending: Sending, earlier: Building | None
+) -> Building | None:
+    """*earlier* with an own write of *edge* added; None if both change one VLAN."""
+    own = {path: edge[path] for path in sending.fields if path in edge}
+    if earlier is None or (before := earlier.sending) is None:
+        return Building(own, sending)
+    if before.fields & sending.fields:
+        return None
+    if _by_vlan(before.fields).keys() & _by_vlan(sending.fields).keys():
+        return None
+    return Building(
+        {**earlier.reading, **own},
+        Sending(before.fields | sending.fields, {**before.leaves, **sending.leaves}),
+    )
+
+
 def _part(effect: Sending, fields: frozenset[FieldPath]) -> Sending:
     return Sending(fields, {p: v for p, v in effect.leaves.items() if p in fields})
 
@@ -161,15 +190,41 @@ NOTHING_LANDED: Final = Landing(frozenset(), frozenset())
 
 
 def landing(entry: Building, edge: Observation, seen: Seen) -> Landing:
-    """What the reading *edge* shows of the effect in *entry*.
+    """What the reading *edge* shows of the effect and of the own write in *entry*."""
+    sending = entry.sending
+    if sending is None:
+        return NOTHING_LANDED
+    edge = showing(edge, edge.outgrown)
+    own = frozenset(p for p in sending.fields if _is_own(p, entry.reading))
+    ours = _own_landing(_part(sending, own), edge)
+    effect = _part(sending, sending.fields - own)
+    theirs = _effect_landing(effect, entry.reading, edge, seen)
+    return Landing(ours.landed | theirs.landed, ours.unknown | theirs.unknown)
 
-    The proof is the profile that *entry* names: *seen* must show its VLAN as the write
-    left it. The edge alone is none, since a person can make the same change to it.
-    A VLAN counts whole or not at all: part of one is no valid value to record.
+
+def _own_landing(sent: Sending, edge: Observation) -> Landing:
+    """What *edge* shows of its own write: all of it or nothing.
+
+    Part of it is no proof, since a person can make the same change.
     """
-    effect, edge = entry.sending, showing(edge, edge.outgrown)
-    profile = seen.get(ResourceKey("Profile", str(entry.reading.get(_PROFILE))))
-    if effect is None or profile is None:
+    if any(overlaps(path, held) for path in sent.fields for held in edge.held):
+        return Landing(frozenset(), sent.fields)
+    now = observed_flat(edge).leaves
+    landed = all(same_at(path, now, sent.leaves) for path in sent.fields)
+    return Landing(sent.fields, frozenset()) if landed else NOTHING_LANDED
+
+
+def _effect_landing(
+    effect: Sending, reading: Leaves, edge: Observation, seen: Seen
+) -> Landing:
+    """What *edge* shows of an *effect* whose entry has *reading*.
+
+    The proof is the profile that *reading* names: *seen* must show its VLAN as the
+    write left it. The edge alone is none, since a person can make the same change to
+    it. A VLAN counts whole or not at all: part of one is no valid value to record.
+    """
+    profile = seen.get(ResourceKey("Profile", str(reading.get(_PROFILE))))
+    if profile is None:
         return NOTHING_LANDED
     now, on = observed_flat(edge).leaves, observed_flat(profile).leaves
     landed, unknown = set[FieldPath](), set[FieldPath]()
@@ -178,7 +233,7 @@ def landing(entry: Building, edge: Observation, seen: Seen) -> Landing:
         if _is_held(vlan_id, edge.held) or any(overlaps(at, p) for p in profile.held):
             unknown |= paths
             continue
-        written = under(entry.reading, (at,))
+        written = under(reading, (at,))
         if all(
             same_at(p, on, written) for p in written.keys() | under(on, (at,)).keys()
         ) and all(same_at(p, now, effect.leaves) for p in paths):
@@ -220,12 +275,11 @@ def _with_earlier(entry: Building | None, earlier: Building | None) -> Building 
     effect, before = entry.sending, earlier.sending
     if effect is None or before is None:
         return entry
-    has = _by_vlan(effect.fields)
-    kept = {v: paths for v, paths in _by_vlan(before.fields).items() if v not in has}
-    more = _part(before, frozenset().union(*kept.values()))
-    written = under(earlier.reading, [(*VLANS_FIELD, vlan_id) for vlan_id in kept])
+    again = [(*at, v) for v in _by_vlan(effect.fields) for at in VLAN_MAPS]
+    more = _part(before, frozenset(p for p in before.fields if not within(p, again)))
+    read = {p: v for p, v in earlier.reading.items() if not within(p, again)}
     return Building(
-        {**entry.reading, **written},
+        {**read, **entry.reading},
         Sending(effect.fields | more.fields, {**more.leaves, **effect.leaves}),
     )
 

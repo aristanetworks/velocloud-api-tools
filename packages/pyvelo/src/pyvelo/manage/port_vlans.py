@@ -27,7 +27,7 @@ from pyvelo.manage.model.profile import (
     Trunk,
     vlans_carried,
 )
-from pyvelo.manage.model.vlan import VLANS_FIELD, name_key, vlan_names_at
+from pyvelo.manage.model.vlan import VLANS_FIELD, name_key, vlan_names_at, vlans_lost
 from pyvelo.manage.read import Seen, held_in, observed_flat
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import Write
@@ -104,7 +104,28 @@ def is_visit(
     )
 
 
-class _Settings(NamedTuple):
+def profile_ports_at(family: str) -> FieldPath:
+    """Where a profile states the ports of device *family*."""
+    return ("models", family, "interfaces")
+
+
+def profile_port_at(family: str, port: str) -> FieldPath:
+    """Where a profile states *port* of device *family*."""
+    return (*profile_ports_at(family), port)
+
+
+def inherited_ports(profile: Leaves, family: str) -> dict[str, Interface]:
+    """Each port of device *family* as *profile* states it, by port name."""
+    return {
+        path[-1]: _PORT.validate_python(value)
+        for path, value in profile.items()
+        if path == profile_port_at(family, path[-1])
+    }
+
+
+class PortSettings(NamedTuple):
+    """What an edge and its profile hold at one point of a run."""
+
     edge: Flat
     profile: Flat
 
@@ -122,16 +143,20 @@ class _Settings(NamedTuple):
 
     def ports(self, family: str) -> dict[str, PortState]:
         """Each port of the edge, of device *family*."""
-        at: FieldPath = ("models", family, "interfaces")
         return {
-            **{
-                path[-1]: PortState.of(_PORT.validate_python(value))
-                for path, value in self.profile.leaves.items()
-                if path[:-1] == at
-            },
-            **_taken_over(self.edge.leaves),
+            **self.profile_ports(family),
+            **self.own_ports(),
             **dict.fromkeys(members_in(self.edge.leaves), OTHER),
         }
+
+    def profile_ports(self, family: str) -> dict[str, PortState]:
+        """Each port of device *family* as the profile sets it."""
+        ports = inherited_ports(self.profile.leaves, family)
+        return {port: PortState.of(stated) for port, stated in ports.items()}
+
+    def own_ports(self) -> dict[str, PortState]:
+        """Each port that the edge takes over."""
+        return _taken_over(self.edge.leaves)
 
 
 def _taken_over(leaves: Leaves) -> dict[str, PortState]:
@@ -181,13 +206,12 @@ def visits(
         return []
     if ("models",) in held_in(seen, profile):
         return []
-    start = _Settings(observed_flat(found), observed_flat(seen.get(profile)))
-    settings = [*accumulate(writes, _Settings.after, initial=start)]
+    start = PortSettings(observed_flat(found), observed_flat(seen.get(profile)))
+    settings = [*accumulate(writes, PortSettings.after, initial=start)]
     states = [each.ports(edge.model) for each in settings]
     first, last = states[0], states[-1]
     had = vlan_names_at(VLANS_FIELD, start.profile.leaves)
-    has = vlan_names_at(VLANS_FIELD, settings[-1].profile.leaves)
-    removed = frozenset(had.keys() - has.keys())
+    removed = vlans_lost(start.profile.leaves, settings[-1].profile.leaves)
     local = vlan_names_at(LOCAL_VLANS, settings[-1].edge.leaves)
     replaced = {
         n for n in removed & local.keys() if name_key(local[n]) != name_key(had[n])

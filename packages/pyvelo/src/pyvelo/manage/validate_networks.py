@@ -4,7 +4,7 @@ The VCO refuses such a profile, and such an edge. It takes a profile whose VLAN 
 an edge's own, then refuses every write of that edge's settings.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from ipaddress import IPv4Network
 from typing import NamedTuple
 
@@ -82,6 +82,24 @@ def _overlaps(networks: Iterable[_Network]) -> Iterator[tuple[_Network, _Network
             yield widest, one
         else:
             widest = one
+
+
+def reuses_a_network(
+    edge: Edge, stored: Edge, profile: Profile, removed: Collection[int]
+) -> bool:
+    """Whether *edge* has a network that the edge as *stored* has on a *removed* VLAN.
+
+    *profile* still has the removed VLANs, and the edge keeps them until it is written.
+    """
+    had = _shared_networks(profile) | _own_networks(stored, profile)
+    has = _own_networks(edge, profile)
+    going = [network for vlan_id, network in had.items() if vlan_id in removed]
+    return any(
+        one.segment == two.segment and one.network.overlaps(two.network)
+        for vlan_id, one in has.items()
+        if vlan_id not in removed
+        for two in going
+    )
 
 
 def network_problems(documents: Documents) -> Iterator[Problem]:

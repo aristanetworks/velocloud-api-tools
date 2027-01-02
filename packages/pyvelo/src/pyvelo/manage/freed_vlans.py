@@ -27,6 +27,7 @@ from pyvelo.manage.model.vlan import (
     same_vlan,
     shared_address_at,
     vlan_names_at,
+    vlans_lost,
 )
 from pyvelo.manage.profile_effects import changes_after
 from pyvelo.manage.read import Seen, is_read_on, observed_flat
@@ -34,6 +35,7 @@ from pyvelo.manage.safety import ScheduleInputs, removed_keys
 from pyvelo.manage.schedule_cascade import Found, profile_write, seen_value, users_of
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import ResourceSteps, Write
+from pyvelo.manage.validate_networks import reuses_a_network
 
 type _Freed = Mapping[int, NamedVlan]
 
@@ -54,7 +56,8 @@ def _takes_one(
     inputs: ScheduleInputs,
     observed: Seen,
 ) -> bool:
-    """Whether a local VLAN of one of *edges* has the VLAN ID or name of one *freed*."""
+    """Whether one of *edges* has the VLAN ID, name or network of one *freed*."""
+    before = seen_value(observed, ResourceKey("Profile", profile))
     for key in edges:
         edge, stored = inputs.wanted.get(key), seen_value(observed, key)
         if not isinstance(edge, Edge) or edge.profile != profile:
@@ -62,6 +65,12 @@ def _takes_one(
         had = stored.local_vlans if isinstance(stored, Edge) else {}
         local = {**had, **edge.local_vlans}
         if any(same_vlan(n, vlan, freed) is not None for n, vlan in local.items()):
+            return True
+        if (
+            isinstance(stored, Edge)
+            and isinstance(before, Profile)
+            and reuses_a_network(edge, stored, before, freed)
+        ):
             return True
     return False
 
@@ -103,9 +112,20 @@ class _Around(NamedTuple):
     after: Leaves
 
     @classmethod
-    def of(cls, write: Write, observed: Seen) -> Self:
+    def of(cls, write: Write, observed: Seen, *, keeps: Write | None = None) -> Self:
+        """Around *write*, which *keeps* goes before if it is the second of two."""
         stored = observed_flat(observed.get(write.resource))
-        return cls(stored.leaves, with_changes(stored, write.changes).leaves)
+        earlier = () if keeps is None else keeps.changes
+        return cls(
+            with_changes(stored, earlier).leaves,
+            with_changes(stored, write.changes).leaves,
+        )
+
+    def without(self, gone: Iterable[int]) -> Self:
+        """These settings of an edge, less the VLANs *gone* from its profile after."""
+        at = [(*VLANS_FIELD, str(vlan_id)) for vlan_id in gone]
+        after = {p: v for p, v in self.after.items() if not within(p, at)}
+        return self._replace(after=after)
 
 
 class _GivenUp(NamedTuple):
@@ -127,12 +147,14 @@ def _given_up(
     steps = found.get(key, ResourceSteps())
     if not isinstance(edge, Edge) or seen is None:
         return None
-    if not is_read_on(seen, edge.profile) or steps.first:
+    keeps = steps.keeping_write
+    if not is_read_on(seen, edge.profile) or (steps.first and keeps is None):
         return None
     write, before = steps.settings_write, profile_write(edge, found)
     if write is None or before is None:
         return None
-    own, profile = _Around.of(write, observed), _Around.of(before, observed)
+    profile = _Around.of(before, observed)
+    own = _Around.of(write, observed, keeps=keeps).without(vlans_lost(*profile))
     odd = _at_odds(own.before, profile.after)
     vlans = frozenset(
         vlan_id
@@ -202,11 +224,20 @@ def _gives_one_up(
     )
 
 
-def freed_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
-    """*found* with each removal of a VLAN before the edge writes that need it gone.
+def in_build_phase(steps: ResourceSteps) -> ResourceSteps:
+    """A profile's *steps* with its removals of settings before its edges' writes."""
+    write = steps.settings_write
+    if write is None or write.phase == "build":
+        return steps
+    return replace(
+        steps,
+        build=(*steps.build, replace(write, phase="build")),
+        remove=tuple(step for step in steps.remove if step is not write),
+    )
 
-    An edge that the run deletes goes before such a write when its port may carry one.
-    """
+
+def freed_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
+    """*found* with each removal of a VLAN before the edge writes that need it gone."""
     moved: Found = {}
     for key, steps in found.items():
         write = steps.settings_write
@@ -217,17 +248,14 @@ def freed_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
             _gives_one_up(key.name, edge, found, inputs, observed) for edge in found
         ):
             continue
-        moved[key] = replace(
-            steps,
-            build=(*steps.build, replace(write, phase="build")),
-            remove=tuple(step for step in steps.remove if step is not write),
-        )
-    return _deleted_first(found | moved, inputs, observed)
+        moved[key] = in_build_phase(steps)
+    return found | moved
 
 
-def _deleted_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
+def deleted_first(found: Found, inputs: ScheduleInputs, observed: Seen) -> Found:
     """*found* with each deletion of an edge that a profile's write needs gone.
 
+    The edge's port may carry a VLAN that a write in the build phase removes.
     An edge that another resource refers to stays last, as that must change first.
     """
     moved: Found = {}

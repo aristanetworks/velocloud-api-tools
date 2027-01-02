@@ -59,6 +59,11 @@ def remove_guest_addresses(root: Path, *files: str) -> None:
         edit(root, file, f"  20: {{address: 10.{n}.20.1/24}}\n", "")
 
 
+def remove_guest_but_for_spoke_2(root: Path) -> None:
+    remove_guest_vlan(root)
+    remove_guest_addresses(root, SPOKE_EDGE_FILES[0])
+
+
 def make_ge3_access(root: Path) -> None:
     routed = "GE3: {mode: wan, addressing: dhcp, advertise: false}"
     edit(root, SPOKE_FILE, routed, "GE3: {mode: access, vlan: 10}")

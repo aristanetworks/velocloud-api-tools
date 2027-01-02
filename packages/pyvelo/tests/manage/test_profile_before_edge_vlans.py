@@ -22,6 +22,7 @@ from fake_vco import UPDATE, FakeVco, rpc
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.run_report import render_report
+from pyvelo.manage.steps import render_step
 from schedule_edits import (
     FIXED_ROW,
     LAB_VLAN,
@@ -30,8 +31,8 @@ from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
     remove_guest_addresses,
+    remove_guest_but_for_spoke_2,
     remove_guest_vlan,
-    renumber,
     trade_guest_and_voice,
 )
 from schedule_helpers import (
@@ -54,7 +55,9 @@ from vlan_override_helpers import (
     append,
     applied,
     edge_device_settings,
+    guest_to,
     own_port,
+    refused,
     spoke_2_vlan,
     ui_add_edge_only,
 )
@@ -94,13 +97,7 @@ def give_back_as(vlan_id: int) -> Edit:
     return lambda files: edit(files, SPOKE_2_FILE, "vlans:\n", f"vlans:\n{address}")
 
 
-def remove_guest(files: Path) -> None:
-    remove_guest_vlan(files)
-    remove_guest_addresses(files, SPOKE_EDGE_FILES[0])
-
-
-def move_guest(files: Path) -> None:
-    renumber(files, corp=10, guest=21)
+move_guest: Final = guest_to(21)
 
 
 def share_guest_at(address: str) -> Edit:
@@ -178,6 +175,8 @@ class Case(NamedTuple):
     """Name, address and whether taken over or local, by VLAN ID."""
     edges: tuple[ResourceKey, ...] = (SPOKE_2,)
     """The edges written after the profile."""
+    kept: tuple[ResourceKey, ...] = ()
+    """The edges written before it too, to keep a port and its gateway."""
 
 
 CORP_ROW: Final = ("corp", "10.2.10.1", False)
@@ -189,15 +188,18 @@ BOTH: Final = (SPOKE_1, SPOKE_2)
 
 CASES: Final[Mapping[str, Case]] = {
     "another ID, taken over again": Case(
-        (take_guest_over,), (move_guest,), {**KEPT, 21: GUEST_TAKEN}, BOTH
+        (take_guest_over,), (move_guest,), {**KEPT, 21: GUEST_TAKEN}, BOTH, BOTH
     ),
     "another ID, inherited": Case(
         (take_guest_over,),
         (drop_take_over, move_guest, give_back_as(21)),
         {**KEPT, 21: GUEST_BACK},
         BOTH,
+        BOTH,
     ),
-    "removed": Case((take_guest_over,), (drop_take_over, remove_guest), KEPT),
+    "removed": Case(
+        (take_guest_over,), (drop_take_over, remove_guest_but_for_spoke_2), KEPT
+    ),
     "removed under two edges": Case(
         (take_guest_over, spoke_1_too),
         (drop_both, remove_guest_vlan),
@@ -206,20 +208,30 @@ CASES: Final[Mapping[str, Case]] = {
     ),
     "removed, now a local VLAN": Case(
         (take_guest_over,),
-        (drop_take_over, remove_guest, and_append(OWN_GUEST)),
+        (drop_take_over, remove_guest_but_for_spoke_2, and_append(OWN_GUEST)),
         {**KEPT, 20: ("guest", "10.2.20.1", True)},
     ),
     "removed, profile renamed": Case(
-        (take_guest_over,), (drop_take_over, remove_guest, rename_profile), KEPT
+        (take_guest_over,),
+        (drop_take_over, remove_guest_but_for_spoke_2, rename_profile),
+        KEPT,
     ),
     "removed, edge renamed": Case(
-        (take_guest_over,), (drop_take_over, remove_guest, rename_edge), KEPT
+        (take_guest_over,),
+        (drop_take_over, remove_guest_but_for_spoke_2, rename_edge),
+        KEPT,
     ),
     "another ID, with a port of the edge on it": Case(
-        (take_guest_over_with_a_port,), (move_guest,), {**KEPT, 21: GUEST_TAKEN}, BOTH
+        (take_guest_over_with_a_port,),
+        (move_guest,),
+        {**KEPT, 21: GUEST_TAKEN},
+        BOTH,
+        BOTH,
     ),
     "removed, a port of the edge on it moves": Case(
-        (take_guest_over_with_a_port,), (move_port_and_drop, remove_guest), KEPT
+        (take_guest_over_with_a_port,),
+        (move_port_and_drop, remove_guest_but_for_spoke_2),
+        KEPT,
     ),
     "shared": Case(
         (take_guest_over,),
@@ -275,13 +287,13 @@ async def test_the_profile_is_written_before_an_edge_that_gives_a_vlan_up(
     tmp_path: Path, case: Case
 ) -> None:
     fake, state, files = await started(tmp_path, case)
-    ids = [
-        device_settings_row(fake, ids_of(state)[SPOKE])["id"],
-        *(
-            device_settings_row(fake, edge_configuration(fake, state, edge))["id"]
-            for edge in case.edges
-        ),
-    ]
+
+    def rows(edges: tuple[ResourceKey, ...]) -> list[int]:
+        found = (edge_configuration(fake, state, edge) for edge in edges)
+        return [device_settings_row(fake, number)["id"] for number in found]
+
+    profile = device_settings_row(fake, ids_of(state)[SPOKE])["id"]
+    ids = [*rows(case.kept), profile, *rows(case.edges)]
     since = len(fake.calls)
     report = await run(fake, load(files), state)
     assert report.ok, render_report(report)
@@ -300,14 +312,6 @@ async def test_a_run_that_gives_a_vlan_up_is_finished_after_any_stop(
 ) -> None:
     fake, state, files = await started(tmp_path, case)
     await finished_after_each_stop((fake, state), files)
-
-
-async def refused(fake: FakeVco, files: Path, state: Path) -> str:
-    since = len(fake.calls)
-    report = await run(fake, load(files), state)
-    assert writes(fake, since) == []
-    assert report.refused is not None
-    return report.refused
 
 
 def takes_over(edge: ResourceKey) -> str:
@@ -334,7 +338,7 @@ async def test_a_local_vlan_made_in_the_vco_refuses_its_id_beside_one_given_up(
     fake, state, files = await applied(tmp_path, take_guest_over)
     ui_add_edge_only(fake, state, vlan_id=40)
     drop_take_over(files)
-    remove_guest(files)
+    remove_guest_but_for_spoke_2(files)
     add_lab("shared, address: 172.16.40.1/24")(files)
     found = await refused(fake, files, state)
     assert "adding VLAN 40 (lab) is refused while edge ut1-spoke-2 has local" in found
@@ -360,7 +364,11 @@ async def test_a_take_over_that_the_run_cannot_write_refuses_the_change(
 ) -> None:
     fake, state, files = await applied(tmp_path, take_guest_over)
     drop_take_over(files)
-    (remove_guest if change == "removed" else share_guest_at("172.16.20.1/24"))(files)
+    (
+        remove_guest_but_for_spoke_2
+        if change == "removed"
+        else share_guest_at("172.16.20.1/24")
+    )(files)
     hold(fake, state)
     found = await refused(fake, files, state)
     if change == "removed":
@@ -528,34 +536,49 @@ async def test_a_take_over_of_a_vlan_that_the_run_cannot_unshare_is_held(
     assert "write Edge ut1-spoke-2 device settings" not in render_report(report)
 
 
-async def test_an_edge_does_not_change_a_take_over_before_its_vlan_is_unshared(
+async def written_twice(
+    fake: FakeVco, files: Path, state: Path, *, kept: str = "GE1"
+) -> None:
+    report = await run(fake, load(files), state)
+    assert report.ok, render_report(report)
+    assert report.schedule is not None
+    first, *_, last = (s for s in report.schedule.steps if s.resource != SPOKE_1)
+    assert f"(keeps {kept} until the profile is written)" in render_step(first)
+    assert (first.resource, last.resource) == (SPOKE_2, SPOKE_2)
+    assert await converged(fake, load(files), state)
+
+
+async def test_an_edge_changes_a_take_over_once_its_vlan_is_unshared(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await stopped_then(tmp_path, LOCAL_SHARED, LOCAL_TAKEN, 1)
     keep_port(files)
     append(files, f"  interfaces:\n    GE1: {CORP}\n")
-    assert "port GE1 would go from" in await refused(fake, files, state)
+    await written_twice(fake, files, state)
+    assert edge_rows(fake, state) == CASES["local VLAN's ID, taken over"].rows
 
 
-async def test_an_edge_written_first_to_keep_its_port_does_not_give_a_vlan_up(
+async def test_an_edge_that_keeps_its_port_gives_a_vlan_up_after_the_profile(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await applied(tmp_path, take_guest_over)
     drop_take_over(files)
-    remove_guest(files)
+    remove_guest_but_for_spoke_2(files)
     keep_port(files)
     append(files, own_port(CORP))
-    assert await refused(fake, files, state) == takes_over(SPOKE_2)
+    await written_twice(fake, files, state)
+    assert edge_rows(fake, state) == KEPT
 
 
-async def test_a_port_that_would_visit_another_vlan_refuses_the_run(
+async def test_an_edge_keeps_its_port_while_its_own_vlan_gets_another_id(
     tmp_path: Path,
 ) -> None:
     fake, state, files = await applied(tmp_path, take_guest_over)
     move_guest(files)
     keep_port(files)
     append(files, f"  interfaces:\n    GE1: {CORP}\n")
-    assert "port GE1 would go from" in await refused(fake, files, state)
+    await written_twice(fake, files, state, kept="GE1 and GE2")
+    assert edge_rows(fake, state) == {**KEPT, 21: GUEST_TAKEN}
 
 
 async def test_a_plan_names_no_local_vlan_that_the_profiles_write_leaves(

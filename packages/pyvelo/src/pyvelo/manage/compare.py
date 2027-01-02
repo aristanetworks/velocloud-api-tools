@@ -11,17 +11,11 @@ from enum import StrEnum
 from typing import Final
 
 from pyvelo.core.json import ABSENT, Value, same_json
-from pyvelo.manage.flatten import (
-    FieldPath,
-    Flat,
-    Leaves,
-    entry_of,
-    path_order,
-    starts_with,
-)
+from pyvelo.manage.flatten import FieldPath, Flat, Leaves, path_order, starts_with
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
+from pyvelo.manage.model.vlan import vlan_ids_at
 from pyvelo.manage.owned import Owned, owned
 
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
@@ -134,8 +128,7 @@ class ResourceComparison:
 
 def vlans_changed(changes: Iterable[FieldChange], vlans: FieldPath) -> set[int]:
     """The IDs of the VLANs in the map at *vlans* that *changes* touch."""
-    entries = (entry_of(change.path, vlans) for change in changes)
-    return {int(entry) for entry in entries if entry is not None}
+    return vlan_ids_at(vlans, (change.path for change in changes))
 
 
 def same_value(a: Value, b: Value) -> bool:

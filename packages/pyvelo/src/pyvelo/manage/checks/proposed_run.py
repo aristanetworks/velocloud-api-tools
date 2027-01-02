@@ -8,8 +8,8 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.checks.after_run import AfterRun
 from pyvelo.manage.checks.edge_reader import EdgeReader
 from pyvelo.manage.compare import Action
-from pyvelo.manage.edges_first import edges_first
-from pyvelo.manage.freed_vlans import freed_first, vlans_given_up
+from pyvelo.manage.edges_first import profiles_and_edges
+from pyvelo.manage.freed_vlans import vlans_given_up
 from pyvelo.manage.load import Documents
 from pyvelo.manage.local_vlan_waits import KeptVlan, kept_vlans_by_profile
 from pyvelo.manage.model import ResourceKey
@@ -50,8 +50,7 @@ class ProposedRun:
         """Each resource's steps in the phases that `schedule` puts them in."""
         inputs = self._inputs
         found = less_covered(steps_alone(inputs, self.seen), inputs, self.seen)
-        found = freed_first(found, inputs, self.seen)
-        return edges_first(found, inputs.wanted, self.seen)
+        return profiles_and_edges(found, inputs, self.seen)
 
     def settings_write(self, key: ResourceKey) -> Write | None:
         """The write of the device settings of *key*, if the run changes any."""
@@ -88,6 +87,13 @@ class ProposedRun:
             for key in self._steps
         }
 
+    def clears_its_ports(self, edge: ResourceKey) -> bool:
+        """Whether a write of *edge* first lets its profile's take VLANs off its ports.
+
+        See `edges_first`, which finds that no port then carries one unkept.
+        """
+        return bool(self._steps.get(edge, ResourceSteps()).first)
+
     def deleted_edges(self) -> Iterator[ResourceKey]:
         """Each edge that the run deletes."""
         for key, comparison in self._inputs.comparisons.items():
@@ -111,9 +117,10 @@ class ProposedRun:
         """Whether the device settings of *edge* are written before *profile*'s.
 
         A write that only removes comes after those of the resources that refer to it,
-        but for one that `freed_first` or `edges_first` moves.
+        but for one that `profiles_and_edges` moves.
         """
-        if self._steps.get(edge, ResourceSteps()).first:
+        steps = self._steps.get(edge, ResourceSteps())
+        if steps.first and steps.keeping_write is None:
             return True
         theirs = self.settings_write(profile)
         if theirs is None or theirs.phase == "build":

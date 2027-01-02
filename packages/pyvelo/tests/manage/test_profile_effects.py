@@ -19,6 +19,7 @@ from pyvelo.manage.profile_effects import (
     effect_on,
     landing,
     record_landing,
+    with_own_write,
 )
 from pyvelo.manage.read import Observation, Seen, observed_flat, read_snapshot
 from pyvelo.manage.state import Building, Sending, State
@@ -277,6 +278,58 @@ def test_a_vlan_that_landed_is_recorded_as_one_that_is_held_stays() -> None:
     assert store.building(SPOKE_2) == Building(ENTRY.reading, replaced(OWN, NONE))
     _ = record_landing(store, SPOKE_2, flat, ENTRY, NOTHING_LANDED)
     assert store.building(SPOKE_2) is None
+
+
+TAKES_20: Final = {
+    **vlans("overrides.vlans.20", **TAKEN_OVER, fixed=[]),
+    parse_path("overrides.vlans.20.pool.size"): 30,
+}
+KEEPS: Final = replaced(OWN, TAKES_20)
+EFFECT_ON_30: Final = Building(ENTRY.reading, replaced(NONE, ON_30))
+
+
+def with_keeps(earlier: Building | None) -> Building:
+    entry = with_own_write(OWN, KEEPS, earlier)
+    assert entry is not None
+    return entry
+
+
+@pytest.mark.parametrize(
+    ("edge", "landed", "unknown"),
+    [
+        pytest.param(on_an_edge(TAKES_20), KEEPS.fields, NO_PATHS, id="all"),
+        pytest.param(on_an_edge(OWN), NO_PATHS, NO_PATHS, id="none"),
+        pytest.param(
+            on_an_edge(
+                {**TAKES_20, parse_path("overrides.vlans.20.address"): "10.2.20.2/25"}
+            ),
+            NO_PATHS,
+            NO_PATHS,
+            id="part",
+        ),
+        pytest.param(
+            on_an_edge(NONE, ("overrides", "vlans", "20")),
+            NO_PATHS,
+            KEEPS.fields,
+            id="held",
+        ),
+    ],
+)
+def test_an_edges_own_write_landed_whole_or_not_at_all(
+    edge: Observation, landed: frozenset[FieldPath], unknown: frozenset[FieldPath]
+) -> None:
+    assert landing(with_keeps(None), edge, {}) == (landed, unknown)
+
+
+def test_an_own_write_and_an_effect_on_another_vlan_land_apart() -> None:
+    entry = with_keeps(EFFECT_ON_30)
+    only_own, only_effect = on_an_edge(TAKES_20), on_an_edge({**OWN, **ON_30})
+    assert landing(entry, only_own, WRITTEN).landed == KEEPS.fields
+    assert landing(entry, only_effect, WRITTEN).landed == frozenset(ON_30)
+
+
+def test_an_own_write_is_not_added_to_an_effect_on_the_same_vlan() -> None:
+    assert with_own_write(OWN, KEEPS, ENTRY) is None
 
 
 def on_edge(settings: str = "") -> Edit:

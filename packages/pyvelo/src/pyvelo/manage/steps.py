@@ -71,27 +71,57 @@ class Call:
 
 
 type Completes = tuple[Block, ...] | None
+type Stage = Literal["keeps", "ends"]
+"""Which of two writes of one module in a run it is, with another step between them.
+
+The first keeps what that step needs, and the second ends it.
+"""
 
 
 @dataclass(frozen=True)
 class HubSwap:
-    """What one of the two device settings writes of a hub swap does to the old hubs."""
+    """The old hubs that the two writes of a hub swap first keep and then remove."""
 
-    stage: Literal["keeps", "removes"]
-    """Keeps them until the rules are saved, or removes them after that."""
     hubs: tuple[str, ...]
     """The hubs that leave the profile."""
     backhaul: tuple[str, ...]
     """The hubs that stay listed and only lose backhaul."""
 
-    @override
-    def __str__(self) -> str:
-        """The stage and the hubs, as a plan shows them."""
+    def told(self, stage: Stage) -> str:
+        """What the write of *stage* does to the hubs, as a plan shows it."""
         found = [*self.hubs]
         if self.backhaul:
             found.append(f"backhaul through {', '.join(self.backhaul)}")
-        until = " until the rules are saved" if self.stage == "keeps" else ""
-        return f"{self.stage} {' and '.join(found)}{until}"
+        hubs = " and ".join(found)
+        if stage == "keeps":
+            return f"keeps {hubs} until the rules are saved"
+        return f"removes {hubs}"
+
+
+@dataclass(frozen=True)
+class KeptPorts:
+    """What an edge's first write takes over as it is, for its profile's write."""
+
+    ports: tuple[str, ...]
+    """The ports that stay as they are."""
+    vlans: tuple[int, ...]
+    """The VLANs taken over for them, by VLAN ID."""
+
+    def told(self, stage: Stage) -> str:
+        """What the write of *stage* does to the ports, as a plan shows it."""
+        if stage == "ends":
+            return ""
+        *rest, last = (*self.ports, *(f"VLAN {vlan_id}" for vlan_id in self.vlans))
+        listed = f"{', '.join(rest)} and {last}" if rest else last
+        return f"keeps {listed} until the profile is written"
+
+
+class OneOfTwo(NamedTuple):
+    """One of two writes of a module in a run."""
+
+    stage: Stage
+    kept: HubSwap | KeptPorts
+    """What the first write keeps; the same for both."""
 
 
 @dataclass(frozen=True)
@@ -110,10 +140,15 @@ class Write:
     """
     resent: Leaves = field(default_factory=dict[FieldPath, Json])
     """First-reading leaves a rewrite sends again, as the run first read them."""
-    swap: HubSwap | None = None
-    """The part this write has in a hub swap, which takes two."""
+    one_of_two: OneOfTwo | None = None
+    """Which of two writes it is, and what the first keeps; None for the only one."""
     removes: tuple[UnreadableRule, ...] = ()
     """The rules that cannot be read and the write takes out; it changes no other."""
+
+    @property
+    def stage(self) -> Stage | None:
+        """Which of two writes it is; None for the only one."""
+        return None if self.one_of_two is None else self.one_of_two.stage
 
 
 type Step = Call | Write
@@ -188,15 +223,23 @@ class ResourceSteps:
 
     @property
     def settings_write(self) -> Write | None:
-        """The first write that changes the device settings, in any phase."""
+        """The write that changes the device settings, in any phase; of two the last."""
         return next(
             (
                 step
                 for step in (*self.first, *self.build, *self.remove)
                 if isinstance(step, Write)
                 and step.source == "deviceSettings"
-                and step.changes
+                and (step.stage == "ends" or (step.changes and step.stage is None))
             ),
+            None,
+        )
+
+    @property
+    def keeping_write(self) -> Write | None:
+        """The first of an edge's two writes, which goes before every other resource."""
+        return next(
+            (s for s in self.first if isinstance(s, Write) and s.stage == "keeps"),
             None,
         )
 
@@ -428,10 +471,18 @@ def render_step(step: Step, *, show_defaults: bool = False) -> str:
     if isinstance(step, Call):
         return ops.describe(step.operation)
     creation = " (creation settings)" if step.creation else ""
-    swap = "" if step.swap is None else f" ({step.swap})"
+    stage = _stage_told(step)
     adds = _added(step, show_defaults=show_defaults)
     module = MODULE_NAMES[step.source]
-    return f"write {step.resource.label} {module}{creation}{swap}{adds}"
+    return f"write {step.resource.label} {module}{creation}{stage}{adds}"
+
+
+def _stage_told(step: Write) -> str:
+    if step.one_of_two is None:
+        return ""
+    stage, kept = step.one_of_two
+    told = kept.told(stage)
+    return f" ({told})" if told else ""
 
 
 def count_of_defaults(count: int) -> str:

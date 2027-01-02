@@ -26,7 +26,11 @@ from pyvelo.manage.flatten import (
 )
 from pyvelo.manage.model import RESOURCES, Edge, Resource, ResourceKey
 from pyvelo.manage.model.common import FieldProblem
-from pyvelo.manage.model.edge_overrides import OWN_PORTS, VLAN_OVERRIDES
+from pyvelo.manage.model.edge_overrides import (
+    OWN_PORTS,
+    VLAN_OVERRIDES,
+    vlan_override_at,
+)
 from pyvelo.manage.model_path import known_steps
 from pyvelo.manage.operations.change import AssignProfile
 from pyvelo.manage.outgrown_take_overs import showing
@@ -143,7 +147,7 @@ def _problems(steps: Sequence[Step], context: Context) -> Iterator[str]:
             continue
         # The VCO leaves these rows as they are when it writes the profile.
         shown = reading.outgrown.keys() & vlans_changed(step.changes, VLAN_OVERRIDES)
-        kept = [(*VLAN_OVERRIDES, str(vlan_id)) for vlan_id in shown]
+        kept = [vlan_override_at(vlan_id) for vlan_id in shown]
         reading = showing(reading, shown)
         try:
             value = merged_value(step, reading, context, new=False)

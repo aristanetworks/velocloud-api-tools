@@ -49,6 +49,11 @@ from schedule_helpers import (
 
 MANAGED_AT_HUB_DESIGNATED = (GROUP, HUB, HUB_1)
 PROFILE_WRITE = "write Profile ut1-spoke device settings"
+KEEPING_WRITES = [
+    f"write Edge {e.name} device settings"
+    " (keeps GE1, GE2 and VLAN 10 until the profile is written)"
+    for e in (SPOKE_1, SPOKE_2)
+]
 EDGE_WRITES = [f"write Edge {e.name} device settings" for e in (SPOKE_1, SPOKE_2)]
 
 
@@ -151,7 +156,7 @@ def test_vlan_id_change_skips_an_edge_whose_vlans_are_held(
 ) -> None:
     change_corp_vlan_id(root)
     result = holding_spoke_2_vlans(before, load(root))
-    assert rendered(result.steps) == [PROFILE_WRITE, EDGE_WRITES[0]]
+    assert rendered(result.steps) == [KEEPING_WRITES[0], PROFILE_WRITE, EDGE_WRITES[0]]
     assert [(h.resource, h.change.path, h.change.reason) for h in result.held] == [
         (SPOKE_2, ("vlans", name, leaf), "r")
         for name in ("11", "20")
@@ -164,10 +169,13 @@ def test_vlan_id_change_on_a_trunk_rewrites_the_edges(
 ) -> None:
     change_corp_vlan_id(root)
     result = scheduled(load(root), observed(before))
-    assert rendered(result.steps) == [PROFILE_WRITE, *EDGE_WRITES]
-    for n, step in enumerate(result.steps[1:], 1):
+    assert rendered(result.steps) == [*KEEPING_WRITES, PROFILE_WRITE, *EDGE_WRITES]
+    for n, step in enumerate(result.steps[3:], 1):
         assert isinstance(step, Write)
-        assert {c.path: c.desired for c in step.changes} == {
+        stated = {c.path: c.desired for c in step.changes if c.desired is not ABSENT}
+        assert stated == {
+            ("interfaces", "GE1"): {},
+            ("interfaces", "GE2"): {},
             ("vlans", "11", "address"): f"10.{n}.10.1/24",
             ("vlans", "11", "fixed"): [],
         }

@@ -36,6 +36,7 @@ from pyvelo.manage.bindings.switched_rows import (
 from pyvelo.manage.bindings.vlans_get import vlan_id_of
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.edge_overrides import PortOverride
 from pyvelo.manage.model.edge_vlans import LocalVlan
@@ -48,7 +49,7 @@ from schedule_edits import (
     remove_guest_addresses,
     remove_guest_vlan,
 )
-from schedule_helpers import copy_hub_and_spokes, edit, load
+from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import (
     SPOKE_2_FILE,
     spoke_2_lan,
@@ -335,14 +336,9 @@ async def test_switching_a_disabled_routed_port_is_refused_before_any_call(
 GE2_GUEST: Final = (
     "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [10, 20]}\n"
 )
-PORT_REFUSAL: Final = (
-    "profiles/ut1-spoke.yaml:vlans.20: removing VLAN 20 (guest) is"
-    " refused while port GE2 of edge ut1-spoke-2 carries it in the VCO, which"
-    " refuses the change; take it off GE2 on the edge first"
-)
 
 
-async def test_removing_a_vlan_an_edge_port_carries_is_refused_before_any_call(
+async def test_an_edge_takes_its_port_off_a_vlan_before_the_profile_removes_it(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -352,10 +348,14 @@ async def test_removing_a_vlan_an_edge_port_carries_is_refused_before_any_call(
     edit(folder, SPOKE_2_FILE, "[10, 20]", "[10]")
     remove_guest_vlan(folder)
     remove_guest_addresses(folder, *SPOKE_EDGE_FILES)
-    sent = len(writes(fake))
     report = await run(fake, load(folder), state)
-    assert report.refused == f"refused: {PORT_REFUSAL}"
-    assert len(writes(fake)) == sent
+    assert report.schedule is not None
+    assert [step.resource for step in report.schedule.steps] == [
+        SPOKE_2,
+        ResourceKey("Profile", "ut1-spoke"),
+    ]
+    assert report.ok
+    assert await converged(fake, load(folder), state)
 
 
 def test_replacing_a_local_vlan_on_a_trunk_uses_the_original_port_read() -> None:

@@ -8,12 +8,14 @@ from execute_helpers import (
     converged,
     device_settings_row,
     edge_configuration,
+    finished_after_each_stop,
     run,
     u1_applied,
     writes,
 )
 from fake_vco import FakeVco
 from pyvelo.manage.port_vlans import PortState, is_visit
+from pyvelo.manage.steps import render_step
 from schedule_edits import SPOKE_EDGE_FILES, SPOKE_FILE
 from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import (
@@ -248,54 +250,51 @@ async def moves_and_turns_high_availability_on(
 
 
 type Change = Callable[[Path], Awaitable[tuple[FakeVco, Path, Path]]]
-TAKE_OVER: Final = "let the edge take GE1 over as it is in a run before"
-KEEP_LAB: Final = "keep VLAN 50 in the profile"
 
 
 @pytest.mark.parametrize(
-    ("change", "port", "way", "way_out"),
+    ("change", "port"),
+    [
+        (moves_and_adds_a_vlan, "GE1"),
+        (moves_and_makes_a_wan_port_static, "GE1"),
+        (moves_and_turns_high_availability_on, "GE2"),
+    ],
+)
+async def test_an_edge_is_written_twice_when_one_write_first_does_not_do(
+    tmp_path: Path, change: Change, port: str
+) -> None:
+    fake, state, folder = await change(tmp_path)
+    await finished_after_each_stop((fake, state), folder)
+    report = await run(fake, load(folder), state)
+    assert report.ok
+    assert report.schedule is not None
+    steps = [s for s in report.schedule.steps if s.resource in {SPOKE, SPOKE_2}]
+    assert [step.resource for step in steps] == [SPOKE_2, SPOKE, SPOKE_2]
+    assert f"(keeps {port} until the profile is written)" in render_step(steps[0])
+
+
+@pytest.mark.parametrize(
+    ("change", "way"),
     [
         (
-            moves_and_adds_a_vlan,
-            "GE1",
-            "from VLAN 10 through VLAN 30 to VLAN 10",
-            TAKE_OVER,
-        ),
-        (
             drops_a_vlan_that_the_edge_keeps,
-            "GE1",
             "from VLAN 50 through VLAN 10 to VLAN 50",
-            KEEP_LAB,
         ),
         (
             drops_the_vlan_of_a_port_the_edge_disables,
-            "GE1",
             "from VLAN 50 through VLAN 10 to disabled",
-            KEEP_LAB,
-        ),
-        (
-            moves_and_makes_a_wan_port_static,
-            "GE1",
-            "from VLAN 10 through VLAN 30 to VLAN 10",
-            TAKE_OVER,
-        ),
-        (
-            moves_and_turns_high_availability_on,
-            "GE2",
-            "from VLANs 10, 20, 30 through VLAN 30 to VLANs 10, 20, 30",
-            "let the edge take GE2 over as it is in a run before",
         ),
     ],
 )
 async def test_a_run_that_takes_a_port_through_another_vlan_is_refused(
-    tmp_path: Path, change: Change, port: str, way: str, way_out: str
+    tmp_path: Path, change: Change, way: str
 ) -> None:
     fake, state, folder = await change(tmp_path)
     since = len(fake.calls)
     assert (await run(fake, load(folder), state)).refused == (
-        f"refused: edges/ut1-spoke-2.yaml:overrides.interfaces.{port}: port {port}"
+        "refused: edges/ut1-spoke-2.yaml:overrides.interfaces.GE1: port GE1"
         f" would go {way}, as this run writes the edge and profile ut1-spoke one after"
-        f" the other; {way_out}"
+        " the other; keep VLAN 50 in the profile"
     )
     assert writes(fake, since) == []
 

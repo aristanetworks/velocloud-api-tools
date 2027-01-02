@@ -32,8 +32,10 @@ from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import (
     append,
     edge_device_settings,
+    guest_to,
     spoke_2_vlan,
 )
+from vlan_override_helpers import take_over as take_port_over
 
 SPOKE_2_FILE: Final = SPOKE_EDGE_FILES[1]
 SERVES: Final = "dhcp: {mode: server, lease: 4h}"
@@ -99,7 +101,11 @@ async def outcome(fake: FakeVco, files: Path, state: Path) -> tuple[str | None, 
 
 
 MAC: Final = "00:00:5e:00:53:01"
-LABELS: Final = {"20": "VLAN 20 (guest)", "60": "VLAN 60 (cams)"}
+LABELS: Final = {
+    "20": "VLAN 20 (guest)",
+    "30": "VLAN 30 (voice)",
+    "60": "VLAN 60 (cams)",
+}
 LINE: Final = f"fixed: [{{mac: '{MAC}', address: 10.2.20.9, description: x}}]"
 STATE: Final = (
     "remove them in the VCO first, or keep them with this line in the VLAN's entry"
@@ -542,8 +548,17 @@ def remove_guest_from_the_profile(files: Path) -> None:
     remove_guest_addresses(files, *SPOKE_EDGE_FILES)
 
 
-def renumber_guest(files: Path) -> None:
-    renumber(files, corp=10, guest=21)
+renumber_guest: Final = guest_to(21)
+
+
+def guest_off_on_an_own_port(files: Path) -> None:
+    edit(files, SPOKE_FILE, SERVES, OFF)
+    take_port_over(files, "{mode: access, vlan: 20}")
+
+
+def renumber_voice(files: Path) -> None:
+    edit(files, SPOKE_FILE, "  30:\n", "  31:\n")
+    edit(files, SPOKE_FILE, "20, 30]", "20, 31]")
 
 
 def renumber_cams(files: Path) -> None:
@@ -572,8 +587,18 @@ def going(
         (profile(SERVES, OFF), remove_guest_from_the_profile, 20),
         (local(OFF), renumber_cams, 60),
         (local(OFF), remove_cams, 60),
+        (guest_off_on_an_own_port, renumber_guest, 20),
+        (lambda _files: None, renumber_voice, 30),
     ],
-    ids=["renumbered", "relay", "removed", "local renumbered", "local removed"],
+    ids=[
+        "renumbered",
+        "relay",
+        "removed",
+        "local renumbered",
+        "local removed",
+        "on an own port",
+        "shared renumbered",
+    ],
 )
 async def test_a_plan_names_the_hidden_fixed_ips_that_go_with_their_vlan(
     tmp_path: Path,
