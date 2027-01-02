@@ -40,6 +40,7 @@ class _Family(TypedDict):
     ports: list[Port]
     also_stored: NotRequired[tuple[str, ...]]
     ignored: NotRequired[str]
+    vnf_insertion: NotRequired[bool]
 
 
 class _FamiliesFile(TypedDict):
@@ -52,6 +53,7 @@ class _Table:
     ports: Mapping[str, tuple[Port, ...]]
     also_stored: Mapping[str, tuple[str, ...]]
     ignored: Mapping[str, str]
+    vnf_insertion: frozenset[str]
 
 
 @cache
@@ -71,6 +73,9 @@ def _table() -> _Table:
             for name, held in families.items()
             if "ignored" in held
         },
+        vnf_insertion=frozenset(
+            name for name, held in families.items() if held.get("vnf_insertion")
+        ),
     )
 
 
@@ -96,6 +101,11 @@ def block_key(model: str, blocks: Collection[str] | None = None) -> str:
 def ports(family: str) -> tuple[Port, ...]:
     """The ports of *family*."""
     return _table().ports[family]
+
+
+def states_vnf_insertion(family: str) -> bool:
+    """Whether the UI writes ``vnfInsertion`` on a routed port an edge takes over."""
+    return family in _table().vnf_insertion
 
 
 def also_stored(family: str) -> tuple[str, ...]:

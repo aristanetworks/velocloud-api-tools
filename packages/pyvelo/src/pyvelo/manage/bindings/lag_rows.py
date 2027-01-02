@@ -28,6 +28,7 @@ from pyvelo.manage.bindings.override_rows import (
     profile_row,
     read_disabled,
     read_override_as,
+    with_vnf_insertion,
 )
 from pyvelo.manage.bindings.put_helpers import edge_family_of, stamped
 from pyvelo.manage.bindings.resources_get import edge_family
@@ -192,7 +193,7 @@ def put_lag(wire: EdgeWire, module: dict[str, Json], name: str, want: Lag) -> No
         segment = port_segment_id(wire, want)
         row = override_row(made, want, segment, of="lag", stored=stored)
     row["slaveInterfaces"] = _members(want, stored)
-    _ = rewritten(module, ROUTED, name, row)
+    _ = rewritten(module, ROUTED, name, with_vnf_insertion(row, family))
     for port in members_of(want):
         _ = given_back_switched(module, port)
         _ = rewritten(module, ROUTED, port, _member_row(port))

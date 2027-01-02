@@ -44,7 +44,7 @@ OVERLAYS: Final[Mapping[PortRole, Json]] = {
 }
 """Each role's `wanOverlay` with auto-detected links; `v6Detail.wanOverlay` holds it."""
 IGNORED: Final = frozenset({"vnfInsertion"})
-"""Keys pyvelo neither reads nor sets on a routed row: a write keeps the row's own."""
+"""Keys pyvelo does not read on a routed row: a write keeps the row's own."""
 EDGE_DHCP: Final = (("dhcpServer",), ("v6Detail", "dhcpServer"))
 """The edge's own DHCP server and relay settings on a routed row: a write keeps them."""
 LAG_ONLY: Final = frozenset({"lacp", "slaveInterfaces"})

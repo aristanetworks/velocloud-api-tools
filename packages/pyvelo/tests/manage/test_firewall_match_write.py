@@ -122,6 +122,12 @@ def test_a_group_side_writes_the_unset_group_as_null_as_the_ui_does() -> None:
     assert (found["dAddressGroup"], found["dPortGroup"]) == (None, SG)
 
 
+def test_a_rule_without_groups_names_none_as_a_rule_made_in_the_ui() -> None:
+    for match in (FirewallMatch(), FirewallMatch(destination=NET_61)):
+        found = rule_match(written(deny(match)))
+        assert not {k for k in found if k.endswith("Group")}
+
+
 def test_a_prefix_side_writes_a_dotted_mask_on_an_ipv4_rule() -> None:
     found = rule_match(written(deny(FirewallMatch(source=NET_62))))
     assert {k: found.get(k) for k in ("sip", "ssm", "s_rule_type", "ipVersion")} == {

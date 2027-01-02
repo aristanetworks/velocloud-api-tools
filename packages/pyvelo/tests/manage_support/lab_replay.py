@@ -2,6 +2,7 @@ import copy
 import functools
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, cast
@@ -342,6 +343,19 @@ def _other_edges_read(exchange: Exchange) -> bool:
 ADDED_READS: Final = (_service_group_read, _hub_usage_read)
 
 
+# Keys that pyvelo writes as the UI does since these runs were recorded.
+_WRITTEN_SINCE: Final = re.compile(
+    r"\.match\.dPortGroup$"
+    r"|\.routedInterfaces\.\w+\.vnfInsertion$"
+    r"|\.routedInterfaces\.\w+\.v6Detail\.dhcpServer\.(ip|options|prefixDelegation)$"
+    r"|\.routedInterfaces\.\w+\.dhcpServer\.options: \[\] != None$"
+)
+
+
+def unexpected(differences: Iterable[str]) -> list[str]:
+    return [d for d in differences if not _WRITTEN_SINCE.search(d)]
+
+
 def _sent(exchange: Exchange) -> Json:
     # Edge lists are now read by ID and with high availability; the recordings were not.
     if exchange.method != "enterprise/getEnterpriseEdgeList":
@@ -428,4 +442,4 @@ def exchange_differences(
                 answer(got.method, got.result),
                 f"{at} answered",
             )
-    return found
+    return unexpected(found)

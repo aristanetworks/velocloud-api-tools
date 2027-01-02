@@ -25,7 +25,6 @@ from fake_vco_seed import Row
 from fill_helpers import row_named
 from pyvelo.core.json import Json
 from pyvelo.manage.adopt import Adopted
-from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.bindings.put_helpers import stamped
 from pyvelo.manage.compare import RefusalKind
 from pyvelo.manage.flatten import FieldPath, flatten, render_path
@@ -438,7 +437,7 @@ async def test_an_older_field_of_an_override_recorded_earlier_is_written_alone(
     assert override_ge3(made) == {
         **before,
         "addressing": {**before["addressing"], **addressing},
-        "dhcpServer": {**as_object(first_address["dhcpServer"]), "options": []},
+        "dhcpServer": first_address["dhcpServer"],
     }
     assert await converged(made.fake, docs, made.state)
 
